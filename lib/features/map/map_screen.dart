@@ -15,9 +15,11 @@ import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/map_motion.dart';
+import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
 import '../../widgets/staged_sheet.dart';
+import '../assistant/assistant_screen.dart' show assistantShowRoute;
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 
@@ -171,13 +173,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
                   13,
                   duration: Motion.of(context, Motion.recenter),
                 ),
-                onDirections: () => _enterDirections(session),
               ),
 
               SpringSheet(
                 controller: _sheet,
                 // Peek: handle + title row (+ the pill footer in Drive).
-                peekHeight: directions ? 138 : 74,
+                peekHeight: directions ? 138 : 88,
                 halfFraction: 0.42,
                 // Opens tucked at the bottom: just the area + signal chip,
                 // until you drag it, tap a spot, or search.
@@ -212,6 +213,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             key: const ValueKey('explore'),
                             session: session,
                             expansion: _sheet.expansion,
+                            lift: _sheet.lift,
                             onCollapse: () => _sheet.snapTo(SheetDetent.half),
                           ),
                   ),
@@ -263,8 +265,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           session: session,
                           scroll: scroll,
                           physics: physics,
-                          onDirections: () => _enterDirections(session),
-                          onTripDetails: () => context.push('/trip/t1'),
+                          onAsk: ([q]) => _openAssistant(session, q),
                           onPlace: (p) => _placeSheet(context, p),
                           onTower: (t) => _towerSheet(context, t),
                           onReport: (r) => _reportSheet(context, r),
@@ -330,14 +331,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       horizontal: 12,
                                     ),
                                     child: SearchPill(
-                                      initial:
-                                          session.userName.characters.first,
                                       onSearch: () => _search(
                                         context,
                                         session,
                                         'destination',
                                       ),
-                                      onProfile: () => context.go('/profile'),
                                       onVoice: () => _toast(
                                         context,
                                         'Voice search is coming soon (demo)',
@@ -347,6 +345,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
+                                    onAssistant: () =>
+                                        _openAssistant(session),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;
@@ -964,6 +964,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
       );
   }
 
+  /// Opens Signal Check, optionally with a question already asked. If an
+  /// answer's "Show the route" is tapped, we land in directions.
+  Future<void> _openAssistant(Session session, [String? question]) async {
+    final q = question == null
+        ? ''
+        : '?q=${Uri.encodeQueryComponent(question)}';
+    final result = await context.push<String>('/assistant$q');
+    if (!mounted) return;
+    if (result == assistantShowRoute) _enterDirections(session);
+  }
+
   // ── Modal sheets: scrim first, then the sheet ────────────────────────────
 
   Future<void> _layers(BuildContext context) {
@@ -982,7 +993,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
           final tiles = [
             (
-              'Signal overlay',
+              'Signal',
               PhosphorIconsRegular.wifiHigh,
               session.overlayOn,
               () => ref
@@ -1018,47 +1029,57 @@ class _MapScreenState extends ConsumerState<MapScreen>
               () => _blackspots = !_blackspots,
             ),
           ];
+          final pal = context.palette;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                GridView.count(
-                  crossAxisCount: 3,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 1.05,
-                  children: [
-                    for (final t in tiles)
-                      _LayerTile(
-                        label: t.$1,
-                        icon: t.$2,
-                        on: t.$3,
-                        onTap: () => toggle(t.$4),
-                      ),
-                  ],
+                // Google's layers sheet: small rounded thumbnails with the
+                // label underneath, a blue ring when the layer is on.
+                LayoutBuilder(
+                  builder: (context, box) {
+                    const perRow = 3;
+                    const gap = 12.0;
+                    final w = (box.maxWidth - gap * (perRow - 1)) / perRow;
+                    return Wrap(
+                      spacing: gap,
+                      runSpacing: 16,
+                      children: [
+                        for (final t in tiles)
+                          SizedBox(
+                            width: w,
+                            child: _LayerTile(
+                              label: t.$1,
+                              icon: t.$2,
+                              on: t.$3,
+                              onTap: () => toggle(t.$4),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 24),
                 Text(
                   'Network',
-                  style: Theme.of(context).textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: pal.text,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: PillMetrics.gap,
+                  runSpacing: PillMetrics.gap,
                   children: [
                     for (final op in ['all', ...NetworkTabs.ops])
-                      ChoiceChip(
-                        label: Text(operatorLabel(op)),
+                      FilterChipPill(
+                        label: op == 'all' ? 'All networks' : operatorLabel(op),
                         selected: session.operatorFilter == op,
-                        showCheckmark: true,
-                        shape: const StadiumBorder(),
-                        onSelected: (_) => toggle(
+                        onTap: () => toggle(
                           () => ref
                               .read(sessionProvider.notifier)
                               .update((s) => s.copyWith(operatorFilter: op)),
@@ -1334,14 +1355,12 @@ class _FloatingControls extends StatelessWidget {
     required this.directions,
     required this.onLayers,
     required this.onLocate,
-    required this.onDirections,
   });
 
   final SpringSheetController sheet;
   final bool directions;
   final VoidCallback onLayers;
   final VoidCallback onLocate;
-  final VoidCallback onDirections;
 
   @override
   Widget build(BuildContext context) {
@@ -1366,8 +1385,8 @@ class _FloatingControls extends StatelessWidget {
             ),
           ),
         ),
-        // Locate + the one filled button sit just above the sheet and ride
-        // with it, fading out as it rises past half.
+        // Locate sits just above the sheet and rides with it, fading out as
+        // it rises past half. No directions button: "Where to?" does that.
         AnimatedBuilder(
           animation: sheet,
           builder: (context, child) {
@@ -1381,30 +1400,11 @@ class _FloatingControls extends StatelessWidget {
               ),
             );
           },
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              RoundIconButton(
-                icon: PhosphorIconsRegular.crosshair,
-                tooltip: 'My location',
-                size: 44,
-                onTap: onLocate,
-              ),
-              AnimatedSize(
-                duration: Motion.of(context, Motion.standard),
-                curve: Motion.enter,
-                child: directions
-                    ? const SizedBox(width: 0)
-                    : Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: PrimaryMapFab(
-                          icon: PhosphorIconsFill.arrowBendUpRight,
-                          tooltip: 'Directions',
-                          onTap: onDirections,
-                        ),
-                      ),
-              ),
-            ],
+          child: RoundIconButton(
+            icon: PhosphorIconsRegular.crosshair,
+            tooltip: 'My location',
+            size: 44,
+            onTap: onLocate,
           ),
         ),
       ],
@@ -1428,40 +1428,60 @@ class _LayerTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Semantics(
       toggled: on,
       button: true,
       label: label,
       excludeSemantics: true,
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: Motion.quick,
-          curve: Motion.enter,
-          decoration: BoxDecoration(
-            color: on ? pal.secondaryContainer : pal.elevated,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: on ? pal.beacon : Colors.transparent,
-              width: 1.5,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: on ? pal.beacon : pal.muted, size: 24),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-                  color: on ? pal.text : pal.muted,
+        child: Column(
+          children: [
+            AnimatedContainer(
+              duration: Motion.quick,
+              curve: Motion.enter,
+              height: 60,
+              width: double.infinity,
+              // The ring sits just outside the thumbnail, like Google's.
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: on ? pal.beacon : Colors.transparent,
+                  width: 2,
                 ),
               ),
-            ],
-          ),
+              child: AnimatedContainer(
+                duration: Motion.quick,
+                curve: Motion.enter,
+                decoration: BoxDecoration(
+                  color: on
+                      ? (dark ? pal.secondaryContainer : const Color(0xFFDCE7FD))
+                      : (dark ? pal.elevated : const Color(0xFFF0F2F5)),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  icon,
+                  size: 24,
+                  color: on ? pal.beacon : pal.muted,
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                color: on ? pal.beacon : pal.text,
+              ),
+            ),
+          ],
         ),
       ),
     );

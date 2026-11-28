@@ -106,6 +106,10 @@ class _SpringSheetState extends State<SpringSheet>
   bool _initialised = false;
   bool _dragScrollsContent = false;
 
+  /// The scrollable body, built once per widget update instead of on every
+  /// animation tick, so dragging the sheet doesn't rebuild every card.
+  Widget? _body;
+
   double get _peek => _bottomClearance + widget.peekHeight;
   double get _half => math.max(
     _peek + 80,
@@ -138,6 +142,7 @@ class _SpringSheetState extends State<SpringSheet>
   @override
   void didUpdateWidget(SpringSheet old) {
     super.didUpdateWidget(old);
+    _body = null;
     if (old.controller != widget.controller) {
       old.controller._state = null;
       widget.controller._state = this;
@@ -259,7 +264,11 @@ class _SpringSheetState extends State<SpringSheet>
     if (_dragScrollsContent && _scroll.hasClients) {
       _dragScrollsContent = false;
       final pos = _scroll.position;
-      if (pos is ScrollPositionWithSingleContext) pos.goBallistic(-v);
+      // v is + when the finger moves up, which is also the direction the
+      // scroll offset grows, so it goes to the scroll position as is.
+      // (Passing -v sent every fling backwards, so the list stopped dead or
+      // slid back up the moment you let go: the "resisting" feel.)
+      if (pos is ScrollPositionWithSingleContext) pos.goBallistic(v);
       if (_height < _full) _settle(SheetDetent.full);
       return;
     }
@@ -361,7 +370,7 @@ class _SpringSheetState extends State<SpringSheet>
                                             context: context,
                                             removeTop: true,
                                             removeBottom: true,
-                                            child: widget.builder(
+                                            child: _body ??= widget.builder(
                                               context,
                                               _scroll,
                                               const NeverScrollableScrollPhysics(

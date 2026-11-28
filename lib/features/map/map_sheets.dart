@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../core/geo.dart';
 import '../../core/models.dart';
@@ -22,25 +23,33 @@ class ExploreHeader extends StatelessWidget {
     super.key,
     required this.session,
     required this.expansion,
+    required this.lift,
     required this.onCollapse,
   });
 
   final Session session;
+
+  /// 0 at half, 1 at full.
   final double expansion;
+
+  /// 0 at peek, 1 at half.
+  final double lift;
   final VoidCallback onCollapse;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final area = session.origin.name.split(',').first;
-    final level = session.route.segments.first.levelFor(
-      session.preferredOperator,
-    );
     final city = session.origin.name.contains(',')
         ? session.origin.name.split(',').last.trim()
-        : 'Your area';
+        : null;
+    // Tucked away, the one line under the title is the readout for all four
+    // networks. Once the sheet opens, the network card below says that in
+    // full, so the line becomes where "here" is.
+    final open = lift > 0.5;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 2, 12, 14),
+      // A little air between the sheet's top edge and the title.
+      padding: const EdgeInsets.fromLTRB(20, 10, 12, 12),
       child: Row(
         children: [
           Expanded(
@@ -49,31 +58,44 @@ class ExploreHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  // Pulled all the way up, the sheet is about your area's
-                  // signal rather than the place name (Google's "Local vibe").
-                  expansion > 0.6 ? 'Signal near you' : area,
+                  'Signal near you',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 22,
-                    height: 1.15,
+                    fontSize: 20,
+                    height: 1.2,
                     fontWeight: FontWeight.w600,
-                    letterSpacing: -0.4,
+                    letterSpacing: -0.3,
                     color: pal.text,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  '$city · signal checked just now',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, color: pal.muted),
+                const SizedBox(height: 3),
+                AnimatedSwitcher(
+                  duration: Motion.quick,
+                  switchInCurve: Motion.enter,
+                  switchOutCurve: Motion.exit,
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [...previous, ?current],
+                  ),
+                  child: open
+                      ? Text(
+                          key: const ValueKey('where'),
+                          city == null
+                              ? 'Around $area · checked just now'
+                              : 'Around $area, $city · checked just now',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, color: pal.muted),
+                        )
+                      : _NetworkSummary(
+                          key: const ValueKey('summary'),
+                          session: session,
+                        ),
                 ),
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          _AreaSignal(operator: session.preferredOperator, level: level),
           // Collapse control appears as the sheet becomes the full screen.
           AnimatedSize(
             duration: Motion.quick,
@@ -81,16 +103,10 @@ class ExploreHeader extends StatelessWidget {
             child: expansion > 0.6
                 ? Padding(
                     padding: const EdgeInsets.only(left: 8),
-                    child: IconButton(
+                    child: CircleAction(
+                      icon: PhosphorIconsRegular.caretDown,
                       tooltip: 'Show map',
-                      onPressed: onCollapse,
-                      style: IconButton.styleFrom(
-                        backgroundColor: pal.elevated,
-                      ),
-                      icon: const Icon(
-                        PhosphorIconsRegular.caretDown,
-                        size: 18,
-                      ),
+                      onTap: onCollapse,
                     ),
                   )
                 : const SizedBox(width: 8),
@@ -101,14 +117,61 @@ class ExploreHeader extends StatelessWidget {
   }
 }
 
+String _levelWord(String level) => switch (level) {
+  'good' => 'Strong',
+  'moderate' => 'Fair',
+  'weak' => 'Weak',
+  _ => 'None',
+};
+
+/// "Jio Strong · Airtel Strong · Vi Fair · BSNL Fair", each strength in its
+/// signal colour. Your own network comes first.
+class _NetworkSummary extends StatelessWidget {
+  const _NetworkSummary({super.key, required this.session});
+
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final here = session.route.segments.first;
+    final ops = [
+      session.preferredOperator,
+      ...NetworkTabs.ops.where((o) => o != session.preferredOperator),
+    ];
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (final op in ops) ...[
+            if (op != ops.first) const TextSpan(text: '  ·  '),
+            TextSpan(text: '${operatorLabel(op)} '),
+            TextSpan(
+              text: _levelWord(here.levelFor(op)).toLowerCase(),
+              style: TextStyle(
+                color: pal.level(here.levelFor(op)),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ],
+      ),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 13, color: pal.muted),
+    );
+  }
+}
+
+/// What you see when you pull the sheet up without picking anything: only
+/// things about where you are right now. Trip and route content lives in
+/// the Drive sheet and the Trips tab.
 class ExploreBody extends StatelessWidget {
   const ExploreBody({
     super.key,
     required this.session,
     required this.scroll,
     required this.physics,
-    required this.onDirections,
-    required this.onTripDetails,
+    required this.onAsk,
     required this.onPlace,
     required this.onTower,
     required this.onReport,
@@ -118,8 +181,8 @@ class ExploreBody extends StatelessWidget {
   final Session session;
   final ScrollController scroll;
   final ScrollPhysics physics;
-  final VoidCallback onDirections;
-  final VoidCallback onTripDetails;
+  /// Opens Signal Check; null opens it empty, a string asks that question.
+  final void Function([String? question]) onAsk;
   final ValueChanged<Place> onPlace;
   final ValueChanged<Tower> onTower;
   final ValueChanged<SignalReport> onReport;
@@ -127,34 +190,22 @@ class ExploreBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final pal = context.palette;
     final here = session.here;
+    double km(LatLng p) => distance(here, p) / 1000;
     final towers = [...session.catalog.towers]
-      ..sort(
-        (a, b) => distance(here, a.point).compareTo(distance(here, b.point)),
-      );
-    final recoveries = session.catalog.places
-        .where((p) => p.category == 'recovery')
-        .toList();
-    final essentials = session.catalog.places
-        .where(
-          (p) => const {
-            'hospital',
-            'police',
-            'fuel',
-            'hotel',
-          }.contains(p.category),
-        )
-        .toList();
+      ..sort((a, b) => km(a.point).compareTo(km(b.point)));
+    final help =
+        session.catalog.places
+            .where(
+              (p) => const {'hospital', 'police', 'fuel'}.contains(p.category),
+            )
+            .toList()
+          ..sort((a, b) => km(a.point).compareTo(km(b.point)));
     final reports = session.reports
         .where((r) => !session.flaggedIds.contains(r.id))
         .take(3)
         .toList();
-
-    final op = _cardOp(session);
-    final hasTrip = session.trips.isNotEmpty;
-    final ready = session.trips.any(
-      (t) => t.routeId == session.route.id && t.offlinePrepared,
-    );
 
     return ListView(
       controller: scroll,
@@ -163,188 +214,51 @@ class ExploreBody extends StatelessWidget {
       children: [
         // 1. The assistant first, like "Make plans with Ask Maps".
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
-          child: _PlanCard(
-            session: session,
-            onRoute: onDirections,
-            onCoverage: onTripDetails,
-          ),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: _PlanCard(session: session, onAsk: onAsk),
         ),
         // 2. The one thing the app should always answer.
-        const SheetSectionTitle(
-          'Signal right here',
-          subtitle: 'Estimated for where you are now',
-        ),
+        const SheetSectionTitle('Signal right here'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _NetworkTiles(session: session),
+          child: _NetworkStrip(session: session),
         ),
-        // 3. Your trip, or a nudge to plan one.
-        SheetSectionTitle(hasTrip ? 'Your trip' : 'Plan a trip'),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: hasTrip
-              ? _ContinueCard(
-                  session: session,
-                  onDirections: onDirections,
-                  onDetails: onTripDetails,
-                )
-              : _FirstTripCard(onSearch: onDirections),
-        ),
-        // 4. Heads-up: dead zones on the trip, else weak areas nearby.
-        SheetSectionTitle(
-          hasTrip ? 'Heads-up on your route' : 'Weak-signal areas near you',
-          subtitle: hasTrip
-              ? 'Where ${operatorLabel(op)} drops on the way'
-              : 'Within reach of ${session.origin.name.split(',').first}',
-        ),
-        if (hasTrip)
-          for (final s in session.route.segments.where(
-            (s) => s.levelFor(op) == 'none' || s.levelFor(op) == 'weak',
-          ))
-            _HeadsUpRow(
-              title: s.label,
-              subtitle:
-                  '${s.km.round()} km  ·  ${formatDuration(s.min)} '
-                  '${s.levelFor(op) == 'none' ? 'no signal' : 'weak signal'}',
-              none: s.levelFor(op) == 'none',
-              onTap: onTripDetails,
-            )
-        else
-          for (final b in session.catalog.blackspots.take(3))
-            _HeadsUpRow(
-              title: b.name,
-              subtitle:
-                  '${(distance(here, b.points.first) / 1000).round()} km away  ·  '
-                  '${b.durationMin} min with no signal',
-              none: true,
-              onTap: onDirections,
-            ),
-        // 5. Towers, and where coverage comes back.
+        // 3. Towers and help close by, as compact rows.
         const SheetSectionTitle('Towers near you'),
-        _Carousel(
-          height: 132,
-          children: [
-            for (final t in towers.take(5))
-              _TowerCard(
-                tower: t,
-                km: distance(here, t.point) / 1000,
-                onTap: () => onTower(t),
-              ),
-          ],
-        ),
-        const SheetSectionTitle(
-          'Where signal comes back',
-          subtitle: 'Recovery points after weak stretches',
-        ),
-        _Carousel(
-          height: 132,
-          children: [
-            for (final p in recoveries)
-              _PlaceCard(place: p, onTap: () => onPlace(p)),
-          ],
-        ),
-        // 6. A quick pre-drive check.
-        const SheetSectionTitle('Ready to drive?'),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _ReadyCard(
-            items: [
-              (
-                ready,
-                ready ? 'Offline route saved' : 'Save your route for offline',
-              ),
-              (
-                session.contacts.isNotEmpty,
-                session.contacts.isNotEmpty
-                    ? '${session.contacts.length} SOS contacts set'
-                    : 'Add an SOS contact',
-              ),
-              (true, 'Signal checked just now'),
-            ],
+        for (final t in towers.where((t) => km(t.point) < 25).take(3))
+          NearbyRow(
+            icon: PhosphorIconsFill.broadcast,
+            accent: operatorColor(t.operator),
+            title: t.name,
+            meta: [operatorLabel(t.operator), t.tech],
+            distanceKm: km(t.point),
+            onTap: () => onTower(t),
           ),
-        ),
-        // 7. Community.
+        const SheetSectionTitle('Help points nearby'),
+        for (final p in help.take(3))
+          NearbyRow(
+            icon: categoryIcon(p.category),
+            accent: categoryAccent(p.category, pal),
+            title: p.name,
+            meta: [p.subtitle],
+            distanceKm: km(p.point),
+            onTap: () => onPlace(p),
+          ),
+        // 4. What other people on the road are saying.
         const SheetSectionTitle('From the community'),
         for (final r in reports) _ReportRow(report: r, onTap: () => onReport(r)),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: SeeAllPill(label: 'See all reports', onTap: onSeeCommunity),
         ),
-        const SheetSectionTitle('Help points nearby'),
-        _Carousel(
-          height: 132,
-          children: [
-            for (final p in essentials)
-              _PlaceCard(place: p, onTap: () => onPlace(p)),
-          ],
-        ),
       ],
     );
   }
 }
 
-/// The network the explore cards talk about: the filter, or your own
-/// network when the filter is "all".
-String _cardOp(Session s) =>
-    s.operatorFilter == 'all' ? s.preferredOperator : s.operatorFilter;
-
-class _BandLegend extends StatelessWidget {
-  const _BandLegend({required this.stats});
-
-  final Map<String, int> stats;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    const levels = [
-      ('good', SignalBand.strong, 'strong'),
-      ('moderate', SignalBand.fair, 'fair'),
-      ('weak', SignalBand.weak, 'weak'),
-      ('none', SignalBand.none, 'none'),
-    ];
-    return Wrap(
-      spacing: 12,
-      runSpacing: 4,
-      children: [
-        for (final (key, band, word) in levels)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: band.color(context),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: '${stats[key] ?? 0}%',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: pal.text,
-                      ),
-                    ),
-                    TextSpan(text: ' $word'),
-                  ],
-                ),
-                style: TextStyle(fontSize: 12.5, color: pal.muted),
-              ),
-            ],
-          ),
-      ],
-    );
-  }
-}
-
-/// Four small tiles: signal on each network where you're standing.
-class _NetworkTiles extends StatelessWidget {
-  const _NetworkTiles({required this.session});
+/// One card, four equal columns split by hairlines: bars, network, strength.
+class _NetworkStrip extends StatelessWidget {
+  const _NetworkStrip({required this.session});
 
   final Session session;
 
@@ -353,135 +267,118 @@ class _NetworkTiles extends StatelessWidget {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final here = session.route.segments.first;
-    return Row(
-      children: [
-        for (final op in NetworkTabs.ops) ...[
-          if (op != NetworkTabs.ops.first) const SizedBox(width: 8),
-          Expanded(
-            child: Builder(
-              builder: (context) {
-                final level = here.levelFor(op);
-                final word = switch (level) {
-                  'good' => 'Strong',
-                  'moderate' => 'Fair',
-                  'weak' => 'Weak',
-                  _ => 'None',
-                };
-                final mine = op == session.preferredOperator;
-                return Semantics(
-                  label: '${operatorLabel(op)}: $word',
-                  excludeSemantics: true,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(10, 12, 10, 12),
-                    decoration: BoxDecoration(
-                      color: dark
-                          ? pal.elevated
-                          : Color.alphaBlend(
-                              pal.level(level).withValues(alpha: 0.08),
-                              Colors.white,
-                            ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: mine
-                            ? pal.beacon.withValues(alpha: 0.6)
-                            : pal.border.withValues(alpha: 0.6),
-                        width: mine ? 1.5 : 1,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 20,
-                          height: 18,
-                          child: FittedBox(child: SignalBars(level: level)),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          operatorLabel(op),
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: pal.text,
-                          ),
-                        ),
-                        Text(
-                          word,
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: pal.level(level),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// Shown instead of "Your trip" when there's nothing planned yet.
-class _FirstTripCard extends StatelessWidget {
-  const _FirstTripCard({required this.onSearch});
-
-  final VoidCallback onSearch;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
-        color: dark ? pal.secondaryContainer : const Color(0xFFF1F5FE),
-        borderRadius: BorderRadius.circular(20),
+        color: dark ? pal.elevated : const Color(0xFFF2F4F7),
+        borderRadius: BorderRadius.circular(16),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            "We'll show where signal drops before you leave",
-            style: TextStyle(fontSize: 15, color: pal.text, height: 1.35),
-          ),
-          const SizedBox(height: 12),
-          ActionPill(
-            icon: PhosphorIconsRegular.magnifyingGlass,
-            label: 'Where to?',
-            tone: PillTone.elevated,
-            onTap: onSearch,
-          ),
-        ],
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            for (final op in NetworkTabs.ops) ...[
+              if (op != NetworkTabs.ops.first)
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  indent: 4,
+                  endIndent: 4,
+                  color: pal.border.withValues(alpha: dark ? 0.6 : 0.9),
+                ),
+              Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final level = here.levelFor(op);
+                    final mine = op == session.preferredOperator;
+                    return Semantics(
+                      label:
+                          '${operatorLabel(op)}: ${_levelWord(level)}'
+                          '${mine ? ', your network' : ''}',
+                      excludeSemantics: true,
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            width: 18,
+                            height: 16,
+                            child: FittedBox(child: SignalBars(level: level)),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  operatorLabel(op),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.text,
+                                  ),
+                                ),
+                              ),
+                              if (mine) ...[
+                                const SizedBox(width: 3),
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: pal.beacon,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          Text(
+                            _levelWord(level),
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: pal.level(level),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _HeadsUpRow extends StatelessWidget {
-  const _HeadsUpRow({
+/// Compact list row: tinted icon circle, name, one grey detail line, and
+/// the distance on the right. Replaces the tall carousel tiles.
+class NearbyRow extends StatelessWidget {
+  const NearbyRow({
+    super.key,
+    required this.icon,
+    required this.accent,
     required this.title,
-    required this.subtitle,
-    required this.none,
+    required this.meta,
     required this.onTap,
+    this.distanceKm,
   });
 
+  final IconData icon;
+  final Color accent;
   final String title;
-  final String subtitle;
-  final bool none;
+  final List<String> meta;
+  final double? distanceKm;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final band = none ? SignalBand.none : SignalBand.weak;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final d = distanceKm;
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -492,18 +389,10 @@ class _HeadsUpRow extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: none
-                    ? (dark ? const Color(0xFF3A4150) : const Color(0xFF2B3036))
-                    : band.color(context),
-                borderRadius: BorderRadius.circular(12),
+                color: accent.withValues(alpha: dark ? 0.22 : 0.12),
+                shape: BoxShape.circle,
               ),
-              child: Icon(
-                none
-                    ? PhosphorIconsBold.cellSignalSlash
-                    : PhosphorIconsBold.cellSignalLow,
-                size: 18,
-                color: Colors.white,
-              ),
+              child: Icon(icon, size: 18, color: accent),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -521,14 +410,17 @@ class _HeadsUpRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(fontSize: 13, color: pal.muted),
-                  ),
+                  MetaLine(meta),
                 ],
               ),
             ),
-            Icon(PhosphorIconsRegular.caretRight, size: 16, color: pal.muted),
+            if (d != null) ...[
+              const SizedBox(width: 12),
+              Text(
+                '${d.toStringAsFixed(d < 10 ? 1 : 0)} km',
+                style: TextStyle(fontSize: 13, color: pal.muted),
+              ),
+            ],
           ],
         ),
       ),
@@ -536,8 +428,9 @@ class _HeadsUpRow extends StatelessWidget {
   }
 }
 
-class _ReadyCard extends StatelessWidget {
-  const _ReadyCard({required this.items});
+/// Pre-drive checklist. Lives in the Drive sheet, since it's about a trip.
+class ReadyCard extends StatelessWidget {
+  const ReadyCard({super.key, required this.items});
 
   final List<(bool, String)> items;
 
@@ -549,7 +442,7 @@ class _ReadyCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
         color: dark ? pal.elevated : const Color(0xFFEFF7F1),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
         children: [
@@ -584,78 +477,113 @@ class _ReadyCard extends StatelessWidget {
 /// "Make plans with Ask Maps", as ours: a tinted card with a title, stacked
 /// suggestion pills, and a cluster of round glyphs on the right.
 class _PlanCard extends StatelessWidget {
-  const _PlanCard({
-    required this.session,
-    required this.onRoute,
-    required this.onCoverage,
-  });
+  const _PlanCard({required this.session, required this.onAsk});
 
   final Session session;
-  final VoidCallback onRoute;
-  final VoidCallback onCoverage;
+  final void Function([String? question]) onAsk;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final from = session.origin.name.split(',').first;
+    final ideas = [
+      '$from to ${session.destination.name}?',
+      'Where does ${operatorLabel(session.preferredOperator)} drop?',
+    ];
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
       decoration: BoxDecoration(
         color: dark ? pal.elevated : const Color(0xFFEEF2F9),
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(text: 'Make plans with  '),
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Icon(
-                          PhosphorIconsFill.sparkle,
-                          size: 15,
-                          color: pal.beacon,
-                        ),
-                      ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text.rich(
                       TextSpan(
-                        text: ' Signal Check',
-                        style: TextStyle(
-                          color: pal.beacon,
-                          fontWeight: FontWeight.w600,
+                        children: [
+                          const TextSpan(text: 'Make plans with  '),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Icon(
+                              PhosphorIconsFill.sparkle,
+                              size: 15,
+                              color: pal.beacon,
+                            ),
+                          ),
+                          TextSpan(
+                            text: ' Signal Check',
+                            style: TextStyle(
+                              color: pal.beacon,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        color: pal.text,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    for (final idea in ideas) ...[
+                      SuggestionPill(
+                        icon: Icons.subdirectory_arrow_right_rounded,
+                        label: idea,
+                        onTap: () => onAsk(idea),
+                      ),
+                      if (idea != ideas.last) const SizedBox(height: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              const _GlyphCluster(),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // Looks like a text box so it's obvious you can type anything.
+          Semantics(
+            button: true,
+            label: 'Ask Signal Check anything',
+            excludeSemantics: true,
+            child: Material(
+              color: dark ? pal.surface : Colors.white,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onAsk(),
+                child: SizedBox(
+                  height: 44,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          'Ask anything about signal…',
+                          style: TextStyle(fontSize: 14.5, color: pal.muted),
                         ),
                       ),
+                      Icon(
+                        PhosphorIconsFill.sparkle,
+                        size: 18,
+                        color: pal.beacon,
+                      ),
+                      const SizedBox(width: 14),
                     ],
                   ),
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w500,
-                    color: pal.text,
-                  ),
                 ),
-                const SizedBox(height: 12),
-                SuggestionPill(
-                  icon: Icons.subdirectory_arrow_right_rounded,
-                  label: '$from to ${session.destination.name}?',
-                  onTap: onRoute,
-                ),
-                const SizedBox(height: 8),
-                SuggestionPill(
-                  icon: Icons.subdirectory_arrow_right_rounded,
-                  label:
-                      'Where does ${operatorLabel(session.preferredOperator)} drop?',
-                  onTap: onCoverage,
-                ),
-              ],
+              ),
             ),
           ),
-          const SizedBox(width: 6),
-          const _GlyphCluster(),
         ],
       ),
     );
@@ -724,405 +652,6 @@ class _GlyphCluster extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// Quiet signal readout for the header: mini bars, network, strength.
-class _AreaSignal extends StatelessWidget {
-  const _AreaSignal({required this.operator, required this.level});
-
-  final String operator;
-  final String level;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final word = switch (level) {
-      'good' => 'Strong',
-      'moderate' => 'Fair',
-      'weak' => 'Weak',
-      _ => 'No signal',
-    };
-    return Semantics(
-      label: '${operatorLabel(operator)} signal here: $word',
-      child: ExcludeSemantics(
-        child: Container(
-          height: 34,
-          padding: const EdgeInsets.fromLTRB(10, 0, 12, 0),
-          decoration: BoxDecoration(
-            color: pal.elevated,
-            borderRadius: BorderRadius.circular(17),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: FittedBox(child: SignalBars(level: level)),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                operatorLabel(operator),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: pal.text,
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                word,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: pal.level(level),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({
-    required this.session,
-    required this.onDirections,
-    required this.onDetails,
-  });
-
-  final Session session;
-  final VoidCallback onDirections;
-  final VoidCallback onDetails;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final route = session.route;
-    final low = lowSignalMinutes(route, session.operatorFilter);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-      decoration: BoxDecoration(
-        color: dark ? pal.secondaryContainer : const Color(0xFFF1F5FE),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: pal.beacon,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  PhosphorIconsFill.clockCounterClockwise,
-                  size: 20,
-                  color: dark ? pal.ink : Colors.white,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Continue your trip',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: pal.beacon,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      '${session.origin.name.split(',').first} to ${session.destination.name}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 17,
-                        height: 1.25,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                        color: pal.text,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 10,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(
-                      text: formatDuration(route.durationMin),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: pal.text,
-                      ),
-                    ),
-                    TextSpan(
-                      text: '  ·  ${route.distanceKm.toStringAsFixed(0)} km',
-                    ),
-                  ],
-                ),
-                style: TextStyle(fontSize: 14, color: pal.muted),
-              ),
-              if (low > 0)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      PhosphorIconsBold.cellSignalSlash,
-                      size: 14,
-                      color: pal.moderate,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '$low min low signal',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: pal.moderate,
-                      ),
-                    ),
-                  ],
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          MiniSignalBars(route: route, op: _cardOp(session)),
-          const SizedBox(height: 8),
-          _BandLegend(
-            stats: route.stats[_cardOp(session)] ?? route.stats['all']!,
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: onDirections,
-                  icon: const Icon(
-                    PhosphorIconsFill.arrowBendUpRight,
-                    size: 18,
-                  ),
-                  label: const Text(
-                    'Directions',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: onDetails,
-                  style: dark
-                      ? null
-                      : OutlinedButton.styleFrom(backgroundColor: Colors.white),
-                  child: const Text(
-                    'Trip details',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Horizontal carousel whose cards are ~80% wide so the next one peeks in.
-class _Carousel extends StatelessWidget {
-  const _Carousel({required this.height, required this.children});
-
-  final double height;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width.clamp(280.0, 520.0);
-    return SizedBox(
-      height: height,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: children.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 10),
-        itemBuilder: (context, i) =>
-            SizedBox(width: width * 0.62, child: children[i]),
-      ),
-    );
-  }
-}
-
-class _TintCard extends StatelessWidget {
-  const _TintCard({
-    required this.tint,
-    required this.child,
-    required this.onTap,
-    required this.semantics,
-  });
-
-  final Color tint;
-  final Widget child;
-  final VoidCallback onTap;
-  final String semantics;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: semantics,
-      excludeSemantics: true,
-      child: Material(
-        color: tint,
-        borderRadius: BorderRadius.circular(20),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(padding: const EdgeInsets.all(14), child: child),
-        ),
-      ),
-    );
-  }
-}
-
-class _TowerCard extends StatelessWidget {
-  const _TowerCard({
-    required this.tower,
-    required this.km,
-    required this.onTap,
-  });
-
-  final Tower tower;
-  final double km;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final c = operatorColor(tower.operator);
-    return _TintCard(
-      tint: dark
-          ? Color.alphaBlend(c.withValues(alpha: 0.16), pal.elevated)
-          : Color.alphaBlend(c.withValues(alpha: 0.08), Colors.white),
-      onTap: onTap,
-      semantics: '${operatorLabel(tower.operator)} tower, ${tower.name}',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-                child: const Icon(
-                  PhosphorIconsFill.broadcast,
-                  size: 17,
-                  color: Colors.white,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                tower.tech,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: c,
-                ),
-              ),
-            ],
-          ),
-          const Spacer(),
-          Text(
-            tower.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 15,
-              color: pal.text,
-            ),
-          ),
-          const SizedBox(height: 2),
-          MetaLine([
-            operatorLabel(tower.operator),
-            '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
-          ]),
-        ],
-      ),
-    );
-  }
-}
-
-class _PlaceCard extends StatelessWidget {
-  const _PlaceCard({required this.place, required this.onTap});
-
-  final Place place;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final accent = categoryAccent(place.category, pal);
-    return _TintCard(
-      tint: categoryTint(place.category, dark),
-      onTap: onTap,
-      semantics: place.name,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.16),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(categoryIcon(place.category), size: 18, color: accent),
-          ),
-          const Spacer(),
-          Text(
-            place.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              fontSize: 15,
-              color: pal.text,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            place.subtitle,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: pal.muted, fontSize: 13),
-          ),
-        ],
       ),
     );
   }
@@ -1489,6 +1018,9 @@ class DirectionsBody extends StatelessWidget {
     final pal = context.palette;
     final route = session.route;
     final op = session.operatorFilter;
+    final ready = session.trips.any(
+      (t) => t.routeId == route.id && t.offlinePrepared,
+    );
     final none = route.segments
         .where((s) => s.levelFor(op) == 'none')
         .fold<int>(0, (t, s) => t + s.min);
@@ -1659,6 +1191,26 @@ class DirectionsBody extends StatelessWidget {
           child: SignalNotes(route: route, op: op, blackspot: blackspot),
         ),
         const SizedBox(height: 14),
+        divider,
+        title('Ready to drive?'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: ReadyCard(
+            items: [
+              (
+                ready,
+                ready ? 'Offline route saved' : 'Save this route for offline',
+              ),
+              (
+                session.contacts.isNotEmpty,
+                session.contacts.isNotEmpty
+                    ? '${session.contacts.length} SOS contacts set'
+                    : 'Add an SOS contact',
+              ),
+              (true, 'Signal checked just now'),
+            ],
+          ),
+        ),
         divider,
         title('Steps'),
         StepList(

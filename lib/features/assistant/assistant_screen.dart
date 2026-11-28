@@ -1,0 +1,580 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_animate/flutter_animate.dart';
+import 'package:go_router/go_router.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
+
+import '../../core/geo.dart';
+import '../../core/session.dart';
+import '../../theme/app_theme.dart';
+import '../../theme/motion.dart';
+import '../../widgets/hud.dart';
+import '../../widgets/pills.dart';
+import '../../widgets/session_gate.dart';
+import '../map/map_widgets.dart' show NetworkTabs, lowSignalMinutes;
+
+/// What the assistant can hand back to the map when you tap an action.
+const assistantShowRoute = 'directions';
+
+/// Signal Check: ask anything about signal, as a chat.
+///
+/// The answers are worked out on the phone from the demo data (route
+/// segments, towers, help points), so this is the screen and the flow the
+/// real chatbot will plug into, not the chatbot itself.
+class AssistantScreen extends StatefulWidget {
+  const AssistantScreen({super.key, this.initialQuestion});
+
+  /// Sent as soon as the screen opens (from a suggestion pill).
+  final String? initialQuestion;
+
+  @override
+  State<AssistantScreen> createState() => _AssistantScreenState();
+}
+
+class _Message {
+  _Message.user(this.text) : fromUser = true, action = null;
+  _Message.bot(this.text, {this.action}) : fromUser = false;
+
+  final bool fromUser;
+  final String text;
+  final (String, String)? action; // (label, result)
+}
+
+class _AssistantScreenState extends State<AssistantScreen> {
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final _messages = <_Message>[];
+  bool _thinking = false;
+  bool _askedInitial = false;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _ask(Session session, String raw) async {
+    final q = raw.trim();
+    if (q.isEmpty || _thinking) return;
+    _input.clear();
+    setState(() {
+      _messages.add(_Message.user(q));
+      _thinking = true;
+    });
+    _toEnd();
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+    if (!mounted) return;
+    setState(() {
+      _messages.add(_answer(session, q));
+      _thinking = false;
+    });
+    _toEnd();
+  }
+
+  void _toEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      _scroll.animateTo(
+        _scroll.position.maxScrollExtent,
+        duration: Motion.standard,
+        curve: Motion.enter,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SessionGate(
+      builder: (context, session) {
+        final pal = context.palette;
+        final q = widget.initialQuestion;
+        if (!_askedInitial && q != null && q.isNotEmpty) {
+          _askedInitial = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) => _ask(session, q));
+        }
+        return Scaffold(
+          appBar: AppBar(
+            titleSpacing: 0,
+            title: Row(
+              children: [
+                Icon(PhosphorIconsFill.sparkle, size: 20, color: pal.beacon),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Signal Check',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      color: pal.text,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              if (_messages.isNotEmpty)
+                IconButton(
+                  tooltip: 'New chat',
+                  onPressed: () => setState(_messages.clear),
+                  icon: const Icon(PhosphorIconsRegular.notePencil),
+                ),
+              const SizedBox(width: 4),
+            ],
+          ),
+          body: Column(
+            children: [
+              Expanded(
+                child: _messages.isEmpty && !_thinking
+                    ? _Welcome(
+                        session: session,
+                        onAsk: (text) => _ask(session, text),
+                      )
+                    : ListView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                        children: [
+                          for (final m in _messages)
+                            m.fromUser
+                                ? _UserBubble(text: m.text)
+                                : _BotAnswer(
+                                    text: m.text,
+                                    action: m.action,
+                                    onAction: (result) =>
+                                        context.pop(result),
+                                  ),
+                          if (_thinking) const _Thinking(),
+                        ],
+                      ),
+              ),
+              _Composer(
+                controller: _input,
+                busy: _thinking,
+                onSend: () => _ask(session, _input.text),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Demo brain: plain keyword matching over the session's data.
+// ---------------------------------------------------------------------------
+
+_Message _answer(Session s, String question) {
+  final q = question.toLowerCase();
+  final route = s.route;
+  final from = s.origin.name.split(',').first;
+  final to = s.destination.name;
+  final named = NetworkTabs.ops.where((o) => q.contains(o)).toList();
+  final op = named.isNotEmpty ? named.first : s.preferredOperator;
+  final opName = operatorLabel(op);
+
+  String word(String level) => switch (level) {
+    'good' => 'strong',
+    'moderate' => 'fair',
+    'weak' => 'weak',
+    _ => 'no signal',
+  };
+
+  bool has(List<String> words) => words.any(q.contains);
+
+  // Where does a network drop?
+  if (has(['drop', 'dead', 'weak', 'lose', 'no signal', 'blackspot'])) {
+    final bad = route.segments
+        .where((x) => x.levelFor(op) == 'weak' || x.levelFor(op) == 'none')
+        .toList();
+    if (bad.isEmpty) {
+      return _Message.bot(
+        '$opName holds up the whole way from $from to $to. No weak '
+        'stretches on this route.',
+      );
+    }
+    final lines = [
+      for (final x in bad)
+        '• ${x.label}: ${word(x.levelFor(op))} for about '
+            '${formatDuration(x.min)} (${x.km.round()} km)',
+    ];
+    final back = route.segments
+        .skipWhile((x) => !bad.contains(x))
+        .firstWhere(
+          (x) => x.levelFor(op) == 'good',
+          orElse: () => route.segments.last,
+        );
+    return _Message.bot(
+      'On the way to $to, $opName gets patchy here:\n${lines.join('\n')}\n\n'
+      'It comes back around ${back.label.split(' – ').first.split(' - ').first}. '
+      'Send anything important before you reach the first stretch.',
+      action: ('Show the route', assistantShowRoute),
+    );
+  }
+
+  // Which network is best?
+  if (has(['best', 'which network', 'which sim', 'compare'])) {
+    final ranked = [...NetworkTabs.ops]
+      ..sort(
+        (a, b) => (route.stats[b]?['good'] ?? 0).compareTo(
+          route.stats[a]?['good'] ?? 0,
+        ),
+      );
+    final lines = [
+      for (final o in ranked)
+        '• ${operatorLabel(o)}: ${route.stats[o]?['good'] ?? 0}% strong, '
+            '${lowSignalMinutes(route, o)} min weak or none',
+    ];
+    return _Message.bot(
+      'For $from to $to, ${operatorLabel(ranked.first)} is your best bet:\n'
+      '${lines.join('\n')}',
+      action: ('Show the route', assistantShowRoute),
+    );
+  }
+
+  // Help points.
+  for (final (keys, category, label) in const [
+    (['hospital', 'doctor', 'medical', 'emergency'], 'hospital', 'hospitals'),
+    (['police'], 'police', 'police stations'),
+    (['fuel', 'petrol', 'diesel', 'pump'], 'fuel', 'fuel stops'),
+  ]) {
+    if (has(keys)) {
+      final near =
+          s.catalog.places.where((p) => p.category == category).toList()
+            ..sort(
+              (a, b) => distance(
+                s.here,
+                a.point,
+              ).compareTo(distance(s.here, b.point)),
+            );
+      if (near.isEmpty) return _Message.bot('I couldn\'t find $label nearby.');
+      final lines = [
+        for (final p in near.take(3))
+          '• ${p.name}, ${(distance(s.here, p.point) / 1000).toStringAsFixed(1)} km '
+              '(${p.subtitle})',
+      ];
+      return _Message.bot('Closest $label to you:\n${lines.join('\n')}');
+    }
+  }
+
+  // Towers.
+  if (has(['tower', 'mast', 'site'])) {
+    final near = [...s.catalog.towers]
+      ..sort(
+        (a, b) =>
+            distance(s.here, a.point).compareTo(distance(s.here, b.point)),
+      );
+    final lines = [
+      for (final t in near.take(3))
+        '• ${t.name}: ${operatorLabel(t.operator)} ${t.tech}, '
+            '${(distance(s.here, t.point) / 1000).toStringAsFixed(1)} km',
+    ];
+    return _Message.bot('Nearest towers:\n${lines.join('\n')}');
+  }
+
+  // A trip question ("Gachibowli to Srisailam?", "how long", "route").
+  if (has([' to ', 'route', 'trip', 'drive', 'how long', 'srisailam'])) {
+    final low = lowSignalMinutes(route, op);
+    return _Message.bot(
+      '$from to $to is ${formatDuration(route.durationMin)} '
+      '(${route.distanceKm.round()} km) on the best-signal route. '
+      '$opName is ${route.stats[op]?['good'] ?? 0}% strong along it'
+      '${low > 0 ? ', with about $low min of weak or no signal in the forest stretch' : ''}.',
+      action: ('Show the route', assistantShowRoute),
+    );
+  }
+
+  // Signal here.
+  if (has(['here', 'now', 'right', 'current', 'my signal', 'signal'])) {
+    final here = route.segments.first;
+    final lines = [
+      for (final o in NetworkTabs.ops)
+        '• ${operatorLabel(o)}: ${word(here.levelFor(o))}',
+    ];
+    return _Message.bot('Around $from right now:\n${lines.join('\n')}');
+  }
+
+  return _Message.bot(
+    'I can help with signal on your trip, where a network drops, which '
+    'network is best, and towers or help points nearby. Try one of those!',
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pieces
+// ---------------------------------------------------------------------------
+
+class _Welcome extends StatelessWidget {
+  const _Welcome({required this.session, required this.onAsk});
+
+  final Session session;
+  final ValueChanged<String> onAsk;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final name = session.userName.split(' ').first;
+    final from = session.origin.name.split(',').first;
+    final op = operatorLabel(session.preferredOperator);
+    final ideas = [
+      '$from to ${session.destination.name}?',
+      'Where does $op drop?',
+      'Which network is best for this trip?',
+      'Nearest hospital',
+      'Signal right here',
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+      children: [
+        Text(
+          'Hi $name 👋',
+          style: TextStyle(
+            fontSize: 26,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.4,
+            color: pal.text,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Ask me anything about signal on your trip or around you.',
+          style: TextStyle(fontSize: 16, height: 1.35, color: pal.muted),
+        ),
+        const SizedBox(height: 24),
+        for (final (i, idea) in ideas.indexed)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SuggestionPill(
+                icon: Icons.subdirectory_arrow_right_rounded,
+                label: idea,
+                onTap: () => onAsk(idea),
+              ),
+            ),
+          ).animate(delay: (60 * i).ms).fadeIn(duration: 240.ms),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Icon(PhosphorIconsRegular.info, size: 14, color: pal.muted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                'Demo answers from sample data. The full assistant is coming.',
+                style: TextStyle(fontSize: 12.5, color: pal.muted),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        margin: const EdgeInsets.only(left: 56, top: 8, bottom: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: dark ? pal.secondaryContainer : const Color(0xFFDCE7FD),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+            bottomLeft: Radius.circular(20),
+            bottomRight: Radius.circular(6),
+          ),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 15,
+            height: 1.35,
+            color: dark ? pal.onSecondaryContainer : const Color(0xFF0F3A94),
+          ),
+        ),
+      ),
+    ).animate().fadeIn(duration: 180.ms).slideY(begin: 0.15, end: 0);
+  }
+}
+
+class _BotAnswer extends StatelessWidget {
+  const _BotAnswer({
+    required this.text,
+    required this.action,
+    required this.onAction,
+  });
+
+  final String text;
+  final (String, String)? action;
+  final ValueChanged<String> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final a = action;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 12, right: 24),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _Avatar(),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 4),
+                Text(
+                  text,
+                  style: TextStyle(fontSize: 15, height: 1.45, color: pal.text),
+                ),
+                if (a != null) ...[
+                  const SizedBox(height: 12),
+                  ActionPill(
+                    icon: PhosphorIconsFill.arrowBendUpRight,
+                    label: a.$1,
+                    tone: PillTone.tonal,
+                    onTap: () => onAction(a.$2),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    ).animate().fadeIn(duration: 260.ms);
+  }
+}
+
+class _Avatar extends StatelessWidget {
+  const _Avatar();
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: 30,
+      height: 30,
+      decoration: BoxDecoration(
+        color: dark ? pal.secondaryContainer : const Color(0xFFEAF0FE),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(PhosphorIconsFill.sparkle, size: 16, color: pal.beacon),
+    );
+  }
+}
+
+class _Thinking extends StatelessWidget {
+  const _Thinking();
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          const _Avatar(),
+          const SizedBox(width: 12),
+          for (var i = 0; i < 3; i++)
+            Container(
+                  width: 7,
+                  height: 7,
+                  margin: const EdgeInsets.only(right: 5),
+                  decoration: BoxDecoration(
+                    color: pal.muted,
+                    shape: BoxShape.circle,
+                  ),
+                )
+                .animate(onPlay: (c) => c.repeat(reverse: true))
+                .fadeIn(delay: (150 * i).ms, duration: 300.ms),
+        ],
+      ),
+    );
+  }
+}
+
+class _Composer extends StatelessWidget {
+  const _Composer({
+    required this.controller,
+    required this.busy,
+    required this.onSend,
+  });
+
+  final TextEditingController controller;
+  final bool busy;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: Container(
+          padding: const EdgeInsets.only(left: 18, right: 6),
+          decoration: BoxDecoration(
+            color: dark ? pal.elevated : const Color(0xFFF0F2F5),
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => onSend(),
+                  minLines: 1,
+                  maxLines: 4,
+                  style: TextStyle(fontSize: 16, color: pal.text),
+                  decoration: InputDecoration(
+                    hintText: 'Ask about signal…',
+                    hintStyle: TextStyle(color: pal.muted),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                ),
+              ),
+              ValueListenableBuilder(
+                valueListenable: controller,
+                builder: (context, value, _) {
+                  final ready = value.text.trim().isNotEmpty && !busy;
+                  return IconButton(
+                    tooltip: 'Send',
+                    onPressed: ready ? onSend : null,
+                    style: IconButton.styleFrom(
+                      backgroundColor: ready ? pal.beacon : Colors.transparent,
+                      foregroundColor: ready
+                          ? (dark ? pal.ink : Colors.white)
+                          : pal.muted,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    icon: const Icon(PhosphorIconsFill.paperPlaneRight, size: 20),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

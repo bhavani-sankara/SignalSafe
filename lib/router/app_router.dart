@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../features/assistant/assistant_screen.dart';
 import '../features/community/community_screen.dart';
 import '../features/map/map_screen.dart';
 import '../features/map/search_screen.dart';
@@ -67,6 +68,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (c, s) => _fadePage(
           s,
           SearchScreen(mode: s.uri.queryParameters['mode'] ?? 'destination'),
+        ),
+      ),
+      GoRoute(
+        path: '/assistant',
+        pageBuilder: (c, s) => _risePage(
+          s,
+          AssistantScreen(initialQuestion: s.uri.queryParameters['q']),
         ),
       ),
       GoRoute(
