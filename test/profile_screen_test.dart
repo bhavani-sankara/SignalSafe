@@ -28,8 +28,11 @@ void main() {
       ),
     );
 
-    // Preferences are chips now, not a segmented control.
-    expect(find.text('Best signal'), findsOneWidget);
+    // Only the setting that matters stays: your SIM, set from a small sheet.
+    // Route ranking lives on the Drive sheet, travel mode was unused.
+    expect(find.text('Your SIM'), findsOneWidget);
+    expect(find.text('How you travel'), findsNothing);
+    expect(find.text('Best signal'), findsNothing);
 
     await tester.scrollUntilVisible(
       find.text('Dark theme'),
