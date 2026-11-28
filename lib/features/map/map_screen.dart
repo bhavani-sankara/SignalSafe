@@ -178,7 +178,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               SpringSheet(
                 controller: _sheet,
                 // Peek: handle + title row (+ the pill footer in Drive).
-                peekHeight: directions ? 138 : 78,
+                peekHeight: directions ? 138 : 88,
                 halfFraction: 0.42,
                 // Opens tucked at the bottom: just the area + signal chip,
                 // until you drag it, tap a spot, or search.

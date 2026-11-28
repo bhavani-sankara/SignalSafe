@@ -48,7 +48,8 @@ class ExploreHeader extends StatelessWidget {
     // full, so the line becomes where "here" is.
     final open = lift > 0.5;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 12, 12),
+      // A little air between the sheet's top edge and the title.
+      padding: const EdgeInsets.fromLTRB(20, 10, 12, 12),
       child: Row(
         children: [
           Expanded(

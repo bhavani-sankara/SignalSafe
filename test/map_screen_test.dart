@@ -184,12 +184,16 @@ void main() {
       if (p.axis == Axis.vertical && p.maxScrollExtent > 0) body = p;
     }
     expect(body, isNotNull);
+    // The flick that opened the sheet carries on into the list, so start
+    // this check from the top.
+    body!.jumpTo(0);
+    await tester.pump();
     await tester.fling(
       find.text('Signal right here'),
       const Offset(0, -120),
       2000,
     );
-    final atRelease = body!.pixels;
+    final atRelease = body.pixels;
     expect(atRelease, greaterThan(0));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 120));
