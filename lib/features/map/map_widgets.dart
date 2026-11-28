@@ -106,16 +106,12 @@ class SearchPill extends StatelessWidget {
   const SearchPill({
     super.key,
     required this.onSearch,
-    required this.onProfile,
-    required this.initial,
     this.onVoice,
     this.flat = false,
   });
 
   final VoidCallback onSearch;
-  final VoidCallback onProfile;
   final VoidCallback? onVoice;
-  final String initial;
   final bool flat;
 
   @override
@@ -151,32 +147,8 @@ class SearchPill extends StatelessWidget {
                   color: pal.text,
                 ),
               ),
-              const SizedBox(width: 2),
-              Semantics(
-                button: true,
-                label: 'Profile',
-                child: GestureDetector(
-                  onTap: onProfile,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: pal.secondaryContainer,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Text(
-                      initial,
-                      style: TextStyle(
-                        color: pal.onSecondaryContainer,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
+              // No avatar here: Profile already has its own tab.
+              const SizedBox(width: 6),
             ],
           ),
         ),

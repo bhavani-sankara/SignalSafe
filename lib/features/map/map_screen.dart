@@ -331,14 +331,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       horizontal: 12,
                                     ),
                                     child: SearchPill(
-                                      initial:
-                                          session.userName.characters.first,
                                       onSearch: () => _search(
                                         context,
                                         session,
                                         'destination',
                                       ),
-                                      onProfile: () => context.go('/profile'),
                                       onVoice: () => _toast(
                                         context,
                                         'Voice search is coming soon (demo)',
