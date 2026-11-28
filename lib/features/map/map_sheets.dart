@@ -716,20 +716,18 @@ class _ReportRow extends StatelessWidget {
 // ===========================================================================
 
 /// Pinned header, measured off the Google Maps Drive sheet: a "Drive" title
-/// with three round actions, then the network tabs (Jio / Airtel / Vi /
+/// with a close button, then the network tabs (Jio / Airtel / Vi /
 /// BSNL). At peek only the title row shows, sitting on the pill footer.
 class DirectionsHeader extends StatelessWidget {
   const DirectionsHeader({
     super.key,
     required this.session,
     required this.onOperator,
-    required this.onShare,
     required this.onClose,
   });
 
   final Session session;
   final ValueChanged<String> onOperator;
-  final VoidCallback onShare;
   final VoidCallback onClose;
 
   @override
@@ -755,12 +753,6 @@ class DirectionsHeader extends StatelessWidget {
                     ),
                   ),
                 ),
-                CircleAction(
-                  icon: PhosphorIconsRegular.shareNetwork,
-                  tooltip: 'Share route',
-                  onTap: onShare,
-                ),
-                const SizedBox(width: 14),
                 CircleAction(
                   icon: PhosphorIconsRegular.x,
                   tooltip: 'Close directions',
@@ -791,7 +783,6 @@ class DirectionsFooter extends StatelessWidget {
     required this.onSave,
     required this.onOffline,
     required this.onReport,
-    required this.onCompare,
   });
 
   final VoidCallback onStart;
@@ -800,7 +791,6 @@ class DirectionsFooter extends StatelessWidget {
   final VoidCallback onSave;
   final VoidCallback onOffline;
   final VoidCallback onReport;
-  final VoidCallback onCompare;
 
   @override
   Widget build(BuildContext context) {
@@ -846,11 +836,6 @@ class DirectionsFooter extends StatelessWidget {
               icon: PhosphorIconsRegular.clipboardText,
               label: 'Pre-trip report',
               onTap: onReport,
-            ),
-            ActionPill(
-              icon: PhosphorIconsRegular.arrowsLeftRight,
-              label: 'Compare',
-              onTap: onCompare,
             ),
           ],
         ),
