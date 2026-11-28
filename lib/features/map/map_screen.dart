@@ -185,9 +185,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 initialDetent: widget.initialMode == MapMode.directions
                     ? SheetDetent.half
                     : SheetDetent.peek,
-                // Drive stops right under the ETA line, so nothing peeks
-                // half-cut and the routes keep most of the screen.
-                halfHeight: directions ? DirectionsBody.halfHeight : null,
+                // Drive stops right under the ETA line and Explore right under
+                // the Signal Check card, so nothing peeks in half-cut.
+                halfHeight: directions
+                    ? DirectionsBody.halfHeight
+                    : ExploreBody.halfHeight,
                 header: AnimatedBuilder(
                   animation: _sheet,
                   builder: (context, _) => AnimatedSwitcher(

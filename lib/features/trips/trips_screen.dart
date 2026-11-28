@@ -12,7 +12,6 @@ import '../../widgets/hud.dart';
 import '../../widgets/route_map_preview.dart';
 import '../../widgets/session_gate.dart';
 import '../map/map_widgets.dart';
-import '../map/route_details.dart';
 
 class TripsScreen extends ConsumerWidget {
   const TripsScreen({super.key});
@@ -113,7 +112,7 @@ class TripsScreen extends ConsumerWidget {
                     )
                   else
                     SizedBox(
-                      height: 392,
+                      height: 296,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -311,9 +310,6 @@ class TripsScreen extends ConsumerWidget {
     final origin = session.catalog.place(trip.originId);
     final destination = session.catalog.place(trip.destinationId);
     final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final lowMin = lowSignalMinutes(route, session.operatorFilter);
-    final score = networkScore(route, session.operatorFilter);
 
     return Material(
       color: pal.surface,
@@ -344,21 +340,12 @@ class TripsScreen extends ConsumerWidget {
                         label: formatDuration(route.durationMin),
                       ),
                     ),
-                    Positioned(
-                      right: 10,
-                      top: 10,
-                      child: _FrostedBadge(
-                        icon: PhosphorIconsFill.cellSignalHigh,
-                        iconColor: scoreColor(pal, score),
-                        label: '$score signal',
-                      ),
-                    ),
                   ],
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -376,58 +363,6 @@ class TripsScreen extends ConsumerWidget {
                     '${origin.name.split(',').first} → ${destination.name}',
                     '${route.distanceKm.toStringAsFixed(0)} km',
                   ]),
-                  const SizedBox(height: 12),
-                  MiniSignalBars(
-                    route: route,
-                    op: session.operatorFilter == 'all'
-                        ? session.preferredOperator
-                        : session.operatorFilter,
-                    height: 30,
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      if (lowMin > 0)
-                        Flexible(
-                          child: Text(
-                            '$lowMin min low/no signal on this route',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: dark ? pal.moderate : pal.onWarningContainer,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (trip.offlinePrepared) ...[
-                    const SizedBox(height: 8),
-                    Tooltip(
-                      message:
-                          'This saved plan does not include downloaded map tiles.',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            PhosphorIconsFill.checkCircle,
-                            size: 15,
-                            color: pal.good,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Offline plan · demo',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: pal.good,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -475,12 +410,10 @@ class _FrostedBadge extends StatelessWidget {
   const _FrostedBadge({
     required this.icon,
     required this.label,
-    this.iconColor,
   });
 
   final IconData icon;
   final String label;
-  final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -493,7 +426,7 @@ class _FrostedBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: iconColor ?? const Color(0xFF0D1B18)),
+          Icon(icon, size: 13, color: const Color(0xFF0D1B18)),
           const SizedBox(width: 5),
           Text(
             label,

@@ -11,8 +11,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hyderabad to Srisailam – Weekend Trip'), findsOneWidget);
-    expect(find.textContaining('Offline plan'), findsOneWidget);
-    expect(find.text('54 min low/no signal on this route'), findsOneWidget);
+    // The signal strip and offline note live on the Details screen now,
+    // and the card has no unexplained "68 signal" badge.
+    expect(find.textContaining('Offline plan'), findsNothing);
+    expect(find.text('54 min low/no signal on this route'), findsNothing);
+    expect(find.textContaining(' signal'), findsNothing);
     expect(find.text('Prepared offline'), findsNothing);
   });
 }

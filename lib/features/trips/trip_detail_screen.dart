@@ -7,6 +7,8 @@ import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
+import '../map/map_widgets.dart';
+import '../map/route_details.dart';
 
 class TripDetailScreen extends ConsumerWidget {
   const TripDetailScreen({super.key, required this.id});
@@ -28,6 +30,12 @@ class TripDetailScreen extends ConsumerWidget {
         final route = session.catalog.routeById(trip.routeId);
         final origin = session.catalog.place(trip.originId);
         final destination = session.catalog.place(trip.destinationId);
+        final op = session.operatorFilter == 'all'
+            ? session.preferredOperator
+            : session.operatorFilter;
+        final lowMin = lowSignalMinutes(route, session.operatorFilter);
+        final pal = context.palette;
+        final dark = Theme.of(context).brightness == Brightness.dark;
         return Scaffold(
           appBar: AppBar(
             title: const Text('Journey'),
@@ -81,6 +89,40 @@ class TripDetailScreen extends ConsumerWidget {
                     ],
                   ),
                 ),
+                const SectionHeading('Signal along the drive'),
+                // Moved here from the Trips card: one bar per stretch.
+                MiniSignalBars(route: route, op: op, height: 30),
+                const SizedBox(height: 10),
+                if (lowMin > 0)
+                  Text(
+                    '$lowMin min low/no signal on this route',
+                    style: TextStyle(
+                      color: dark ? pal.moderate : pal.onWarningContainer,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                if (trip.offlinePrepared) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        PhosphorIconsFill.checkCircle,
+                        size: 15,
+                        color: pal.good,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'Offline plan · demo',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: pal.good,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SectionHeading('Signal by route segment'),
                 for (final segment in route.segments)
                   ListTile(

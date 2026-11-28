@@ -117,7 +117,13 @@ class _SpringSheetState extends State<SpringSheet>
         ? math.min(widget.halfHeight! + _bottomClearance, _available * 0.8)
         : _available * widget.halfFraction + _bottomClearance,
   );
-  double get _full => _available;
+  /// Map left showing between the status bar and the fully expanded sheet,
+  /// so the sheet never takes over the whole screen.
+  static const fullTopGap = 36.0;
+
+  // Full stops a strip below the status bar; the handle sits on the sheet's
+  // top edge (no status-bar spacer inside the sheet).
+  double get _full => _available - fullTopGap;
 
   double _px(SheetDetent d) => switch (d) {
     SheetDetent.peek => _peek,
@@ -294,7 +300,8 @@ class _SpringSheetState extends State<SpringSheet>
         final clearance = media.padding.bottom;
         final available = constraints.maxHeight - media.padding.top;
         final layoutChanged =
-            clearance != _bottomClearance || available != _available;
+            clearance != _bottomClearance ||
+            available != _available;
         _bottomClearance = clearance;
         _available = available;
         if (!_initialised) {
@@ -307,8 +314,9 @@ class _SpringSheetState extends State<SpringSheet>
           _notifyAfterLayout();
         }
 
-        // Corners flatten as the sheet becomes the full screen.
-        final radius = 28 * (1 - _expansion);
+        // The sheet never covers the status bar, so it stays a rounded card
+        // even at full height.
+        const radius = 28.0;
 
         return Align(
           alignment: Alignment.bottomCenter,
@@ -347,8 +355,6 @@ class _SpringSheetState extends State<SpringSheet>
                       padding: EdgeInsets.only(bottom: _bottomClearance),
                       child: Column(
                         children: [
-                          // Status-bar spacer grows in as the sheet goes full.
-                          SizedBox(height: media.padding.top * _expansion),
                           _Handle(onTap: _cycle, fade: _expansion),
                           Expanded(
                             // Header + body are laid out at least 240 tall
