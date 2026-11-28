@@ -166,6 +166,10 @@ class _NetworkSummary extends StatelessWidget {
 /// things about where you are right now. Trip and route content lives in
 /// the Drive sheet and the Trips tab.
 class ExploreBody extends StatelessWidget {
+  /// Half detent ends just under the Signal Check card, so "Signal right
+  /// here" never peeks in half-cut.
+  static const halfHeight = 306.0;
+
   const ExploreBody({
     super.key,
     required this.session,
@@ -1209,32 +1213,23 @@ class DirectionsBody extends StatelessWidget {
           divider,
         ],
         title('Coverage by network'),
-        for (final o in NetworkTabs.ops)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 56,
-                  child: Text(
-                    operatorLabel(o),
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
+        // One ring per network: how much of the drive has good signal.
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 18),
+          child: Row(
+            children: [
+              for (final o in NetworkTabs.ops)
                 Expanded(
-                  child: SignalCoverageBar(
-                    stats: route.stats[o] ?? route.stats['all']!,
-                    height: 7,
+                  child: _CoverageRing(
+                    op: o,
+                    good: route.stats[o]?['good'] ?? 0,
+                    score: networkScore(route, o),
+                    selected: o == op,
                   ),
                 ),
-                const SizedBox(width: 10),
-                Text(
-                  '${route.stats[o]?['good'] ?? 0}% good',
-                  style: TextStyle(color: pal.muted, fontSize: 12),
-                ),
-              ],
-            ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -1302,14 +1297,13 @@ class _OtherRouteRow extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                // Same bar-per-stretch language as the main signal chart.
                 Expanded(
-                  child: SignalCoverageBar(
-                    stats: route.stats[op] ?? route.stats['all']!,
-                    height: 6,
-                  ),
+                  child: MiniSignalBars(route: route, op: op, height: 22),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 12),
                 Icon(
                   PhosphorIconsFill.cellSignalHigh,
                   size: 13,
@@ -1330,4 +1324,108 @@ class _OtherRouteRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Ring showing the share of the drive with good signal on one network.
+class _CoverageRing extends StatelessWidget {
+  const _CoverageRing({
+    required this.op,
+    required this.good,
+    required this.score,
+    required this.selected,
+  });
+
+  final String op;
+  final int good;
+  final int score;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final color = scoreColor(pal, score);
+    return Semantics(
+      label: '${operatorLabel(op)}: $good percent of the drive with good signal',
+      excludeSemantics: true,
+      child: Column(
+        children: [
+          SizedBox(
+            width: 64,
+            height: 64,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: good / 100),
+              duration: Motion.of(context, const Duration(milliseconds: 600)),
+              curve: Motion.enter,
+              builder: (context, v, _) => CustomPaint(
+                painter: _RingPainter(
+                  value: v,
+                  color: color,
+                  track: pal.border.withValues(alpha: 0.6),
+                ),
+                child: Center(
+                  child: Text(
+                    '$good%',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: pal.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            operatorLabel(op),
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? pal.beacon : pal.text,
+            ),
+          ),
+          const SizedBox(height: 1),
+          Text(
+            'good signal',
+            style: TextStyle(fontSize: 11.5, color: pal.muted),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  _RingPainter({required this.value, required this.color, required this.track});
+
+  final double value;
+  final Color color;
+  final Color track;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 6.0;
+    final rect = Rect.fromLTWH(
+      stroke / 2,
+      stroke / 2,
+      size.width - stroke,
+      size.height - stroke,
+    );
+    final base = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..color = track;
+    canvas.drawArc(rect, 0, 6.2832, false, base);
+    if (value <= 0) return;
+    final arc = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.round
+      ..color = color;
+    canvas.drawArc(rect, -1.5708, 6.2832 * value, false, arc);
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      old.value != value || old.color != color || old.track != track;
 }
