@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,9 +10,10 @@ import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
+import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
+import '../map/map_widgets.dart' show MetaLine;
 
 class CommunityScreen extends ConsumerStatefulWidget {
   const CommunityScreen({super.key});
@@ -22,6 +24,36 @@ class CommunityScreen extends ConsumerStatefulWidget {
 
 class _CommunityScreenState extends ConsumerState<CommunityScreen> {
   String _operatorFilter = 'all';
+
+  static const _filters = [
+    ('all', 'All'),
+    ('jio', 'Jio'),
+    ('airtel', 'Airtel'),
+    ('vi', 'Vi'),
+    ('bsnl', 'BSNL'),
+  ];
+
+  /// The report button shrinks to a round "+" while you scroll down, so it
+  /// never sits on top of a report you're reading.
+  final _scroll = ScrollController();
+  bool _compactFab = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      final dir = _scroll.position.userScrollDirection;
+      final compact = _scroll.offset > 40 && dir != ScrollDirection.forward;
+      if (dir == ScrollDirection.idle) return;
+      if (compact != _compactFab) setState(() => _compactFab = compact);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,78 +82,38 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
             child: Stack(
               children: [
                 ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                   children: [
                     // ── Operator filter chips ──────────────────────────
                     SizedBox(
-                      height: 42,
-                      child: ListView(
+                      height: PillMetrics.chipHeight + 8,
+                      child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         clipBehavior: Clip.none,
-                        children: [
-                          for (final option in const [
-                            ('all', 'All'),
-                            ('jio', 'Jio'),
-                            ('airtel', 'Airtel'),
-                            ('vi', 'Vi'),
-                            ('bsnl', 'BSNL'),
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: GestureDetector(
-                                onTap: () => setState(
-                                    () => _operatorFilter = option.$1),
-                                child: AnimatedContainer(
-                                  duration: Motion.quick,
-                                  curve: Motion.enter,
-                                  margin: const EdgeInsets.symmetric(
-                                      vertical: 3),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 16),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: _operatorFilter == option.$1
-                                        ? pal.secondaryContainer
-                                        : pal.surface,
-                                    borderRadius: BorderRadius.circular(18),
-                                    boxShadow: _operatorFilter == option.$1
-                                        ? null
-                                        : softShadow(context),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (_operatorFilter == option.$1) ...[
-                                        Icon(PhosphorIconsBold.check,
-                                            size: 14,
-                                            color: pal.onSecondaryContainer),
-                                        const SizedBox(width: 5),
-                                      ],
-                                      Text(
-                                        option.$2,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: _operatorFilter == option.$1
-                                              ? pal.onSecondaryContainer
-                                              : pal.text,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        itemCount: _filters.length,
+                        separatorBuilder: (_, _) =>
+                            const SizedBox(width: PillMetrics.gap),
+                        itemBuilder: (_, i) {
+                          final (value, label) = _filters[i];
+                          return FilterChipPill(
+                            label: label,
+                            selected: _operatorFilter == value,
+                            onTap: () =>
+                                setState(() => _operatorFilter = value),
+                          );
+                        },
                       ),
                     ),
 
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Text(
-                      'Traveller reports, separate from estimated coverage',
+                      'What travellers are seeing right now, separate from '
+                      'estimated coverage',
                       style: TextStyle(color: pal.muted, fontSize: 13),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 6),
 
                     // ── Empty state ────────────────────────────────────
                     if (reports.isEmpty)
@@ -140,7 +132,11 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                               duration: 300.ms,
                               curve: Curves.easeOut),
                       if (i < reports.length - 1)
-                        Divider(height: 1, color: pal.border),
+                        Divider(
+                          height: 1,
+                          indent: 54,
+                          color: pal.border.withValues(alpha: 0.7),
+                        ),
                     ],
                   ],
                 ),
@@ -154,14 +150,15 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                     child: FloatingActionButton.extended(
                       backgroundColor: pal.beacon,
                       foregroundColor: Colors.white,
-                      elevation: 4,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18)),
+                      elevation: 3,
+                      isExtended: !_compactFab,
+                      shape: const StadiumBorder(),
                       onPressed: () => _submit(context, session),
-                      icon: const Icon(PhosphorIconsRegular.plus, size: 18),
+                      tooltip: 'Report signal',
+                      icon: const Icon(PhosphorIconsBold.plus, size: 20),
                       label: const Text(
                         'Report signal',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                        style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                     ),
                   ).animate().fadeIn(duration: 400.ms, delay: 200.ms).slideY(
@@ -207,87 +204,69 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     );
   }
 
+  /// The report itself is the headline; who and when sit under it in grey,
+  /// then the signal badge and how many people agree.
   Widget _reportCard(
       BuildContext context, Session session, SignalReport report) {
     final flagged = session.flaggedIds.contains(report.id);
     final pal = context.palette;
+    final headline = report.comment.isNotEmpty
+        ? report.comment
+        : switch (report.level) {
+            'good' => 'Good signal here',
+            'moderate' => 'Signal is patchy here',
+            'weak' => 'Weak signal here',
+            _ => 'No signal here',
+          };
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Signal level avatar
           Container(
-            width: 42,
-            height: 42,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
               color: pal.levelContainer(report.level),
-              borderRadius: BorderRadius.circular(12),
+              shape: BoxShape.circle,
             ),
             child: Center(child: SignalBars(level: report.level)),
           ),
-          const SizedBox(width: 12),
-
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${operatorLabel(report.operator)} · ${report.tech}',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(
-                      agoLabel(report.minutesAgo),
-                      style: TextStyle(color: pal.muted, fontSize: 12),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Report options',
-                      padding: EdgeInsets.zero,
-                      iconSize: 18,
-                      icon: Icon(PhosphorIconsRegular.dotsThreeVertical,
-                          color: pal.muted, size: 18),
-                      onSelected: (_) =>
-                          _toggleFlag(report, flagged),
-                      itemBuilder: (ctx) => [
-                        PopupMenuItem(
-                          value: 'flag',
-                          child: Text(
-                              flagged ? 'Remove flag' : 'Flag as outdated'),
-                        ),
-                      ],
-                    ),
-                  ],
+                Text(
+                  headline,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    height: 1.35,
+                    fontWeight: FontWeight.w600,
+                    color: pal.text,
+                  ),
                 ),
-
-                if (report.comment.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(report.comment,
-                      style: TextStyle(
-                          color: pal.text, height: 1.4, fontSize: 14)),
-                ],
-
-                const SizedBox(height: 8),
-
-                // Mini signal strip (shows signal distribution context)
+                const SizedBox(height: 3),
+                MetaLine([
+                  operatorLabel(report.operator),
+                  report.tech,
+                  agoLabel(report.minutesAgo),
+                ]),
+                const SizedBox(height: 10),
                 Row(
                   children: [
                     SignalChip(level: report.level, compact: true),
                     const SizedBox(width: 10),
+                    Icon(PhosphorIconsRegular.thumbsUp,
+                        size: 14, color: pal.muted),
+                    const SizedBox(width: 4),
                     Text(
                       '${(report.agreement * 100).round()}% agree',
-                      style: TextStyle(color: pal.muted, fontSize: 12),
+                      style: TextStyle(color: pal.muted, fontSize: 12.5),
                     ),
                   ],
                 ),
-
                 if (flagged) ...[
                   const SizedBox(height: 8),
                   Row(
@@ -305,6 +284,24 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                     ],
                   ),
                 ],
+              ],
+            ),
+          ),
+          SizedBox(
+            width: 32,
+            height: 32,
+            child: PopupMenuButton<String>(
+              tooltip: 'Report options',
+              padding: EdgeInsets.zero,
+              iconSize: 18,
+              icon: Icon(PhosphorIconsRegular.dotsThreeVertical,
+                  color: pal.muted, size: 18),
+              onSelected: (_) => _toggleFlag(report, flagged),
+              itemBuilder: (ctx) => [
+                PopupMenuItem(
+                  value: 'flag',
+                  child: Text(flagged ? 'Remove flag' : 'Flag as outdated'),
+                ),
               ],
             ),
           ),

@@ -18,21 +18,36 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final themeSwitch = find.widgetWithText(SwitchListTile, 'Dark theme');
-    expect(tester.widget<SwitchListTile>(themeSwitch).value, isFalse);
+    Switch switchFor(String label) => tester.widget<Switch>(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text(label),
+          matching: find.byType(MergeSemantics),
+        ),
+        matching: find.byType(Switch),
+      ),
+    );
 
-    await tester.tap(themeSwitch);
+    // Preferences are chips now, not a segmented control.
+    expect(find.text('Best signal'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Dark theme'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(switchFor('Dark theme').value, isFalse);
+    await tester.tap(find.text('Dark theme'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-
     expect(container.read(sessionProvider)?.darkMode, isTrue);
 
     await tester.scrollUntilVisible(
       find.text('Stay near services'),
-      240,
+      -240,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Stay near services'));
+    await tester.tap(find.text('Stay near services'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 

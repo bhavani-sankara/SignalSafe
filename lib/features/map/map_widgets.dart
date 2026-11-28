@@ -822,7 +822,7 @@ class SheetSectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 26, 20, 12),
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [

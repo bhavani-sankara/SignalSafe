@@ -3,11 +3,12 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
+import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
+import '../map/map_widgets.dart' show SheetSectionTitle;
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -16,7 +17,6 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return SessionGate(
       builder: (context, session) {
-        final pal = context.palette;
         final initials = session.userName.isEmpty
             ? 'S'
             : session.userName
@@ -26,275 +26,138 @@ class ProfileScreen extends ConsumerWidget {
                 .map((w) => w[0].toUpperCase())
                 .join();
 
+        void set(Session Function(Session) change) =>
+            ref.read(sessionProvider.notifier).update(change);
+
         return Scaffold(
           appBar: AppBar(title: const Text('Profile')),
           body: MaxWidthContent(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
+              padding: const EdgeInsets.fromLTRB(0, 4, 0, 112),
               children: [
-                // ── Profile header ───────────────────────────────────
                 _ProfileHeader(
                   initials: initials,
                   name: session.userName,
                   handle: session.catalog.userHandle,
                   onEdit: () => _rename(context, ref, session.userName),
-                ).animate().fadeIn(duration: 350.ms).slideY(begin: -0.04, end: 0),
+                ).animate().fadeIn(duration: 300.ms),
 
-                const SectionHeading('Appearance'),
+                const SheetSectionTitle('Travel preferences'),
+                _ChoiceRow(
+                  icon: PhosphorIconsRegular.simCard,
+                  title: 'Your network',
+                  options: const [
+                    ('jio', 'Jio'),
+                    ('airtel', 'Airtel'),
+                    ('vi', 'Vi'),
+                    ('bsnl', 'BSNL'),
+                  ],
+                  current: session.preferredOperator,
+                  onChanged: (v) => set(
+                    (s) => s.copyWith(preferredOperator: v, operatorFilter: v),
+                  ),
+                ),
+                _ChoiceRow(
+                  icon: PhosphorIconsRegular.steeringWheel,
+                  title: 'How you travel',
+                  options: const [
+                    ('car', 'Car'),
+                    ('bike', 'Bike'),
+                    ('transit', 'Transit'),
+                    ('walk', 'Walk'),
+                  ],
+                  current: session.travelMode,
+                  onChanged: (v) => set((s) => s.copyWith(travelMode: v)),
+                ),
+                _ChoiceRow(
+                  icon: PhosphorIconsRegular.signpost,
+                  title: 'Pick routes by',
+                  options: const [
+                    ('connectivity', 'Best signal'),
+                    ('balanced', 'Balanced'),
+                    ('fastest', 'Fastest'),
+                  ],
+                  current: session.routePref,
+                  onChanged: (v) => set((s) => s.copyWith(routePref: v)),
+                ),
 
-                Glass(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 16, vertical: 4),
-                  child: SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: pal.secondaryContainer,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(PhosphorIconsRegular.moon,
-                          color: pal.beacon, size: 18),
+                const SheetSectionTitle('Safety'),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.warning,
+                  title: 'Avoid long blackspots',
+                  subtitle: 'Prefer routes with fewer signal gaps',
+                  value: session.avoidLongBlackspots,
+                  onChanged: (v) =>
+                      set((s) => s.copyWith(avoidLongBlackspots: v)),
+                ),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.firstAid,
+                  title: 'Stay near services',
+                  subtitle: 'Prefer routes with fuel and hospitals',
+                  value: session.stayNearServices,
+                  onChanged: (v) => set((s) => s.copyWith(stayNearServices: v)),
+                ),
+
+                const SheetSectionTitle('Notify me about'),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.cellSignalSlash,
+                  title: 'Upcoming blackspots',
+                  value: session.notify.blackspots,
+                  onChanged: (v) => set(
+                    (s) => s.copyWith(notify: s.notify.copyWith(blackspots: v)),
+                  ),
+                ),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.arrowsCounterClockwise,
+                  title: 'Signal lost or restored',
+                  value: session.notify.lossRestore,
+                  onChanged: (v) => set(
+                    (s) =>
+                        s.copyWith(notify: s.notify.copyWith(lossRestore: v)),
+                  ),
+                ),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.wifiHigh,
+                  title: 'Approaching recovery points',
+                  value: session.notify.recovery,
+                  onChanged: (v) => set(
+                    (s) => s.copyWith(notify: s.notify.copyWith(recovery: v)),
+                  ),
+                ),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.bellRinging,
+                  title: 'Safety alerts',
+                  value: session.notify.safety,
+                  onChanged: (v) => set(
+                    (s) => s.copyWith(notify: s.notify.copyWith(safety: v)),
+                  ),
+                ),
+
+                const SheetSectionTitle('Appearance'),
+                _ToggleRow(
+                  icon: PhosphorIconsRegular.moon,
+                  title: 'Dark theme',
+                  subtitle: 'Easier on the eyes at night',
+                  value: session.darkMode,
+                  onChanged: (v) => set((s) => s.copyWith(darkMode: v)),
+                ),
+
+                if (session.catalog.savedPlaces.isNotEmpty) ...[
+                  const SheetSectionTitle('Saved places'),
+                  for (final place in session.catalog.savedPlaces)
+                    _Row(
+                      icon: PhosphorIconsRegular.mapPinLine,
+                      title: place['label']!.split(' · ').first,
+                      subtitle: place['label']!.contains(' · ')
+                          ? place['label']!.split(' · ').last
+                          : null,
                     ),
-                    title: const Text('Dark theme',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('Easier on the eyes at night.',
-                        style: TextStyle(color: pal.muted, fontSize: 13)),
-                    value: session.darkMode,
-                    onChanged: (v) => ref
-                        .read(sessionProvider.notifier)
-                        .update((s) => s.copyWith(darkMode: v)),
-                  ),
-                ).animate(delay: 60.ms).fadeIn(duration: 300.ms),
-
-                const SectionHeading('Travel preferences'),
-
-                Glass(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SectionLabel('Preferred network'),
-                      _segments(
-                        context,
-                        const ['jio', 'airtel', 'vi', 'bsnl'],
-                        const ['Jio', 'Airtel', 'Vi', 'BSNL'],
-                        session.preferredOperator,
-                        (v) => ref.read(sessionProvider.notifier).update(
-                              (s) => s.copyWith(
-                                  preferredOperator: v, operatorFilter: v),
-                            ),
-                      ),
-                      const SizedBox(height: 20),
-                      SectionLabel('Travel mode'),
-                      _segments(
-                        context,
-                        const ['car', 'bike', 'transit', 'walk'],
-                        const ['Car', 'Bike', 'Transit', 'Walk'],
-                        session.travelMode,
-                        (v) => ref
-                            .read(sessionProvider.notifier)
-                            .update((s) => s.copyWith(travelMode: v)),
-                      ),
-                      const SizedBox(height: 20),
-                      SectionLabel('Route preference'),
-                      _segments(
-                        context,
-                        const ['connectivity', 'balanced', 'fastest'],
-                        const ['Best signal', 'Balanced', 'Fastest'],
-                        session.routePref,
-                        (v) => ref
-                            .read(sessionProvider.notifier)
-                            .update((s) => s.copyWith(routePref: v)),
-                      ),
-                    ],
-                  ),
-                ).animate(delay: 80.ms).fadeIn(duration: 300.ms),
-
-                const SectionHeading('Safety'),
-
-                Glass(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      _switchTile(
-                        context,
-                        ref,
-                        icon: PhosphorIconsRegular.warning,
-                        title: 'Avoid long blackspots',
-                        subtitle: 'Prefer routes with fewer signal gaps.',
-                        value: session.avoidLongBlackspots,
-                        next: (v) => session.copyWith(avoidLongBlackspots: v),
-                      ),
-                      Divider(height: 1, color: pal.border),
-                      _switchTile(
-                        context,
-                        ref,
-                        icon: PhosphorIconsRegular.firstAid,
-                        title: 'Stay near services',
-                        subtitle: 'Prefer routes with fuel and hospitals.',
-                        value: session.stayNearServices,
-                        next: (v) => session.copyWith(stayNearServices: v),
-                      ),
-                    ],
-                  ),
-                ).animate(delay: 100.ms).fadeIn(duration: 300.ms),
-
-                const SectionHeading('Notifications'),
-
-                Glass(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      _notifyTile(context, ref, 'Upcoming blackspots',
-                          session.notify.blackspots,
-                          (v) => session.notify.copyWith(blackspots: v)),
-                      Divider(height: 1, color: pal.border),
-                      _notifyTile(context, ref, 'Signal lost or restored',
-                          session.notify.lossRestore,
-                          (v) => session.notify.copyWith(lossRestore: v)),
-                      Divider(height: 1, color: pal.border),
-                      _notifyTile(context, ref, 'Approaching recovery points',
-                          session.notify.recovery,
-                          (v) => session.notify.copyWith(recovery: v)),
-                      Divider(height: 1, color: pal.border),
-                      _notifyTile(context, ref, 'Safety alerts',
-                          session.notify.safety,
-                          (v) => session.notify.copyWith(safety: v)),
-                    ],
-                  ),
-                ).animate(delay: 120.ms).fadeIn(duration: 300.ms),
-
-                const SectionHeading('Saved places'),
-
-                for (final place in session.catalog.savedPlaces)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Glass(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      child: ListTile(
-                        leading: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: pal.secondaryContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(PhosphorIconsRegular.mapPinLine,
-                              color: pal.beacon, size: 18),
-                        ),
-                        title: Text(
-                          place['label']!.split(' · ').first,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: place['label']!.contains(' · ')
-                            ? Text(
-                                place['label']!.split(' · ').last,
-                                style: TextStyle(
-                                    color: pal.muted, fontSize: 13),
-                              )
-                            : null,
-                      ),
-                    ),
-                  ),
+                ],
               ],
             ),
           ),
         );
       },
-    );
-  }
-
-  Widget _segments(
-    BuildContext context,
-    List<String> values,
-    List<String> labels,
-    String current,
-    ValueChanged<String> onChanged,
-  ) {
-    final pal = context.palette;
-    return SizedBox(
-      width: double.infinity,
-      child: SegmentedButton<String>(
-        showSelectedIcon: false,
-        segments: [
-          for (var i = 0; i < values.length; i++)
-            ButtonSegment(
-                value: values[i],
-                label: Text(labels[i],
-                    style: const TextStyle(fontSize: 13))),
-        ],
-        selected: {current},
-        onSelectionChanged: (s) => onChanged(s.first),
-        style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
-          foregroundColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.selected)
-                  ? pal.onSecondaryContainer
-                  : pal.muted),
-          backgroundColor: WidgetStateProperty.resolveWith((states) =>
-              states.contains(WidgetState.selected)
-                  ? pal.secondaryContainer
-                  : pal.surface),
-          side: WidgetStatePropertyAll(BorderSide(color: pal.border)),
-          shape: const WidgetStatePropertyAll(
-            RoundedRectangleBorder(
-                borderRadius: BorderRadius.all(Radius.circular(10))),
-          ),
-          textStyle: WidgetStatePropertyAll(
-            TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _switchTile(
-    BuildContext context,
-    WidgetRef ref, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required Session Function(bool) next,
-  }) {
-    final pal = context.palette;
-    return SwitchListTile(
-      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      secondary: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: pal.elevated,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Icon(icon, color: pal.muted, size: 18),
-      ),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-      subtitle:
-          Text(subtitle, style: TextStyle(color: pal.muted, fontSize: 13)),
-      value: value,
-      onChanged: (v) => ref
-          .read(sessionProvider.notifier)
-          .update((_) => next(v)),
-    );
-  }
-
-  Widget _notifyTile(
-    BuildContext context,
-    WidgetRef ref,
-    String title,
-    bool value,
-    NotifyPrefs Function(bool) next,
-  ) {
-    return SwitchListTile(
-      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-      value: value,
-      onChanged: (v) => ref
-          .read(sessionProvider.notifier)
-          .update((s) => s.copyWith(notify: next(v))),
     );
   }
 
@@ -327,9 +190,10 @@ class ProfileScreen extends ConsumerWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Profile header
+// Pieces: the same row language as the Map sheet, Trips and Community.
 // ---------------------------------------------------------------------------
 
+/// Round avatar, name and area, and a round edit button. No card around it.
 class _ProfileHeader extends StatelessWidget {
   const _ProfileHeader({
     required this.initials,
@@ -347,93 +211,194 @@ class _ProfileHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: dark
-                ? [
-                    pal.elevated,
-                    pal.primaryContainer.withValues(alpha: 0.5),
-                  ]
-                : [
-                    pal.secondaryContainer.withValues(alpha: 0.5),
-                    pal.surface,
-                  ],
-          ),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: pal.border),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    pal.beacon,
-                    pal.beacon.withValues(alpha: 0.7),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: pal.beacon.withValues(alpha: 0.3),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Center(
-                child: Text(
-                  initials,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 22,
-                  ),
+      padding: const EdgeInsets.fromLTRB(20, 8, 16, 4),
+      child: Row(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: pal.beacon,
+              shape: BoxShape.circle,
+            ),
+            child: Center(
+              child: Text(
+                initials,
+                style: TextStyle(
+                  color: dark ? pal.ink : Colors.white,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 20,
                 ),
               ),
             ),
-            const SizedBox(width: 16),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.3,
+                    color: pal.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(handle, style: TextStyle(color: pal.muted, fontSize: 13)),
+              ],
+            ),
+          ),
+          CircleAction(
+            icon: PhosphorIconsRegular.pencilSimple,
+            tooltip: 'Edit name',
+            onTap: onEdit,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Grey icon circle, title, optional grey line, optional trailing widget.
+class _Row extends StatelessWidget {
+  const _Row({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: dark ? pal.elevated : const Color(0xFFEEF1F5),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 19, color: pal.text),
+            ),
+            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    name,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w700),
+                    title,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: pal.text,
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(handle,
-                      style: TextStyle(color: pal.muted, fontSize: 13)),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(fontSize: 13, color: pal.muted),
+                    ),
+                  ],
                 ],
               ),
             ),
-            IconButton(
-              tooltip: 'Edit name',
-              onPressed: onEdit,
-              icon: const Icon(PhosphorIconsRegular.pencilSimple, size: 18),
-              style: IconButton.styleFrom(
-                backgroundColor: pal.surface,
-                foregroundColor: pal.muted,
-                minimumSize: const Size(44, 44),
-              ),
-            ),
+            ?trailing,
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ToggleRow extends StatelessWidget {
+  const _ToggleRow({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+    this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: _Row(
+        icon: icon,
+        title: title,
+        subtitle: subtitle,
+        onTap: () => onChanged(!value),
+        trailing: Switch(value: value, onChanged: onChanged),
+      ),
+    );
+  }
+}
+
+/// A row whose choices sit under it as filter chips (same chips as the map
+/// and Community), instead of a boxy segmented control.
+class _ChoiceRow extends StatelessWidget {
+  const _ChoiceRow({
+    required this.icon,
+    required this.title,
+    required this.options,
+    required this.current,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final List<(String, String)> options;
+  final String current;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _Row(icon: icon, title: title),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(74, 0, 16, 10),
+          child: Wrap(
+            spacing: PillMetrics.gap,
+            runSpacing: PillMetrics.gap,
+            children: [
+              for (final (value, label) in options)
+                FilterChipPill(
+                  label: label,
+                  selected: value == current,
+                  onTap: () => onChanged(value),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

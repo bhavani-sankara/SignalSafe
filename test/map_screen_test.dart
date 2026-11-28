@@ -54,10 +54,18 @@ void main() {
   ) async {
     await _pumpMap(tester);
     expect(find.text('Where to?'), findsOneWidget);
-    expect(find.byTooltip('Directions'), findsOneWidget);
+    // No extra directions button: "Where to?" does that job.
+    expect(find.byTooltip('Directions'), findsNothing);
     expect(find.byType(SpringSheet), findsOneWidget);
-    // Opens tucked at the bottom: only the area strip shows.
-    expect(tester.getTopLeft(find.text('Gachibowli')).dy, greaterThan(750));
+    // Opens tucked at the bottom: only the "Signal near you" strip shows,
+    // with a one-line readout for every network and no trip content.
+    expect(
+      tester.getTopLeft(find.text('Signal near you')).dy,
+      greaterThan(750),
+    );
+    expect(find.textContaining('Airtel strong'), findsOneWidget);
+    expect(find.text('Gachibowli'), findsNothing);
+    expect(find.text('Continue your trip'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -65,7 +73,15 @@ void main() {
     tester,
   ) async {
     final container = await _pumpMap(tester);
-    await tester.tap(find.byTooltip('Directions'));
+    // Open the sheet, then ask Signal Check for the trip.
+    await tester.fling(
+      find.text('Signal near you'),
+      const Offset(0, -300),
+      1500,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.tap(find.textContaining('to Srisailam?'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
@@ -105,10 +121,16 @@ void main() {
     final sheet = tester.state(find.byType(SpringSheet));
     expect(sheet, isNotNull);
     // Peek → half → full, one flick per detent.
-    await tester.fling(find.text('Gachibowli'), const Offset(0, -300), 1500);
+    await tester.fling(
+      find.text('Signal near you'),
+      const Offset(0, -300),
+      1500,
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.textContaining('Signal Check'), findsOneWidget);
+    expect(find.text('Signal right here'), findsOneWidget);
+    expect(find.text('Your trip'), findsNothing);
     await tester.fling(
       find.textContaining('Signal Check'),
       const Offset(0, -300),
@@ -123,6 +145,27 @@ void main() {
       find.ancestor(of: find.text('Where to?'), matching: find.byType(Opacity)).first,
     );
     expect(opacity.opacity, 0);
+
+    // At full, a flick scrolls the content and keeps gliding the same way
+    // after the finger lifts (it used to fling back to the top).
+    final scrollables = find.byType(Scrollable);
+    ScrollPosition? body;
+    for (var i = 0; i < scrollables.evaluate().length; i++) {
+      final p = tester.state<ScrollableState>(scrollables.at(i)).position;
+      if (p.axis == Axis.vertical && p.maxScrollExtent > 0) body = p;
+    }
+    expect(body, isNotNull);
+    await tester.fling(
+      find.text('Signal right here'),
+      const Offset(0, -120),
+      2000,
+    );
+    final atRelease = body!.pixels;
+    expect(atRelease, greaterThan(0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(body.pixels, greaterThan(atRelease));
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
