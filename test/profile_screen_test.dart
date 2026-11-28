@@ -34,27 +34,16 @@ void main() {
     expect(find.text('How you travel'), findsNothing);
     expect(find.text('Best signal'), findsNothing);
 
-    await tester.scrollUntilVisible(
-      find.text('Dark theme'),
-      240,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.ensureVisible(find.text('Dark theme'));
+    await tester.pumpAndSettle();
     expect(switchFor('Dark theme').value, isFalse);
     await tester.tap(find.text('Dark theme'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(container.read(sessionProvider)?.darkMode, isTrue);
 
-    await tester.scrollUntilVisible(
-      find.text('Stay near services'),
-      -240,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.text('Stay near services'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-
-    expect(container.read(sessionProvider)?.avoidLongBlackspots, isTrue);
-    expect(container.read(sessionProvider)?.stayNearServices, isTrue);
+    // Route choices live only on the Drive sheet chips now.
+    expect(find.text('Avoid long blackspots'), findsNothing);
+    expect(find.text('Stay near services'), findsNothing);
   });
 }

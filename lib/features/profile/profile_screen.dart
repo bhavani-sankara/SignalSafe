@@ -75,28 +75,6 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
 
-                const _GroupTitle('Safety'),
-                _Group(
-                  children: [
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.warning,
-                      title: 'Avoid long blackspots',
-                      subtitle: 'Prefer routes with fewer signal gaps',
-                      value: session.avoidLongBlackspots,
-                      onChanged: (v) =>
-                          set((s) => s.copyWith(avoidLongBlackspots: v)),
-                    ),
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.firstAid,
-                      title: 'Stay near services',
-                      subtitle: 'Prefer routes with fuel and hospitals',
-                      value: session.stayNearServices,
-                      onChanged: (v) =>
-                          set((s) => s.copyWith(stayNearServices: v)),
-                    ),
-                  ],
-                ),
-
                 const _GroupTitle('Notify me about'),
                 _Group(
                   children: [
