@@ -345,6 +345,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
+                                    // Until the chatbot ships, this opens
+                                    // the sheet on the Signal Check card.
+                                    onAssistant: () =>
+                                        _sheet.snapTo(SheetDetent.half),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;

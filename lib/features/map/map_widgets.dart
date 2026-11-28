@@ -325,23 +325,31 @@ class CategoryChips extends StatelessWidget {
     super.key,
     required this.selected,
     required this.onSelected,
+    this.onAssistant,
   });
 
   final String? selected;
   final ValueChanged<String?> onSelected;
 
+  /// When set, a "Signal Check" chip leads the row, where Google puts
+  /// "Ask Maps": the way into the assistant.
+  final VoidCallback? onAssistant;
+
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
+    final lead = onAssistant == null ? 0 : 1;
     return SizedBox(
       height: 44,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         clipBehavior: Clip.none,
-        itemCount: mapCategories.length,
+        itemCount: mapCategories.length + lead,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, i) {
+        itemBuilder: (context, index) {
+          if (index < lead) return _AssistantChip(onTap: onAssistant!);
+          final i = index - lead;
           final (id, label) = mapCategories[i];
           final on = selected == id;
           return Semantics(
@@ -385,6 +393,58 @@ class CategoryChips extends StatelessWidget {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+/// Outlined, blue-tinted chip with a sparkle: "Signal Check".
+class _AssistantChip extends StatelessWidget {
+  const _AssistantChip({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      button: true,
+      label: 'Signal Check, ask about signal on your trip',
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.only(left: 10, right: 14),
+          decoration: BoxDecoration(
+            color: dark
+                ? Color.alphaBlend(
+                    pal.beacon.withValues(alpha: 0.16),
+                    pal.surface,
+                  )
+                : const Color(0xFFF1F5FE),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: pal.beacon.withValues(alpha: dark ? 0.7 : 0.55),
+            ),
+            boxShadow: softShadow(context),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(PhosphorIconsFill.sparkle, size: 16, color: pal.beacon),
+              const SizedBox(width: 6),
+              Text(
+                'Signal Check',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: dark ? pal.text : const Color(0xFF0F3A94),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -66,6 +66,12 @@ void main() {
     expect(find.textContaining('Airtel strong'), findsOneWidget);
     expect(find.text('Gachibowli'), findsNothing);
     expect(find.text('Continue your trip'), findsNothing);
+    // The assistant chip leads the chip row, like Google's "Ask Maps", and
+    // opens the sheet on the Signal Check card.
+    await tester.tap(find.bySemanticsLabel(RegExp('^Signal Check')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.text('Gachibowli to Srisailam?'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -128,11 +134,11 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
-    expect(find.textContaining('Signal Check'), findsOneWidget);
+    expect(find.text('Gachibowli to Srisailam?'), findsOneWidget);
     expect(find.text('Signal right here'), findsOneWidget);
     expect(find.text('Your trip'), findsNothing);
     await tester.fling(
-      find.textContaining('Signal Check'),
+      find.text('Gachibowli to Srisailam?'),
       const Offset(0, -300),
       1500,
     );
