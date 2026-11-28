@@ -117,9 +117,13 @@ class _SpringSheetState extends State<SpringSheet>
         ? math.min(widget.halfHeight! + _bottomClearance, _available * 0.8)
         : _available * widget.halfFraction + _bottomClearance,
   );
-  // Full stops just below the status bar; the handle sits on the sheet's
-  // top edge (no extra status-bar spacer inside the sheet).
-  double get _full => _available;
+  /// Map left showing between the status bar and the fully expanded sheet,
+  /// so the sheet never takes over the whole screen.
+  static const fullTopGap = 36.0;
+
+  // Full stops a strip below the status bar; the handle sits on the sheet's
+  // top edge (no status-bar spacer inside the sheet).
+  double get _full => _available - fullTopGap;
 
   double _px(SheetDetent d) => switch (d) {
     SheetDetent.peek => _peek,
