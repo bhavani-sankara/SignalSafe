@@ -205,7 +205,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             onOperator: (op) => ref
                                 .read(sessionProvider.notifier)
                                 .update((s) => s.copyWith(operatorFilter: op)),
-                            onOptions: () => _routeOptions(context),
                             onShare: () => _share(context),
                             onClose: () => _exitDirections(session),
                           )
@@ -889,44 +888,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     'Saved to Trips (demo)',
     PhosphorIconsRegular.bookmarkSimple,
   );
-
-  Future<void> _routeOptions(BuildContext context) {
-    return showStagedSheet<void>(
-      context: context,
-      title: 'Route options',
-      subtitle: 'Signal-aware choices for this drive',
-      builder: (context) => Consumer(
-        builder: (context, ref, _) {
-          final s = ref.watch(sessionProvider);
-          if (s == null) return const SizedBox.shrink();
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SwitchListTile(
-                  title: const Text('Avoid blackspots'),
-                  subtitle: const Text('Skip long stretches with no signal'),
-                  value: s.avoidLongBlackspots,
-                  onChanged: (v) =>
-                      _applyPrefs((s) => s.copyWith(avoidLongBlackspots: v)),
-                ),
-                SwitchListTile(
-                  title: const Text('Near help points'),
-                  subtitle: const Text(
-                    'Prefer roads with hospitals and police',
-                  ),
-                  value: s.stayNearServices,
-                  onChanged: (v) =>
-                      _applyPrefs((s) => s.copyWith(stayNearServices: v)),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
 
   void _offline(BuildContext context) {
     ref.read(sessionProvider.notifier).update((s) {

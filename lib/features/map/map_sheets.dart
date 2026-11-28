@@ -723,14 +723,12 @@ class DirectionsHeader extends StatelessWidget {
     super.key,
     required this.session,
     required this.onOperator,
-    required this.onOptions,
     required this.onShare,
     required this.onClose,
   });
 
   final Session session;
   final ValueChanged<String> onOperator;
-  final VoidCallback onOptions;
   final VoidCallback onShare;
   final VoidCallback onClose;
 
@@ -757,12 +755,6 @@ class DirectionsHeader extends StatelessWidget {
                     ),
                   ),
                 ),
-                CircleAction(
-                  icon: PhosphorIconsRegular.slidersHorizontal,
-                  tooltip: 'Route options',
-                  onTap: onOptions,
-                ),
-                const SizedBox(width: 14),
                 CircleAction(
                   icon: PhosphorIconsRegular.shareNetwork,
                   tooltip: 'Share route',
