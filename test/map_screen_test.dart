@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:signalsafe/core/session.dart';
+import 'package:signalsafe/features/assistant/assistant_screen.dart';
 import 'package:signalsafe/features/map/map_screen.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 import 'package:signalsafe/widgets/spring_sheet.dart';
@@ -19,9 +21,19 @@ Future<ProviderContainer> _pumpMap(WidgetTester tester) async {
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: MaterialApp(
+      child: MaterialApp.router(
         theme: AppTheme.of(Brightness.light),
-        home: const MapScreen(),
+        routerConfig: GoRouter(
+          routes: [
+            GoRoute(path: '/', builder: (c, s) => const MapScreen()),
+            GoRoute(
+              path: '/assistant',
+              builder: (c, s) => AssistantScreen(
+                initialQuestion: s.uri.queryParameters['q'],
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -67,11 +79,16 @@ void main() {
     expect(find.text('Gachibowli'), findsNothing);
     expect(find.text('Continue your trip'), findsNothing);
     // The assistant chip leads the chip row, like Google's "Ask Maps", and
-    // opens the sheet on the Signal Check card.
+    // opens the Signal Check chat, where you can type anything.
     await tester.tap(find.bySemanticsLabel(RegExp('^Signal Check')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ask about signal…'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'nearest hospital');
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(find.text('Gachibowli to Srisailam?'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Closest hospitals'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -88,6 +105,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
     await tester.tap(find.textContaining('to Srisailam?'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 800));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('best-signal route'), findsOneWidget);
+    await tester.tap(find.text('Show the route'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 

@@ -170,8 +170,7 @@ class ExploreBody extends StatelessWidget {
     required this.session,
     required this.scroll,
     required this.physics,
-    required this.onDirections,
-    required this.onTripDetails,
+    required this.onAsk,
     required this.onPlace,
     required this.onTower,
     required this.onReport,
@@ -181,8 +180,8 @@ class ExploreBody extends StatelessWidget {
   final Session session;
   final ScrollController scroll;
   final ScrollPhysics physics;
-  final VoidCallback onDirections;
-  final VoidCallback onTripDetails;
+  /// Opens Signal Check; null opens it empty, a string asks that question.
+  final void Function([String? question]) onAsk;
   final ValueChanged<Place> onPlace;
   final ValueChanged<Tower> onTower;
   final ValueChanged<SignalReport> onReport;
@@ -215,11 +214,7 @@ class ExploreBody extends StatelessWidget {
         // 1. The assistant first, like "Make plans with Ask Maps".
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: _PlanCard(
-            session: session,
-            onRoute: onDirections,
-            onCoverage: onTripDetails,
-          ),
+          child: _PlanCard(session: session, onAsk: onAsk),
         ),
         // 2. The one thing the app should always answer.
         const SheetSectionTitle('Signal right here'),
@@ -481,78 +476,113 @@ class ReadyCard extends StatelessWidget {
 /// "Make plans with Ask Maps", as ours: a tinted card with a title, stacked
 /// suggestion pills, and a cluster of round glyphs on the right.
 class _PlanCard extends StatelessWidget {
-  const _PlanCard({
-    required this.session,
-    required this.onRoute,
-    required this.onCoverage,
-  });
+  const _PlanCard({required this.session, required this.onAsk});
 
   final Session session;
-  final VoidCallback onRoute;
-  final VoidCallback onCoverage;
+  final void Function([String? question]) onAsk;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final from = session.origin.name.split(',').first;
+    final ideas = [
+      '$from to ${session.destination.name}?',
+      'Where does ${operatorLabel(session.preferredOperator)} drop?',
+    ];
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
       decoration: BoxDecoration(
         color: dark ? pal.elevated : const Color(0xFFEEF2F9),
         borderRadius: BorderRadius.circular(20),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(text: 'Make plans with  '),
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Icon(
-                          PhosphorIconsFill.sparkle,
-                          size: 15,
-                          color: pal.beacon,
-                        ),
-                      ),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text.rich(
                       TextSpan(
-                        text: ' Signal Check',
-                        style: TextStyle(
-                          color: pal.beacon,
-                          fontWeight: FontWeight.w600,
+                        children: [
+                          const TextSpan(text: 'Make plans with  '),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: Icon(
+                              PhosphorIconsFill.sparkle,
+                              size: 15,
+                              color: pal.beacon,
+                            ),
+                          ),
+                          TextSpan(
+                            text: ' Signal Check',
+                            style: TextStyle(
+                              color: pal.beacon,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                        color: pal.text,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    for (final idea in ideas) ...[
+                      SuggestionPill(
+                        icon: Icons.subdirectory_arrow_right_rounded,
+                        label: idea,
+                        onTap: () => onAsk(idea),
+                      ),
+                      if (idea != ideas.last) const SizedBox(height: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              const _GlyphCluster(),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // Looks like a text box so it's obvious you can type anything.
+          Semantics(
+            button: true,
+            label: 'Ask Signal Check anything',
+            excludeSemantics: true,
+            child: Material(
+              color: dark ? pal.surface : Colors.white,
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onAsk(),
+                child: SizedBox(
+                  height: 44,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Text(
+                          'Ask anything about signal…',
+                          style: TextStyle(fontSize: 14.5, color: pal.muted),
                         ),
                       ),
+                      Icon(
+                        PhosphorIconsFill.sparkle,
+                        size: 18,
+                        color: pal.beacon,
+                      ),
+                      const SizedBox(width: 14),
                     ],
                   ),
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w500,
-                    color: pal.text,
-                  ),
                 ),
-                const SizedBox(height: 12),
-                SuggestionPill(
-                  icon: Icons.subdirectory_arrow_right_rounded,
-                  label: '$from to ${session.destination.name}?',
-                  onTap: onRoute,
-                ),
-                const SizedBox(height: 8),
-                SuggestionPill(
-                  icon: Icons.subdirectory_arrow_right_rounded,
-                  label:
-                      'Where does ${operatorLabel(session.preferredOperator)} drop?',
-                  onTap: onCoverage,
-                ),
-              ],
+              ),
             ),
           ),
-          const SizedBox(width: 6),
-          const _GlyphCluster(),
         ],
       ),
     );

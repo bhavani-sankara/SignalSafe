@@ -19,6 +19,7 @@ import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
 import '../../widgets/staged_sheet.dart';
+import '../assistant/assistant_screen.dart' show assistantShowRoute;
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 
@@ -264,8 +265,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           session: session,
                           scroll: scroll,
                           physics: physics,
-                          onDirections: () => _enterDirections(session),
-                          onTripDetails: () => context.push('/trip/t1'),
+                          onAsk: ([q]) => _openAssistant(session, q),
                           onPlace: (p) => _placeSheet(context, p),
                           onTower: (t) => _towerSheet(context, t),
                           onReport: (r) => _reportSheet(context, r),
@@ -345,10 +345,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
-                                    // Until the chatbot ships, this opens
-                                    // the sheet on the Signal Check card.
                                     onAssistant: () =>
-                                        _sheet.snapTo(SheetDetent.half),
+                                        _openAssistant(session),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;
@@ -964,6 +962,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
           ),
         ),
       );
+  }
+
+  /// Opens Signal Check, optionally with a question already asked. If an
+  /// answer's "Show the route" is tapped, we land in directions.
+  Future<void> _openAssistant(Session session, [String? question]) async {
+    final q = question == null
+        ? ''
+        : '?q=${Uri.encodeQueryComponent(question)}';
+    final result = await context.push<String>('/assistant$q');
+    if (!mounted) return;
+    if (result == assistantShowRoute) _enterDirections(session);
   }
 
   // ── Modal sheets: scrim first, then the sheet ────────────────────────────
