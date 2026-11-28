@@ -7,7 +7,6 @@ import '../features/community/community_screen.dart';
 import '../features/map/map_screen.dart';
 import '../features/map/search_screen.dart';
 import '../features/navigation/navigation_screen.dart';
-import '../features/planning/compare_screen.dart';
 import '../features/planning/report_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/safety/safety_screen.dart';
@@ -80,10 +79,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/report',
         pageBuilder: (c, s) => _risePage(s, const ReportScreen()),
-      ),
-      GoRoute(
-        path: '/compare',
-        pageBuilder: (c, s) => _risePage(s, const CompareScreen()),
       ),
       // Navigation fades through night navy: the light app dims into the
       // dark driving view.

@@ -205,7 +205,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             onOperator: (op) => ref
                                 .read(sessionProvider.notifier)
                                 .update((s) => s.copyWith(operatorFilter: op)),
-                            onShare: () => _share(context),
                             onClose: () => _exitDirections(session),
                           )
                         : ExploreHeader(
@@ -239,7 +238,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           onSave: () => _save(context),
                           onOffline: () => _offline(context),
                           onReport: () => context.push('/report'),
-                          onCompare: () => context.push('/compare'),
                         )
                       : const SizedBox(width: double.infinity),
                 ),
