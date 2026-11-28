@@ -101,7 +101,6 @@ class _SpringSheetState extends State<SpringSheet>
 
   double _bottomClearance = 0;
   double _available = 0; // room between status bar and screen bottom
-  double _topInset = 0; // status bar height
   double _height = 0;
   SheetDetent _detent = SheetDetent.half;
   bool _initialised = false;
@@ -118,9 +117,9 @@ class _SpringSheetState extends State<SpringSheet>
         ? math.min(widget.halfHeight! + _bottomClearance, _available * 0.8)
         : _available * widget.halfFraction + _bottomClearance,
   );
-  // Full covers the status bar too, so the handle stays attached to the
-  // sheet's top edge instead of floating under a strip of map.
-  double get _full => _available + _topInset;
+  // Full stops just below the status bar; the handle sits on the sheet's
+  // top edge (no extra status-bar spacer inside the sheet).
+  double get _full => _available;
 
   double _px(SheetDetent d) => switch (d) {
     SheetDetent.peek => _peek,
@@ -298,11 +297,9 @@ class _SpringSheetState extends State<SpringSheet>
         final available = constraints.maxHeight - media.padding.top;
         final layoutChanged =
             clearance != _bottomClearance ||
-            available != _available ||
-            media.padding.top != _topInset;
+            available != _available;
         _bottomClearance = clearance;
         _available = available;
-        _topInset = media.padding.top;
         if (!_initialised) {
           _initialised = true;
           _height = _px(_detent);
@@ -313,8 +310,9 @@ class _SpringSheetState extends State<SpringSheet>
           _notifyAfterLayout();
         }
 
-        // Corners flatten as the sheet becomes the full screen.
-        final radius = 28 * (1 - _expansion);
+        // The sheet never covers the status bar, so it stays a rounded card
+        // even at full height.
+        const radius = 28.0;
 
         return Align(
           alignment: Alignment.bottomCenter,
@@ -353,8 +351,6 @@ class _SpringSheetState extends State<SpringSheet>
                       padding: EdgeInsets.only(bottom: _bottomClearance),
                       child: Column(
                         children: [
-                          // Status-bar spacer grows in as the sheet goes full.
-                          SizedBox(height: media.padding.top * _expansion),
                           _Handle(onTap: _cycle, fade: _expansion),
                           Expanded(
                             // Header + body are laid out at least 240 tall
