@@ -7,11 +7,8 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../backend/backend.dart';
-import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
-import '../../widgets/hud.dart' show operatorLabel;
-import '../../widgets/pills.dart';
 
 /// The short tour after a first sign-in: four swipeable pages, each with a
 /// small live illustration, and the last one sets your SIM.
@@ -95,12 +92,12 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
       art: const _SosArt(),
     ),
     _Page(
-      title: 'Which SIM\ndo you use?',
+      title: 'Drive with\nthe community',
       body:
-          'We\'ll show your network first everywhere. You can change it '
-          'later in Profile.',
-      tint: const Color(0xFF16A34A),
-      art: const _SimArt(),
+          'Drivers share what the signal is really like. Agree, or flag a '
+          'report that\'s out of date, and the map stays honest for everyone.',
+      tint: const Color(0xFF7C3AED),
+      art: const _CommunityArt(),
     ),
   ];
 
@@ -295,132 +292,210 @@ class _PageBody extends StatelessWidget {
 // Illustrations: small, live, and made from the app's own pieces.
 // ---------------------------------------------------------------------------
 
-/// A route card whose signal bars grow in, stretch by stretch.
-class _SignalArt extends StatelessWidget {
+/// A winding road that draws itself in, coloured by signal, with little
+/// signal badges popping up over each stretch and a car driving through.
+class _SignalArt extends StatefulWidget {
   const _SignalArt();
 
-  static const _levels = [
-    'good',
-    'good',
-    'good',
-    'moderate',
-    'good',
-    'moderate',
-    'weak',
-    'none',
-    'none',
-    'none',
-    'weak',
-    'moderate',
-    'good',
-    'good',
-    'good',
-    'good',
-  ];
-  static const _heights = {
-    'good': 1.0,
-    'moderate': 0.66,
-    'weak': 0.4,
-    'none': 0.14,
-  };
+  @override
+  State<_SignalArt> createState() => _SignalArtState();
+}
+
+class _SignalArtState extends State<_SignalArt> with TickerProviderStateMixin {
+  late final _draw = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1300),
+  )..forward();
+  late final _drive = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 6),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _draw.dispose();
+    _drive.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    return _Card(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+    // Badge spots as fractions of the box, over each stretch of road.
+    const badges = [
+      (0.20, 0.16, 4, 'good'),
+      (0.74, 0.44, 0, 'none'),
+      (0.80, 0.70, 3, 'good'),
+    ];
+    return SizedBox(
+      width: 300,
+      height: 300,
+      child: Stack(
         children: [
-          Row(
-            children: [
-              Icon(PhosphorIconsFill.mapTrifold, size: 18, color: pal.beacon),
-              const SizedBox(width: 8),
-              Text(
-                'Hyderabad → Srisailam',
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                  color: pal.text,
+          Positioned.fill(
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_draw, _drive]),
+              builder: (context, _) => CustomPaint(
+                painter: _WindingRoadPainter(
+                  draw: Curves.easeInOutCubic.transform(_draw.value),
+                  car: _drive.value,
+                  pal: pal,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '213 km · 4 h 10 min',
-            style: TextStyle(fontSize: 12, color: pal.muted),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            height: 72,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                for (var i = 0; i < _levels.length; i++)
-                  Expanded(
-                    child:
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 1.5),
-                          child: FractionallySizedBox(
-                            heightFactor: _heights[_levels[i]],
-                            alignment: Alignment.bottomCenter,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: pal.level(_levels[i]),
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                            ),
-                          ),
-                        ).animate().scaleY(
-                          begin: 0,
-                          end: 1,
-                          alignment: Alignment.bottomCenter,
-                          delay: (200 + i * 45).ms,
-                          duration: 420.ms,
-                          curve: Curves.easeOutBack,
-                        ),
-                  ),
-              ],
             ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _Legend(color: pal.good, label: 'Strong'),
-              _Legend(color: pal.moderate, label: 'Weak'),
-              _Legend(color: pal.none, label: 'No signal'),
-            ],
-          ),
+          for (final (i, (x, y, bars, level)) in badges.indexed)
+            Positioned(
+              left: 300 * x - 30,
+              top: 300 * y - 22,
+              child: _SignalBadge(bars: bars, level: level)
+                  .animate()
+                  .scale(
+                    delay: (700 + i * 260).ms,
+                    duration: 420.ms,
+                    curve: Curves.easeOutBack,
+                  )
+                  .then()
+                  .animate(onPlay: (c) => c.repeat(reverse: true))
+                  .moveY(begin: 0, end: -4, duration: (1400 + i * 200).ms),
+            ),
         ],
       ),
     );
   }
 }
 
-class _Legend extends StatelessWidget {
-  const _Legend({required this.color, required this.label});
-  final Color color;
-  final String label;
+/// Where along the road (0..1) each colour starts and ends.
+const _roadStretches = <(double, double, String)>[
+  (0.00, 0.34, 'good'),
+  (0.34, 0.46, 'moderate'),
+  (0.46, 0.64, 'none'),
+  (0.64, 0.74, 'moderate'),
+  (0.74, 1.00, 'good'),
+];
+
+class _WindingRoadPainter extends CustomPainter {
+  _WindingRoadPainter({
+    required this.draw,
+    required this.car,
+    required this.pal,
+  });
+
+  final double draw;
+  final double car;
+  final SignalPalette pal;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 12),
-    child: Row(
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: TextStyle(fontSize: 11.5, color: context.palette.muted),
-        ),
-      ],
-    ),
-  );
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final road = Path()
+      ..moveTo(w * 0.02, h * 0.30)
+      ..cubicTo(w * 0.45, h * 0.18, w * 0.62, h * 0.30, w * 0.48, h * 0.50)
+      ..cubicTo(w * 0.34, h * 0.70, w * 0.55, h * 0.88, w * 0.98, h * 0.82);
+    final m = road.computeMetrics().first;
+    final len = m.length;
+    final shown = len * draw;
+
+    // Soft shadow, then the white road bed.
+    canvas.drawPath(
+      m.extractPath(0, shown),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 30
+        ..color = Colors.black.withValues(alpha: 0.05)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+    canvas.drawPath(
+      m.extractPath(0, shown),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 24
+        ..color = pal.surface,
+    );
+
+    for (final (a, b, level) in _roadStretches) {
+      final end = math.min(b, draw);
+      if (end <= a) continue;
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = 8
+        ..color = pal.level(level == 'none' ? 'none' : level);
+      if (level == 'none') {
+        paint.color = pal.none.withValues(alpha: 0.55);
+        for (var d = len * a; d < len * end; d += 14) {
+          canvas.drawPath(m.extractPath(d, math.min(d + 6, len * end)), paint);
+        }
+      } else {
+        canvas.drawPath(m.extractPath(len * a, len * end), paint);
+      }
+    }
+
+    if (draw < 1) return;
+    final pos = m.getTangentForOffset(len * car)!.position;
+    canvas.drawCircle(
+      pos,
+      13,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.15)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+    canvas.drawCircle(pos, 11, Paint()..color = Colors.white);
+    canvas.drawCircle(pos, 6, Paint()..color = pal.beacon);
+  }
+
+  @override
+  bool shouldRepaint(_WindingRoadPainter old) =>
+      old.draw != draw || old.car != car || old.pal != pal;
+}
+
+/// A white bubble with phone-style signal bars (or a slash for none).
+class _SignalBadge extends StatelessWidget {
+  const _SignalBadge({required this.bars, required this.level});
+  final int bars;
+  final String level;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final color = pal.level(level);
+    return Container(
+      width: 60,
+      height: 44,
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      alignment: Alignment.center,
+      child: bars == 0
+          ? Icon(PhosphorIconsBold.cellSignalSlash, size: 22, color: pal.none)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (var i = 0; i < 4; i++)
+                  Container(
+                    width: 5,
+                    height: 6.0 + i * 4,
+                    margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                    decoration: BoxDecoration(
+                      color: i < bars ? color : pal.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
 }
 
 /// A heads-up card, with an amber pulse, sliding in over a faint road.
@@ -649,60 +724,158 @@ class _Ring extends StatelessWidget {
   }
 }
 
-/// Real choices: picking a SIM here sets it for the whole app.
-class _SimArt extends ConsumerWidget {
-  const _SimArt();
+/// A map pin with drivers' notes popping up around it, each with a
+/// little agree count that ticks up.
+class _CommunityArt extends StatelessWidget {
+  const _CommunityArt();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final pal = context.palette;
-    final current = ref.watch(sessionProvider)?.preferredOperator;
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+    const purple = Color(0xFF7C3AED);
+    const notes = [
+      (-1.0, -1.0, 'Full bars at the fuel stop', 'good', 24),
+      (1.0, -0.40, 'Nothing past the bridge', 'none', 41),
+      (-0.7, 1.0, 'Weak for about 5 km', 'moderate', 12),
+    ];
+    return SizedBox(
+      width: 320,
+      height: 380,
+      child: Stack(
+        alignment: Alignment.center,
         children: [
+          // Soft rings, like a ripple from the pin.
+          for (final r in [220.0, 150.0])
+            Container(
+              width: r,
+              height: r,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: purple.withValues(alpha: 0.06),
+                border: Border.all(color: purple.withValues(alpha: 0.12)),
+              ),
+            ),
           Container(
             width: 64,
             height: 64,
             decoration: BoxDecoration(
-              color: pal.surface,
+              color: purple,
               shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: purple.withValues(alpha: 0.4),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
             ),
             child: const Icon(
-              PhosphorIconsFill.simCard,
+              PhosphorIconsFill.usersThree,
+              color: Colors.white,
               size: 30,
-              color: Color(0xFF16A34A),
             ),
-          ).animate().scale(duration: 400.ms, curve: Curves.easeOutBack),
-          const SizedBox(height: 20),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final (i, op) in const [
-                'jio',
-                'airtel',
-                'vi',
-                'bsnl',
-              ].indexed)
-                FilterChipPill(
-                      label: operatorLabel(op),
-                      selected: op == current,
-                      onTap: () => ref
-                          .read(sessionProvider.notifier)
-                          .update(
-                            (s) => s.copyWith(
-                              preferredOperator: op,
-                              operatorFilter: op,
-                            ),
-                          ),
-                    )
-                    .animate()
-                    .fadeIn(delay: (150 + i * 70).ms)
-                    .slideY(begin: 0.4, end: 0, curve: Motion.enter),
-            ],
+          ).animate().scale(duration: 420.ms, curve: Curves.easeOutBack),
+          for (final (i, (x, y, text, level, votes)) in notes.indexed)
+            Align(
+              alignment: Alignment(x, y),
+              child:
+                  _NoteBubble(
+                        text: text,
+                        color: pal.level(level),
+                        votes: votes,
+                        delay: 500 + i * 380,
+                      )
+                      .animate()
+                      .scale(
+                        delay: (400 + i * 380).ms,
+                        duration: 420.ms,
+                        curve: Curves.easeOutBack,
+                        alignment: Alignment.bottomCenter,
+                      )
+                      .fadeIn(delay: (400 + i * 380).ms),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NoteBubble extends StatelessWidget {
+  const _NoteBubble({
+    required this.text,
+    required this.color,
+    required this.votes,
+    required this.delay,
+  });
+
+  final String text;
+  final Color color;
+  final int votes;
+  final int delay;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 210),
+      padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.10),
+            blurRadius: 14,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  text,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: pal.text,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      PhosphorIconsFill.thumbsUp,
+                      size: 12,
+                      color: pal.muted,
+                    ),
+                    const SizedBox(width: 4),
+                    // Counts up, as if people are agreeing right now.
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: votes.toDouble()),
+                      duration: Duration(milliseconds: 900 + delay),
+                      curve: Curves.easeOutCubic,
+                      builder: (context, v, _) => Text(
+                        '${v.round()} agree',
+                        style: TextStyle(fontSize: 11, color: pal.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),

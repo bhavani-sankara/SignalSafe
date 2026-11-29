@@ -19,9 +19,11 @@ Widget _app(ProviderContainer c, Widget home) => UncontrolledProviderScope(
 );
 
 void main() {
-  testWidgets('the tour walks four pages and the last one sets your SIM', (
+  testWidgets('the tour walks four pages and ends on the community page', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final c = ProviderContainer();
     addTearDown(c.dispose);
     await tester.runAsync(() => c.read(catalogProvider.future));
@@ -38,9 +40,8 @@ void main() {
     expect(find.text('4 of 4'), findsOneWidget);
     expect(find.text('Skip'), findsOneWidget); // faded out, not removed
 
-    await tester.tap(find.text('Airtel'));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(c.read(sessionProvider)!.preferredOperator, 'airtel');
+    expect(find.text('Drive with\nthe community'), findsOneWidget);
+    expect(find.text('Airtel'), findsNothing); // no SIM picker any more
 
     await tester.tap(find.text('Let\'s go'));
     await tester.pump(const Duration(seconds: 1));
