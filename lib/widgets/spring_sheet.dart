@@ -117,7 +117,6 @@ class _SpringSheetState extends State<SpringSheet>
         ? math.min(widget.halfHeight! + _bottomClearance, _available * 0.8)
         : _available * widget.halfFraction + _bottomClearance,
   );
-
   /// Map left showing between the status bar and the fully expanded sheet,
   /// so the sheet never takes over the whole screen.
   static const fullTopGap = 36.0;
@@ -301,7 +300,8 @@ class _SpringSheetState extends State<SpringSheet>
         final clearance = media.padding.bottom;
         final available = constraints.maxHeight - media.padding.top;
         final layoutChanged =
-            clearance != _bottomClearance || available != _available;
+            clearance != _bottomClearance ||
+            available != _available;
         _bottomClearance = clearance;
         _available = available;
         if (!_initialised) {

@@ -141,7 +141,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
                                 : _BotAnswer(
                                     text: m.text,
                                     action: m.action,
-                                    onAction: (result) => context.pop(result),
+                                    onAction: (result) =>
+                                        context.pop(result),
                                   ),
                           if (_thinking) const _Thinking(),
                         ],
@@ -240,10 +241,13 @@ _Message _answer(Session s, String question) {
   ]) {
     if (has(keys)) {
       final near =
-          s.catalog.places.where((p) => p.category == category).toList()..sort(
-            (a, b) =>
-                distance(s.here, a.point).compareTo(distance(s.here, b.point)),
-          );
+          s.catalog.places.where((p) => p.category == category).toList()
+            ..sort(
+              (a, b) => distance(
+                s.here,
+                a.point,
+              ).compareTo(distance(s.here, b.point)),
+            );
       if (near.isEmpty) return _Message.bot('I couldn\'t find $label nearby.');
       final lines = [
         for (final p in near.take(3))
@@ -563,10 +567,7 @@ class _Composer extends StatelessWidget {
                           : pal.muted,
                       minimumSize: const Size(44, 44),
                     ),
-                    icon: const Icon(
-                      PhosphorIconsFill.paperPlaneRight,
-                      size: 20,
-                    ),
+                    icon: const Icon(PhosphorIconsFill.paperPlaneRight, size: 20),
                   );
                 },
               ),

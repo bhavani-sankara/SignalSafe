@@ -117,120 +117,93 @@ class SignalPalette {
   );
 
   Color level(String level) => switch (level) {
-    'good' => good,
-    'moderate' => moderate,
-    'weak' => weak,
-    _ => none,
-  };
+        'good' => good,
+        'moderate' => moderate,
+        'weak' => weak,
+        _ => none,
+      };
 
   Color levelContainer(String level) => switch (level) {
-    'good' => successContainer,
-    'moderate' || 'weak' => warningContainer,
-    _ => elevated,
-  };
+        'good' => successContainer,
+        'moderate' || 'weak' => warningContainer,
+        _ => elevated,
+      };
 
   Color onLevelContainer(String level) => switch (level) {
-    'good' => onSuccessContainer,
-    'moderate' || 'weak' => onWarningContainer,
-    _ => text,
-  };
+        'good' => onSuccessContainer,
+        'moderate' || 'weak' => onWarningContainer,
+        _ => text,
+      };
 }
 
 class AppTheme {
   static ThemeData of(Brightness brightness) {
-    final pal = brightness == Brightness.dark
-        ? SignalPalette.dark
-        : SignalPalette.light;
+    final pal =
+        brightness == Brightness.dark ? SignalPalette.dark : SignalPalette.light;
 
-    final scheme =
-        ColorScheme.fromSeed(
-          seedColor: pal.beacon,
-          brightness: brightness,
-        ).copyWith(
-          primary: pal.beacon,
-          onPrimary: brightness == Brightness.dark
-              ? const Color(0xFF002520)
-              : Colors.white,
-          primaryContainer: pal.primaryContainer,
-          onPrimaryContainer: pal.onPrimaryContainer,
-          secondary: pal.route,
-          onSecondary: brightness == Brightness.dark
-              ? const Color(0xFF002520)
-              : Colors.white,
-          secondaryContainer: pal.secondaryContainer,
-          onSecondaryContainer: pal.onSecondaryContainer,
-          error: pal.sos,
-          onError: brightness == Brightness.dark
-              ? const Color(0xFF690005)
-              : Colors.white,
-          errorContainer: pal.errorContainer,
-          onErrorContainer: pal.onErrorContainer,
-          surface: pal.surface,
-          onSurface: pal.text,
-          surfaceContainer: pal.elevated,
-          surfaceContainerHighest: brightness == Brightness.dark
-              ? const Color(0xFF263330)
-              : const Color(0xFFDDE7E5),
-          onSurfaceVariant: pal.muted,
-          outline: pal.outline,
-          outlineVariant: pal.border,
-        );
+    final scheme = ColorScheme.fromSeed(
+      seedColor: pal.beacon,
+      brightness: brightness,
+    ).copyWith(
+      primary: pal.beacon,
+      onPrimary:
+          brightness == Brightness.dark ? const Color(0xFF002520) : Colors.white,
+      primaryContainer: pal.primaryContainer,
+      onPrimaryContainer: pal.onPrimaryContainer,
+      secondary: pal.route,
+      onSecondary:
+          brightness == Brightness.dark ? const Color(0xFF002520) : Colors.white,
+      secondaryContainer: pal.secondaryContainer,
+      onSecondaryContainer: pal.onSecondaryContainer,
+      error: pal.sos,
+      onError:
+          brightness == Brightness.dark ? const Color(0xFF690005) : Colors.white,
+      errorContainer: pal.errorContainer,
+      onErrorContainer: pal.onErrorContainer,
+      surface: pal.surface,
+      onSurface: pal.text,
+      surfaceContainer: pal.elevated,
+      surfaceContainerHighest: brightness == Brightness.dark
+          ? const Color(0xFF263330)
+          : const Color(0xFFDDE7E5),
+      onSurfaceVariant: pal.muted,
+      outline: pal.outline,
+      outlineVariant: pal.border,
+    );
 
     final base = ThemeData(colorScheme: scheme, useMaterial3: true);
 
     // DM Sans applied style-by-style to avoid TextTheme? merge API issues
-    TextStyle dm(
-      double size,
-      FontWeight weight, {
-      double? letterSpacing,
-      double? height,
-    }) => GoogleFonts.dmSans(
-      fontSize: size,
-      fontWeight: weight,
-      letterSpacing: letterSpacing,
-      height: height,
-    );
+    TextStyle dm(double size, FontWeight weight,
+            {double? letterSpacing, double? height}) =>
+        GoogleFonts.dmSans(
+          fontSize: size,
+          fontWeight: weight,
+          letterSpacing: letterSpacing,
+          height: height,
+        );
 
-    final textTheme = base.textTheme
-        .copyWith(
-          displaySmall: dm(
-            44,
-            FontWeight.w700,
-            letterSpacing: -1.5,
-            height: 1.05,
-          ),
-          headlineLarge: dm(
-            34,
-            FontWeight.w700,
-            letterSpacing: -0.5,
-            height: 1.1,
-          ),
-          headlineMedium: dm(
-            28,
-            FontWeight.w600,
-            letterSpacing: -0.3,
-            height: 1.15,
-          ),
-          headlineSmall: dm(22, FontWeight.w600, height: 1.2),
-          titleLarge: dm(18, FontWeight.w600, letterSpacing: -0.2),
-          titleMedium: dm(
-            16,
-            FontWeight.w500,
-            letterSpacing: -0.1,
-            height: 1.4,
-          ),
-          titleSmall: dm(14, FontWeight.w500),
-          bodyLarge: dm(15, FontWeight.w400, height: 1.5),
-          bodyMedium: dm(14, FontWeight.w400, height: 1.5),
-          bodySmall: dm(12, FontWeight.w400, height: 1.4),
-          labelLarge: dm(13, FontWeight.w600, letterSpacing: 0.1),
-          labelMedium: dm(12, FontWeight.w500),
-          labelSmall: dm(11, FontWeight.w500, letterSpacing: 0.3),
-          // Every style gets an explicit colour for this theme. Without it, text
-          // that doesn't set its own colour falls back to whatever the platform
-          // default is, which on some phones is white on our white surfaces.
-        )
-        .apply(bodyColor: pal.text, displayColor: pal.text);
+    final textTheme = base.textTheme.copyWith(
+      displaySmall:
+          dm(44, FontWeight.w700, letterSpacing: -1.5, height: 1.05),
+      headlineLarge:
+          dm(34, FontWeight.w700, letterSpacing: -0.5, height: 1.1),
+      headlineMedium:
+          dm(28, FontWeight.w600, letterSpacing: -0.3, height: 1.15),
+      headlineSmall: dm(22, FontWeight.w600, height: 1.2),
+      titleLarge: dm(18, FontWeight.w600, letterSpacing: -0.2),
+      titleMedium: dm(16, FontWeight.w500, letterSpacing: -0.1, height: 1.4),
+      titleSmall: dm(14, FontWeight.w500),
+      bodyLarge: dm(15, FontWeight.w400, height: 1.5),
+      bodyMedium: dm(14, FontWeight.w400, height: 1.5),
+      bodySmall: dm(12, FontWeight.w400, height: 1.4),
+      labelLarge: dm(13, FontWeight.w600, letterSpacing: 0.1),
+      labelMedium: dm(12, FontWeight.w500),
+      labelSmall: dm(11, FontWeight.w500, letterSpacing: 0.3),
+    // Every style gets an explicit colour for this theme. Without it, text
+    // that doesn't set its own colour falls back to whatever the platform
+    // default is, which on some phones is white on our white surfaces.
+    ).apply(bodyColor: pal.text, displayColor: pal.text);
 
     return base.copyWith(
       scaffoldBackgroundColor: pal.ink,
@@ -313,9 +286,7 @@ class AppTheme {
         style: TextButton.styleFrom(
           minimumSize: const Size(48, 44),
           shape: const StadiumBorder(),
-          textStyle: textTheme.labelLarge?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+          textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
@@ -330,10 +301,8 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: pal.elevated,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 14,
-        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: pal.border),
@@ -352,13 +321,16 @@ class AppTheme {
         color: pal.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
       ),
       chipTheme: base.chipTheme.copyWith(
         backgroundColor: pal.surface,
         selectedColor: pal.secondaryContainer,
         side: BorderSide(color: pal.border),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         labelStyle: TextStyle(
           color: pal.text,
           fontSize: 13,
@@ -372,14 +344,12 @@ class AppTheme {
         iconColor: pal.muted,
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected) ? pal.beacon : null,
-        ),
-        trackColor: WidgetStateProperty.resolveWith(
-          (states) => states.contains(WidgetState.selected)
-              ? pal.beacon.withValues(alpha: 0.35)
-              : null,
-        ),
+        thumbColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected) ? pal.beacon : null),
+        trackColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? pal.beacon.withValues(alpha: 0.35)
+                : null),
       ),
     );
   }

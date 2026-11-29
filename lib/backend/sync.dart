@@ -57,14 +57,8 @@ ListDiff<T> diffById<T>(
   final old = {for (final x in before) id(x): x};
   final now = {for (final x in after) id(x): x};
   return ListDiff(
-    [
-      for (final x in after)
-        if (!old.containsKey(id(x))) x,
-    ],
-    [
-      for (final x in before)
-        if (!now.containsKey(id(x))) x,
-    ],
+    [for (final x in after) if (!old.containsKey(id(x))) x],
+    [for (final x in before) if (!now.containsKey(id(x))) x],
     [
       for (final x in after)
         if (old[id(x)] case final o? when !same(o, x)) x,
@@ -102,7 +96,8 @@ class SessionSync {
   RecentSearchesRepository get _recents =>
       _ref.read(recentSearchesRepositoryProvider)!;
   ProfileRepository get _profile => _ref.read(profileRepositoryProvider)!;
-  CommunityRepository get _community => _ref.read(communityRepositoryProvider)!;
+  CommunityRepository get _community =>
+      _ref.read(communityRepositoryProvider)!;
 
   bool get _signedIn => _userId != null;
 
@@ -151,8 +146,9 @@ class SessionSync {
     });
   }
 
-  void _say(String text) =>
-      messengerKey.currentState?.showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text) => messengerKey.currentState?.showSnackBar(
+    SnackBar(content: Text(text)),
+  );
 
   /// Writes into the Session without echoing it back to the database.
   void _apply(Session Function(Session s) change) {
@@ -275,8 +271,8 @@ class SessionSync {
         ? b.preferredOperator
         : null;
     final dark = a.darkMode != b.darkMode ? b.darkMode : null;
-    final notify =
-        notifyToMap(a.notify).toString() != notifyToMap(b.notify).toString()
+    final notify = notifyToMap(a.notify).toString() !=
+            notifyToMap(b.notify).toString()
         ? notifyToMap(b.notify)
         : null;
     if (name == null && op == null && dark == null && notify == null) return;
@@ -315,12 +311,7 @@ class SessionSync {
         final id = _sid(c.id);
         if (!isServerId(id)) return;
         await _contacts.update(
-          ContactRow(
-            id: id,
-            name: c.name,
-            phone: c.phone,
-            preferred: c.preferred,
-          ),
+          ContactRow(id: id, name: c.name, phone: c.phone, preferred: c.preferred),
         );
       }, failMessage: fail);
     }

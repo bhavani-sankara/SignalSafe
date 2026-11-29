@@ -55,11 +55,10 @@ class AppShell extends StatelessWidget {
                   labelType: NavigationRailLabelType.all,
                   selectedIndex: shell.currentIndex,
                   onDestinationSelected: (i) => shell.goBranch(i),
-                  selectedIconTheme: IconThemeData(color: pal.beacon, size: 22),
-                  unselectedIconTheme: IconThemeData(
-                    color: pal.muted,
-                    size: 22,
-                  ),
+                  selectedIconTheme:
+                      IconThemeData(color: pal.beacon, size: 22),
+                  unselectedIconTheme:
+                      IconThemeData(color: pal.muted, size: 22),
                   selectedLabelTextStyle: TextStyle(
                     color: pal.beacon,
                     fontWeight: FontWeight.w700,

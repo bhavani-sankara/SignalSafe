@@ -344,7 +344,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
-                                    onAssistant: () => _openAssistant(session),
+                                    onAssistant: () =>
+                                        _openAssistant(session),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;
@@ -1446,13 +1447,15 @@ class _LayerTile extends StatelessWidget {
                 curve: Motion.enter,
                 decoration: BoxDecoration(
                   color: on
-                      ? (dark
-                            ? pal.secondaryContainer
-                            : const Color(0xFFDCE7FD))
+                      ? (dark ? pal.secondaryContainer : const Color(0xFFDCE7FD))
                       : (dark ? pal.elevated : const Color(0xFFF0F2F5)),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(icon, size: 24, color: on ? pal.beacon : pal.muted),
+                child: Icon(
+                  icon,
+                  size: 24,
+                  color: on ? pal.beacon : pal.muted,
+                ),
               ),
             ),
             const SizedBox(height: 6),

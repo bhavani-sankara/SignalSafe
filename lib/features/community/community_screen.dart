@@ -62,14 +62,11 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     return SessionGate(
       builder: (context, session) {
         final pal = context.palette;
-        final reports =
-            session.reports
-                .where(
-                  (r) =>
-                      _operatorFilter == 'all' || r.operator == _operatorFilter,
-                )
-                .toList()
-              ..sort((a, b) => a.minutesAgo.compareTo(b.minutesAgo));
+        final reports = session.reports
+            .where((r) =>
+                _operatorFilter == 'all' || r.operator == _operatorFilter)
+            .toList()
+          ..sort((a, b) => a.minutesAgo.compareTo(b.minutesAgo));
 
         return Scaffold(
           appBar: AppBar(
@@ -122,10 +119,9 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
 
                     // ── Empty state ────────────────────────────────────
                     if (reports.isEmpty)
-                      _emptyState(
-                        context,
-                        pal,
-                      ).animate().fadeIn(duration: 350.ms),
+                      _emptyState(context, pal)
+                          .animate()
+                          .fadeIn(duration: 350.ms),
 
                     // ── Report cards ───────────────────────────────────
                     for (var i = 0; i < reports.length; i++) ...[
@@ -133,11 +129,10 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                           .animate(delay: (i * 50).ms)
                           .fadeIn(duration: 280.ms)
                           .slideY(
-                            begin: 0.04,
-                            end: 0,
-                            duration: 300.ms,
-                            curve: Curves.easeOut,
-                          ),
+                              begin: 0.04,
+                              end: 0,
+                              duration: 300.ms,
+                              curve: Curves.easeOut),
                       if (i < reports.length - 1)
                         Divider(
                           height: 1,
@@ -152,35 +147,24 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                 Positioned(
                   right: 0,
                   bottom: 16,
-                  child:
-                      SafeArea(
-                            top: false,
-                            child: FloatingActionButton.extended(
-                              backgroundColor: pal.beacon,
-                              foregroundColor: Colors.white,
-                              elevation: 3,
-                              isExtended: !_compactFab,
-                              shape: const StadiumBorder(),
-                              onPressed: () => _submit(context, session),
-                              tooltip: 'Report signal',
-                              icon: const Icon(
-                                PhosphorIconsBold.plus,
-                                size: 20,
-                              ),
-                              label: const Text(
-                                'Report signal',
-                                style: TextStyle(fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          )
-                          .animate()
-                          .fadeIn(duration: 400.ms, delay: 200.ms)
-                          .slideY(
-                            begin: 0.2,
-                            end: 0,
-                            duration: 400.ms,
-                            curve: Curves.easeOut,
-                          ),
+                  child: SafeArea(
+                    top: false,
+                    child: FloatingActionButton.extended(
+                      backgroundColor: pal.beacon,
+                      foregroundColor: Colors.white,
+                      elevation: 3,
+                      isExtended: !_compactFab,
+                      shape: const StadiumBorder(),
+                      onPressed: () => _submit(context, session),
+                      tooltip: 'Report signal',
+                      icon: const Icon(PhosphorIconsBold.plus, size: 20),
+                      label: const Text(
+                        'Report signal',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ).animate().fadeIn(duration: 400.ms, delay: 200.ms).slideY(
+                        begin: 0.2, end: 0, duration: 400.ms, curve: Curves.easeOut),
                 ),
               ],
             ),
@@ -202,18 +186,15 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
               color: pal.secondaryContainer,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Icon(
-              PhosphorIconsRegular.broadcast,
-              color: pal.beacon,
-              size: 28,
-            ),
+            child: Icon(PhosphorIconsRegular.broadcast,
+                color: pal.beacon, size: 28),
           ),
           const SizedBox(height: 16),
-          Text(
-            'No reports for this network yet.',
-            style: Theme.of(context).textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
+          Text('No reports for this network yet.',
+              style: Theme.of(context)
+                  .textTheme
+                  .titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Text(
             'Share a signal check to help other travellers.',
@@ -228,10 +209,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
   /// The report itself is the headline; who and when sit under it in grey,
   /// then the signal badge and how many people agree.
   Widget _reportCard(
-    BuildContext context,
-    Session session,
-    SignalReport report,
-  ) {
+      BuildContext context, Session session, SignalReport report) {
     final flagged = session.flaggedIds.contains(report.id);
     final pal = context.palette;
     final headline = report.comment.isNotEmpty
@@ -282,11 +260,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   children: [
                     SignalChip(level: report.level, compact: true),
                     const SizedBox(width: 10),
-                    Icon(
-                      PhosphorIconsRegular.thumbsUp,
-                      size: 14,
-                      color: pal.muted,
-                    ),
+                    Icon(PhosphorIconsRegular.thumbsUp,
+                        size: 14, color: pal.muted),
                     const SizedBox(width: 4),
                     Text(
                       '${(report.agreement * 100).round()}% agree',
@@ -298,19 +273,15 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Icon(
-                        PhosphorIconsRegular.flag,
-                        color: pal.moderate,
-                        size: 14,
-                      ),
+                      Icon(PhosphorIconsRegular.flag,
+                          color: pal.moderate, size: 14),
                       const SizedBox(width: 5),
                       Text(
                         'Flagged as possibly outdated',
                         style: TextStyle(
-                          color: pal.moderate,
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                        ),
+                            color: pal.moderate,
+                            fontSize: 12,
+                            fontStyle: FontStyle.italic),
                       ),
                     ],
                   ),
@@ -325,11 +296,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
               tooltip: 'Report options',
               padding: EdgeInsets.zero,
               iconSize: 18,
-              icon: Icon(
-                PhosphorIconsRegular.dotsThreeVertical,
-                color: pal.muted,
-                size: 18,
-              ),
+              icon: Icon(PhosphorIconsRegular.dotsThreeVertical,
+                  color: pal.muted, size: 18),
               onSelected: (_) => _toggleFlag(report, flagged),
               itemBuilder: (ctx) => [
                 PopupMenuItem(
@@ -360,8 +328,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         Uri(
           path: '/sign-in',
           queryParameters: {
-            'reason':
-                'Sign in to post a signal report. It keeps the '
+            'reason': 'Sign in to post a signal report. It keeps the '
                 'community map honest.',
           },
         ).toString(),
@@ -381,27 +348,19 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         return SafeArea(
           child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
-              16,
-              0,
-              16,
-              16 + MediaQuery.viewInsetsOf(ctx).bottom,
-            ),
+                16, 0, 16, 16 + MediaQuery.viewInsetsOf(ctx).bottom),
             child: StatefulBuilder(
               builder: (ctx, setSheet) => Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Report signal',
-                    style: Theme.of(ctx).textTheme.titleLarge,
-                  ),
+                  Text('Report signal',
+                      style: Theme.of(ctx).textTheme.titleLarge),
                   const SizedBox(height: 6),
                   Text(
                     'Location uses your current mock position in Gachibowli.',
                     style: TextStyle(
-                      color: context.palette.muted,
-                      fontSize: 13,
-                    ),
+                        color: context.palette.muted, fontSize: 13),
                   ),
                   const SizedBox(height: 14),
                   SectionLabel('Signal level'),
@@ -413,16 +372,14 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                         'good',
                         'moderate',
                         'weak',
-                        'none',
+                        'none'
                       ])
                         GestureDetector(
                           onTap: () => setSheet(() => level = item),
                           child: AnimatedContainer(
                             duration: 150.ms,
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
+                                horizontal: 14, vertical: 8),
                             decoration: BoxDecoration(
                               color: level == item
                                   ? context.palette.levelContainer(item)
@@ -441,7 +398,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
                                 color: level == item
-                                    ? context.palette.onLevelContainer(item)
+                                    ? context.palette
+                                        .onLevelContainer(item)
                                     : context.palette.text,
                               ),
                             ),
@@ -452,19 +410,23 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
                     initialValue: operator,
-                    decoration: const InputDecoration(labelText: 'Operator'),
+                    decoration:
+                        const InputDecoration(labelText: 'Operator'),
                     items: const [
                       DropdownMenuItem(value: 'jio', child: Text('Jio')),
-                      DropdownMenuItem(value: 'airtel', child: Text('Airtel')),
+                      DropdownMenuItem(
+                          value: 'airtel', child: Text('Airtel')),
                       DropdownMenuItem(value: 'vi', child: Text('Vi')),
                       DropdownMenuItem(value: 'bsnl', child: Text('BSNL')),
                     ],
-                    onChanged: (v) => setSheet(() => operator = v ?? operator),
+                    onChanged: (v) =>
+                        setSheet(() => operator = v ?? operator),
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     initialValue: tech,
-                    decoration: const InputDecoration(labelText: 'Technology'),
+                    decoration:
+                        const InputDecoration(labelText: 'Technology'),
                     items: const [
                       DropdownMenuItem(value: '2G', child: Text('2G')),
                       DropdownMenuItem(value: '3G', child: Text('3G')),
@@ -477,8 +439,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   TextField(
                     controller: comment,
                     decoration: const InputDecoration(
-                      labelText: 'Comment (optional)',
-                    ),
+                        labelText: 'Comment (optional)'),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(

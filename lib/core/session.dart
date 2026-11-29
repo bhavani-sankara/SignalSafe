@@ -186,41 +186,41 @@ class SessionController extends Notifier<Session?> {
         contacts: online
             ? const []
             : [
-                EmergencyContact(
-                  id: 'c1',
-                  name: 'Meera Reddy',
-                  phone: '+91 98490 11223',
-                  preferred: true,
-                ),
-                EmergencyContact(
-                  id: 'c2',
-                  name: 'Hyderabad Traffic Helpline',
-                  phone: '103',
-                  preferred: false,
-                ),
-              ],
+          EmergencyContact(
+            id: 'c1',
+            name: 'Meera Reddy',
+            phone: '+91 98490 11223',
+            preferred: true,
+          ),
+          EmergencyContact(
+            id: 'c2',
+            name: 'Hyderabad Traffic Helpline',
+            phone: '103',
+            preferred: false,
+          ),
+        ],
         trips: online
             ? const []
             : [
-                SavedTrip(
-                  id: 't1',
-                  name: 'Hyderabad to Srisailam – Weekend Trip',
-                  routeId: 'nh765',
-                  originId: 'gachibowli',
-                  destinationId: 'srisailam',
-                  offlinePrepared: true,
-                  kind: 'saved',
-                ),
-                SavedTrip(
-                  id: 't2',
-                  name: 'HITEC City',
-                  routeId: 'nh765',
-                  originId: 'gachibowli',
-                  destinationId: 'hitech',
-                  offlinePrepared: false,
-                  kind: 'recent',
-                ),
-              ],
+          SavedTrip(
+            id: 't1',
+            name: 'Hyderabad to Srisailam – Weekend Trip',
+            routeId: 'nh765',
+            originId: 'gachibowli',
+            destinationId: 'srisailam',
+            offlinePrepared: true,
+            kind: 'saved',
+          ),
+          SavedTrip(
+            id: 't2',
+            name: 'HITEC City',
+            routeId: 'nh765',
+            originId: 'gachibowli',
+            destinationId: 'hitech',
+            offlinePrepared: false,
+            kind: 'recent',
+          ),
+        ],
         recents: online
             ? const []
             : ['Srisailam', 'Hospitals near NH765', 'Mannanur recovery'],

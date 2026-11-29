@@ -119,8 +119,10 @@ class TripsScreen extends ConsumerWidget {
                         itemCount: journeys.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 12),
                         itemBuilder: (context, i) {
-                          final w = MediaQuery.sizeOf(context).width
-                              .clamp(300.0, 560.0);
+                          final w = MediaQuery.sizeOf(context).width.clamp(
+                            300.0,
+                            560.0,
+                          );
                           return SizedBox(
                             // ~86% wide so a second card peeks in.
                             width: journeys.length > 1 ? w * 0.86 : w - 32,
@@ -216,8 +218,9 @@ class TripsScreen extends ConsumerWidget {
           const SizedBox(height: 12),
           Text(
             'Your next journey starts here.',
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w700),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           Text(
@@ -325,7 +328,10 @@ class TripsScreen extends ConsumerWidget {
                 child: Stack(
                   children: [
                     // Real map, fitted to the route (static, loads once).
-                    RouteMapPreview(route: route, op: session.operatorFilter),
+                    RouteMapPreview(
+                      route: route,
+                      op: session.operatorFilter,
+                    ),
                     Positioned(
                       left: 10,
                       top: 10,
@@ -401,7 +407,10 @@ class TripsScreen extends ConsumerWidget {
 
 /// Small frosted label laid over a route image.
 class _FrostedBadge extends StatelessWidget {
-  const _FrostedBadge({required this.icon, required this.label});
+  const _FrostedBadge({
+    required this.icon,
+    required this.label,
+  });
 
   final IconData icon;
   final String label;

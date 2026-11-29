@@ -188,7 +188,6 @@ class ExploreBody extends StatelessWidget {
   final Session session;
   final ScrollController scroll;
   final ScrollPhysics physics;
-
   /// Opens Signal Check; null opens it empty, a string asks that question.
   final void Function([String? question]) onAsk;
   final ValueChanged<Place> onPlace;
@@ -254,8 +253,7 @@ class ExploreBody extends StatelessWidget {
           ),
         // 4. What other people on the road are saying.
         const SheetSectionTitle('From the community'),
-        for (final r in reports)
-          _ReportRow(report: r, onTap: () => onReport(r)),
+        for (final r in reports) _ReportRow(report: r, onTap: () => onReport(r)),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: SeeAllPill(label: 'See all reports', onTap: onSeeCommunity),
@@ -922,9 +920,7 @@ class _DestinationRow extends StatelessWidget {
                       TextSpan(
                         children: [
                           if (place.subtitle.isNotEmpty)
-                            TextSpan(
-                              text: '${place.subtitle.split(' · ').first}  ·  ',
-                            ),
+                            TextSpan(text: '${place.subtitle.split(' · ').first}  ·  '),
                           TextSpan(
                             text: '${operatorLabel(op)} $word on arrival',
                             style: TextStyle(
@@ -1352,8 +1348,7 @@ class _CoverageRing extends StatelessWidget {
     final pal = context.palette;
     final color = scoreColor(pal, score);
     return Semantics(
-      label:
-          '${operatorLabel(op)}: $good percent of the drive with good signal',
+      label: '${operatorLabel(op)}: $good percent of the drive with good signal',
       excludeSemantics: true,
       child: Column(
         children: [
