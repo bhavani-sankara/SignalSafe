@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/assistant/assistant_screen.dart';
+import '../features/auth/sign_in_screen.dart';
 import '../features/community/community_screen.dart';
 import '../features/map/map_screen.dart';
 import '../features/map/search_screen.dart';
@@ -85,6 +86,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/navigate',
         pageBuilder: (c, s) => _nightPage(s, const NavigationScreen()),
+      ),
+      GoRoute(
+        path: '/sign-in',
+        pageBuilder: (c, s) => _risePage(
+          s,
+          SignInScreen(reason: s.uri.queryParameters['reason']),
+        ),
       ),
       GoRoute(
         path: '/trip/:id',

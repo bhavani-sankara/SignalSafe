@@ -883,11 +883,39 @@ class _MapScreenState extends ConsumerState<MapScreen>
     PhosphorIconsRegular.shareNetwork,
   );
 
-  void _save(BuildContext context) => _toast(
-    context,
-    'Saved to Trips (demo)',
-    PhosphorIconsRegular.bookmarkSimple,
-  );
+  /// Saves this origin → destination + route to Trips (once).
+  void _save(BuildContext context) {
+    var already = false;
+    ref.read(sessionProvider.notifier).update((s) {
+      already = s.trips.any(
+        (t) =>
+            t.kind == 'saved' &&
+            t.routeId == s.selectedRouteId &&
+            t.originId == s.originId &&
+            t.destinationId == s.destinationId,
+      );
+      if (already) return s;
+      return s.copyWith(
+        trips: [
+          SavedTrip(
+            id: 't${DateTime.now().millisecondsSinceEpoch}',
+            name: '${s.origin.name} to ${s.destination.name}',
+            routeId: s.selectedRouteId,
+            originId: s.originId,
+            destinationId: s.destinationId,
+            offlinePrepared: false,
+            kind: 'saved',
+          ),
+          ...s.trips,
+        ],
+      );
+    });
+    _toast(
+      context,
+      already ? 'Already in Trips' : 'Saved to Trips',
+      PhosphorIconsRegular.bookmarkSimple,
+    );
+  }
 
   void _offline(BuildContext context) {
     ref.read(sessionProvider.notifier).update((s) {

@@ -22,20 +22,33 @@ class AuthRepository {
   /// Fires on sign-in, sign-out and token refresh.
   Stream<AuthState> get changes => _db.auth.onAuthStateChange;
 
-  Future<void> signUpWithEmail({
+  /// Creates the account. Returns true if you're signed in straight away,
+  /// false if Supabase first wants you to confirm your email.
+  Future<bool> signUpWithEmail({
     required String email,
     required String password,
     String? name,
-  }) => _db.auth.signUp(
-    email: email.trim(),
-    password: password,
-    data: {if (name != null && name.trim().isNotEmpty) 'full_name': name.trim()},
-  );
+    String? redirectTo,
+  }) async {
+    final res = await _db.auth.signUp(
+      email: email.trim(),
+      password: password,
+      emailRedirectTo: redirectTo,
+      data: {
+        if (name != null && name.trim().isNotEmpty) 'full_name': name.trim(),
+      },
+    );
+    return res.session != null;
+  }
 
   Future<void> signInWithEmail({
     required String email,
     required String password,
   }) => _db.auth.signInWithPassword(email: email.trim(), password: password);
+
+  /// Emails a link to set a new password.
+  Future<void> resetPassword(String email, {String? redirectTo}) =>
+      _db.auth.resetPasswordForEmail(email.trim(), redirectTo: redirectTo);
 
   /// Opens Google's sign-in page; the app comes back through [redirectTo]
   /// (a deep link like `signalsafe://login-callback`).

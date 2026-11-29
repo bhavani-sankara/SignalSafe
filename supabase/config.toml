@@ -20,11 +20,13 @@ enabled = true
 
 [auth]
 site_url = "http://localhost:3000"
+# Where Google sign-in and email links may send people back to (the app).
+additional_redirect_urls = ["signalsafe://login-callback"]
 # Email + Google first. Phone OTP in India needs DLT registration, so later.
 enable_signup = true
 
 [auth.email]
-enable_signup = true
+enabled = true
 enable_confirmations = false
 
 [auth.external.google]

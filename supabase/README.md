@@ -76,10 +76,33 @@ if (trips != null) {
 Locations go in as `LatLng`; the tables also expose plain `lat`/`lng` columns because the API
 returns geography as binary.
 
+## How the screens use it
+
+`lib/backend/sync.dart` keeps the app's in-memory `Session` and the database in step, so the
+screens didn't need rewriting:
+
+- **Sign in** (`/sign-in`, from Profile or when posting a report): email + password, or Google.
+  Signing in loads your profile, trips, contacts and recent searches.
+- **After that**, every change a screen makes (add a contact, rename a trip, dark mode, post a
+  report, flag one as outdated) is compared with the last version and only the difference is sent.
+- **Signed out**, the app still works: reports and help points load for everyone, and anything
+  you add is saved to your account when you sign in. Signing out clears personal data from the
+  phone.
+- **Safety → Emergency services** asks `pois_along_route` for the selected route.
+
+### Turning on Google sign-in and email links
+
+1. Dashboard → **Authentication → URL Configuration** → add `signalsafe://login-callback` to
+   Redirect URLs (the app's deep link, already in `AndroidManifest.xml`).
+2. Dashboard → **Authentication → Sign In / Providers → Google**: paste a client ID and secret
+   from Google Cloud Console (OAuth client, type "Web application", authorised redirect URI
+   `https://<ref>.supabase.co/auth/v1/callback`).
+
+Email sign-up works without either step; new accounts get a confirmation email first.
+
 ## Not built yet
 
-- **Screens:** sign-in screen, and switching the Trips, Profile, Community and Safety screens
-  from mock data to these repositories (next round).
+- **Saved places** (Home/Work) on Profile still come from the demo catalog.
 - **Routing:** an Edge Function for OpenRouteService. Its signal scoring waits for the team's
   decision.
 - **Search:** Photon geocoding on the OSM extract.

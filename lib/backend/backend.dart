@@ -16,7 +16,7 @@ export 'rows.dart';
 Future<bool> initBackend([BackendConfig? config]) async {
   final c = config ?? BackendConfig.fromEnvironment();
   if (!c.isConfigured) return false;
-  await Supabase.initialize(url: c.url, anonKey: c.anonKey);
+  await Supabase.initialize(url: c.url, publishableKey: c.anonKey);
   return true;
 }
 

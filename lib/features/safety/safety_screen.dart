@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../backend/help_points.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -227,12 +228,10 @@ class SafetyScreen extends ConsumerWidget {
                   'Emergency services',
                   subtitle: 'Useful stops along the route.',
                 ),
-                for (final place in session.catalog.places.where(
-                  (p) =>
-                      p.category == 'hospital' ||
-                      p.category == 'police' ||
-                      p.category == 'recovery',
-                ))
+                for (final place in ref
+                        .watch(helpPointsProvider(session.selectedRouteId))
+                        .value ??
+                    const <Place>[])
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Glass(
