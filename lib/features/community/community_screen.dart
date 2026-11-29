@@ -6,9 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
-import '../../backend/account.dart';
-import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../core/geo.dart';
+import '../auth/require_account.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -312,7 +311,14 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     );
   }
 
-  void _toggleFlag(SignalReport report, bool flagged) {
+  Future<void> _toggleFlag(SignalReport report, bool flagged) async {
+    if (!await requireAccount(
+      context,
+      ref,
+      'Sign in to flag reports. One vote per person keeps the map fair.',
+    )) {
+      return;
+    }
     ref.read(sessionProvider.notifier).update((s) {
       final next = {...s.flaggedIds};
       flagged ? next.remove(report.id) : next.add(report.id);
@@ -321,19 +327,15 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
   }
 
   Future<void> _submit(BuildContext context, Session session) async {
-    // With a real backend, reports carry an account so spam can be limited.
-    if (ref.read(backendEnabledProvider) &&
-        ref.read(currentAccountProvider) == null) {
-      final signedIn = await context.push<bool>(
-        Uri(
-          path: '/sign-in',
-          queryParameters: {
-            'reason': 'Sign in to post a signal report. It keeps the '
-                'community map honest.',
-          },
-        ).toString(),
-      );
-      if (signedIn != true || !context.mounted) return;
+    // Reports carry an account so spam can be limited.
+    if (!await requireAccount(
+          context,
+          ref,
+          'Sign in to post a signal report. It keeps the community map '
+          'honest.',
+        ) ||
+        !context.mounted) {
+      return;
     }
     var level = 'moderate';
     var operator = session.preferredOperator;

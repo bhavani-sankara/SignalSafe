@@ -7,6 +7,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
 import '../../core/session.dart';
+import '../auth/require_account.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
@@ -330,6 +331,14 @@ class ProfileScreen extends ConsumerWidget {
     WidgetRef ref,
     String current,
   ) async {
+    if (!await requireAccount(
+          context,
+          ref,
+          'Sign in to set your name. It\'s saved to your account.',
+        ) ||
+        !context.mounted) {
+      return;
+    }
     final controller = TextEditingController(text: current);
     final ok = await showDialog<bool>(
       context: context,

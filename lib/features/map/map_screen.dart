@@ -20,6 +20,7 @@ import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
 import '../../widgets/staged_sheet.dart';
 import '../assistant/assistant_screen.dart' show assistantShowRoute;
+import '../auth/require_account.dart';
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 
@@ -884,7 +885,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
   );
 
   /// Saves this origin → destination + route to Trips (once).
-  void _save(BuildContext context) {
+  Future<void> _save(BuildContext context) async {
+    if (!await requireAccount(
+          context,
+          ref,
+          'Sign in to save trips. They\'re backed up to your account.',
+        ) ||
+        !context.mounted) {
+      return;
+    }
     var already = false;
     ref.read(sessionProvider.notifier).update((s) {
       already = s.trips.any(
