@@ -108,4 +108,3 @@ class RouteMapPreview extends StatelessWidget {
     ),
   );
 }
-

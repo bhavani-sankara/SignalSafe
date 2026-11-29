@@ -9,15 +9,19 @@ import 'package:supabase_flutter/supabase_flutter.dart' show AuthException;
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/hud.dart';
-import '../../widgets/pills.dart';
+import '../../theme/motion.dart';
+import 'route_hero.dart';
 
 /// Sign in or create an account. Optional: the app works signed out, this
 /// just adds backup of trips and SOS contacts, and posting reports.
+///
+/// Layout: an animated route scene on top, and a card that slides up over
+/// it with the form. After a first sign-in it hands over to the welcome
+/// tour instead of closing.
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key, this.reason});
 
-  /// Shown under the title, e.g. "Sign in to post a report."
+  /// Replaces the subtitle, e.g. "Sign in to post a signal report."
   final String? reason;
 
   @override
@@ -34,6 +38,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   var _mode = _Mode.signIn;
   var _busy = false;
   var _hidePassword = true;
+  var _left = false;
   String? _error;
 
   String? get _redirect => kIsWeb ? null : authRedirectUrl;
@@ -44,6 +49,17 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     _email.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  /// Signed in: show the tour the first time, otherwise just close.
+  void _finish(Account account) {
+    if (_left || !mounted) return;
+    _left = true;
+    if (!account.onboarded) {
+      context.pushReplacement('/welcome');
+    } else if (context.canPop()) {
+      context.pop(true);
+    }
   }
 
   Future<void> _go(Future<void> Function(AuthRepository auth) action) async {
@@ -59,9 +75,13 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     try {
       await action(auth);
     } on AuthException catch (e) {
-      setState(() => _error = _friendly(e.message));
+      if (mounted) setState(() => _error = _friendly(e.message));
     } catch (_) {
-      setState(() => _error = "Couldn't reach the server. Check your connection.");
+      if (mounted) {
+        setState(
+          () => _error = "Couldn't reach the server. Check your connection.",
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -83,6 +103,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 
   Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
     if (!_form.currentState!.validate()) return;
     await _go((auth) async {
       if (_mode == _Mode.signUp) {
@@ -92,23 +113,19 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           name: _name.text,
           redirectTo: _redirect,
         );
-        if (!signedIn) {
-          setState(() => _mode = _Mode.checkEmail);
-          return;
-        }
+        if (!signedIn && mounted) setState(() => _mode = _Mode.checkEmail);
       } else {
         await auth.signInWithEmail(
           email: _email.text,
           password: _password.text,
         );
       }
-      if (mounted) context.pop(true);
+      // Closing happens in the account listener below.
     });
   }
 
-  Future<void> _google() => _go(
-    (auth) => auth.signInWithGoogle(redirectTo: _redirect),
-  );
+  Future<void> _google() =>
+      _go((auth) => auth.signInWithGoogle(redirectTo: _redirect));
 
   Future<void> _forgot() async {
     if (!_email.text.contains('@')) {
@@ -125,40 +142,91 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     });
   }
 
+  void _switch(_Mode to) => setState(() {
+    _error = null;
+    _mode = to;
+  });
+
   @override
   Widget build(BuildContext context) {
-    // Signed in from somewhere else (like Google coming back)? Close.
+    // Email sign-in, or Google coming back through the deep link.
     ref.listen(currentAccountProvider, (_, next) {
-      if (next != null && mounted && context.canPop()) context.pop(true);
+      if (next != null) _finish(next);
     });
 
     final pal = context.palette;
+    final media = MediaQuery.of(context);
+    final heroHeight = (media.size.height * 0.38).clamp(260.0, 380.0);
+
     return Scaffold(
       backgroundColor: pal.ink,
-      body: SafeArea(
-        child: MaxWidthContent(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-            children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: CircleAction(
-                  icon: PhosphorIconsRegular.x,
-                  tooltip: 'Close',
-                  onTap: () => context.pop(false),
-                ),
-              ),
-              const SizedBox(height: 20),
-              if (_mode == _Mode.checkEmail)
-                _CheckEmail(
-                  email: _email.text.trim(),
-                  onBack: () => setState(() => _mode = _Mode.signIn),
-                )
-              else
-                _formBody(context, pal),
-            ],
+      body: Stack(
+        children: [
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: heroHeight + 40,
+            child: const RouteHero(),
           ),
-        ),
+          SingleChildScrollView(
+            child: Column(
+              children: [
+                SizedBox(
+                  height: heroHeight,
+                  child: _HeroCopy(
+                    topInset: media.padding.top,
+                    onClose: () => context.pop(false),
+                  ),
+                ),
+                Container(
+                      width: double.infinity,
+                      constraints: BoxConstraints(
+                        minHeight: media.size.height - heroHeight,
+                      ),
+                      decoration: BoxDecoration(
+                        color: pal.ink,
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(28),
+                        ),
+                      ),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 480),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              20,
+                              24,
+                              20,
+                              24 + media.padding.bottom,
+                            ),
+                            child: AnimatedSwitcher(
+                              duration: Motion.standard,
+                              child: _mode == _Mode.checkEmail
+                                  ? _CheckEmail(
+                                      key: const ValueKey('check'),
+                                      email: _email.text.trim(),
+                                      onBack: () => _switch(_Mode.signIn),
+                                    )
+                                  : _formBody(context, pal),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                    .animate()
+                    .slideY(
+                      begin: 0.08,
+                      end: 0,
+                      duration: 520.ms,
+                      curve: Motion.enter,
+                    )
+                    .fadeIn(duration: 360.ms),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -168,44 +236,20 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     return Form(
       key: _form,
       child: Column(
+        key: const ValueKey('form'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Mark(color: pal.beacon),
-          const SizedBox(height: 20),
-          Text(
-            signUp ? 'Create your account' : 'Welcome back',
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.6,
-              color: pal.text,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            widget.reason ??
-                'Back up your trips and SOS contacts, and share what signal '
-                    'is like on the road.',
-            style: TextStyle(fontSize: 15, height: 1.4, color: pal.muted),
-          ),
-          const SizedBox(height: 28),
-          OutlinedButton.icon(
-            onPressed: _busy ? null : _google,
-            icon: const Icon(PhosphorIconsRegular.googleLogo, size: 20),
-            label: const Text('Continue with Google'),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              foregroundColor: pal.text,
-              backgroundColor: pal.surface,
-              side: BorderSide(color: pal.border),
-              shape: const StadiumBorder(),
-              textStyle: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+          _ModeSwitch(
+            signUp: signUp,
+            onChanged: (up) => _switch(up ? _Mode.signUp : _Mode.signIn),
           ),
           const SizedBox(height: 20),
+          if (widget.reason != null) ...[
+            _ReasonLine(text: widget.reason!),
+            const SizedBox(height: 16),
+          ],
+          _GoogleButton(onTap: _busy ? null : _google),
+          const SizedBox(height: 18),
           Row(
             children: [
               Expanded(child: Divider(color: pal.border)),
@@ -219,67 +263,59 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
               Expanded(child: Divider(color: pal.border)),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
           AnimatedSize(
-            duration: 220.ms,
-            curve: Curves.easeOutCubic,
+            duration: Motion.standard,
+            curve: Motion.enter,
             alignment: Alignment.topCenter,
             child: signUp
                 ? Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: TextFormField(
+                    child: _Field(
                       controller: _name,
-                      textCapitalization: TextCapitalization.words,
-                      textInputAction: TextInputAction.next,
-                      autofillHints: const [AutofillHints.name],
-                      decoration: const InputDecoration(
-                        labelText: 'Your name',
-                        prefixIcon: Icon(PhosphorIconsRegular.userCircle),
-                      ),
+                      label: 'Your name',
+                      icon: PhosphorIconsRegular.userCircle,
+                      capitalization: TextCapitalization.words,
+                      autofill: AutofillHints.name,
                     ),
                   )
                 : const SizedBox(width: double.infinity),
           ),
-          TextFormField(
+          _Field(
             controller: _email,
-            keyboardType: TextInputType.emailAddress,
-            textInputAction: TextInputAction.next,
-            autofillHints: const [AutofillHints.email],
-            decoration: const InputDecoration(
-              labelText: 'Email',
-              prefixIcon: Icon(PhosphorIconsRegular.envelope),
-            ),
-            validator: (v) => v != null && RegExp(r'^\S+@\S+\.\S+$').hasMatch(v.trim())
+            label: 'Email',
+            icon: PhosphorIconsRegular.envelope,
+            keyboard: TextInputType.emailAddress,
+            autofill: AutofillHints.email,
+            validator: (v) =>
+                v != null && RegExp(r'^\S+@\S+\.\S+$').hasMatch(v.trim())
                 ? null
                 : 'Enter a valid email.',
           ),
           const SizedBox(height: 12),
-          TextFormField(
+          _Field(
             controller: _password,
-            obscureText: _hidePassword,
-            textInputAction: TextInputAction.done,
-            onFieldSubmitted: (_) => _submit(),
-            autofillHints: [
-              signUp ? AutofillHints.newPassword : AutofillHints.password,
-            ],
-            decoration: InputDecoration(
-              labelText: 'Password',
-              helperText: signUp ? 'At least 6 characters' : null,
-              prefixIcon: const Icon(PhosphorIconsRegular.lockSimple),
-              suffixIcon: IconButton(
-                tooltip: _hidePassword ? 'Show password' : 'Hide password',
-                icon: Icon(
-                  _hidePassword
-                      ? PhosphorIconsRegular.eye
-                      : PhosphorIconsRegular.eyeSlash,
-                ),
-                onPressed: () =>
-                    setState(() => _hidePassword = !_hidePassword),
+            label: 'Password',
+            icon: PhosphorIconsRegular.lockSimple,
+            obscure: _hidePassword,
+            done: true,
+            onSubmitted: _submit,
+            autofill: signUp
+                ? AutofillHints.newPassword
+                : AutofillHints.password,
+            helper: signUp ? 'At least 6 characters' : null,
+            suffix: IconButton(
+              tooltip: _hidePassword ? 'Show password' : 'Hide password',
+              icon: Icon(
+                _hidePassword
+                    ? PhosphorIconsRegular.eye
+                    : PhosphorIconsRegular.eyeSlash,
+                size: 20,
               ),
+              onPressed: () => setState(() => _hidePassword = !_hidePassword),
             ),
-            validator: (v) => (v ?? '').length >= 6
-                ? null
-                : 'Use at least 6 characters.',
+            validator: (v) =>
+                (v ?? '').length >= 6 ? null : 'Use at least 6 characters.',
           ),
           if (!signUp)
             Align(
@@ -292,77 +328,508 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           else
             const SizedBox(height: 16),
           if (_error != null) ...[
-            _ErrorLine(text: _error!),
+            _ErrorLine(text: _error!)
+                .animate()
+                .fadeIn()
+                .shakeX(hz: 4, amount: 3),
             const SizedBox(height: 12),
           ],
-          FilledButton(
-            onPressed: _busy ? null : _submit,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: const StadiumBorder(),
-              textStyle: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            child: _busy
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Text(signUp ? 'Create account' : 'Sign in'),
+          _PrimaryButton(
+            label: signUp ? 'Create account' : 'Sign in',
+            busy: _busy,
+            onTap: _busy ? null : _submit,
           ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                signUp ? 'Already have an account?' : 'New to SignalSafe?',
-                style: TextStyle(color: pal.muted, fontSize: 14),
-              ),
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                        _error = null;
-                        _mode = signUp ? _Mode.signIn : _Mode.signUp;
-                      }),
-                child: Text(signUp ? 'Sign in' : 'Create account'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'SOS calls and texts always work from your phone, signed in or '
-            'not.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: pal.muted, fontSize: 12, height: 1.4),
-          ),
+          const SizedBox(height: 20),
+          _Promise(pal: pal),
         ],
       ),
-    ).animate().fadeIn(duration: 250.ms);
+    );
   }
 }
 
-/// The app's mark: a signal beacon in a soft circle.
-class _Mark extends StatelessWidget {
-  const _Mark({required this.color});
-  final Color color;
+// ---------------------------------------------------------------------------
+// Pieces
+// ---------------------------------------------------------------------------
+
+/// Brand, headline and close button over the animated scene.
+class _HeroCopy extends StatelessWidget {
+  const _HeroCopy({required this.topInset, required this.onClose});
+
+  final double topInset;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        width: 56,
-        height: 56,
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(PhosphorIconsFill.cellSignalHigh, color: color, size: 26),
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, topInset + 8, 20, 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  PhosphorIconsFill.cellSignalHigh,
+                  size: 18,
+                  color: Color(0xFF1F5BD6),
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Text(
+                'SignalSafe',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const Spacer(),
+              Material(
+                color: Colors.white.withValues(alpha: 0.14),
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onClose,
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(
+                      PhosphorIconsRegular.x,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.bottomLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                        'Never drive into\na dead zone blind.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 30,
+                          height: 1.1,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.8,
+                        ),
+                      )
+                      .animate()
+                      .fadeIn(delay: 250.ms, duration: 500.ms)
+                      .slideY(begin: 0.2, end: 0, curve: Motion.enter),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Signal along every road, before you leave.',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.78),
+                      fontSize: 15,
+                    ),
+                  ).animate().fadeIn(delay: 400.ms, duration: 500.ms),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+/// Sign in | Create account, with a sliding white thumb.
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({required this.signUp, required this.onChanged});
+
+  final bool signUp;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    Widget tab(String label, bool up) => Expanded(
+      child: Semantics(
+        button: true,
+        selected: signUp == up,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onChanged(up),
+          child: Center(
+            child: AnimatedDefaultTextStyle(
+              duration: Motion.quick,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: signUp == up ? pal.text : pal.muted,
+              ),
+              child: Text(label),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: dark ? pal.elevated : const Color(0xFFE8ECF3),
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            duration: Motion.standard,
+            curve: Motion.enter,
+            alignment: signUp ? Alignment.centerRight : Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: dark ? pal.surface : Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Row(children: [tab('Sign in', false), tab('Create account', true)]),
+        ],
+      ),
+    );
+  }
+}
+
+class _ReasonLine extends StatelessWidget {
+  const _ReasonLine({required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: pal.secondaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            PhosphorIconsRegular.usersThree,
+            size: 18,
+            color: pal.onSecondaryContainer,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: pal.onSecondaryContainer,
+                fontSize: 13,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GoogleButton extends StatelessWidget {
+  const _GoogleButton({required this.onTap});
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size.fromHeight(54),
+        foregroundColor: pal.text,
+        backgroundColor: pal.surface,
+        side: BorderSide(color: pal.border),
+        shape: const StadiumBorder(),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          // Google's four colours, drawn as a simple ring with a bar.
+          const SizedBox(width: 20, height: 20, child: _GoogleG()),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              'Continue with Google',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: pal.text,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GoogleG extends StatelessWidget {
+  const _GoogleG();
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(painter: _GPainter());
+}
+
+class _GPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = size.width / 2;
+    final c = Offset(r, r);
+    final rect = Rect.fromCircle(center: c, radius: r - 2);
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.6;
+    const quarter = 3.14159 / 2;
+    // Blue (right, from the bar up), green (bottom), yellow (left-bottom),
+    // red (top).
+    canvas.drawArc(
+      rect,
+      -0.1,
+      -0.75,
+      false,
+      p..color = const Color(0xFF4285F4),
+    );
+    canvas.drawArc(
+      rect,
+      0,
+      quarter * 1.1,
+      false,
+      p..color = const Color(0xFF34A853),
+    );
+    canvas.drawArc(
+      rect,
+      quarter * 1.1,
+      quarter * 0.9,
+      false,
+      p..color = const Color(0xFFFBBC05),
+    );
+    canvas.drawArc(
+      rect,
+      quarter * 2,
+      quarter * 1.45,
+      false,
+      p..color = const Color(0xFFEA4335),
+    );
+    canvas.drawLine(
+      c,
+      Offset(size.width - 2, r),
+      Paint()
+        ..color = const Color(0xFF4285F4)
+        ..strokeWidth = 3.6,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _Field extends StatelessWidget {
+  const _Field({
+    required this.controller,
+    required this.label,
+    required this.icon,
+    this.keyboard,
+    this.capitalization = TextCapitalization.none,
+    this.autofill,
+    this.obscure = false,
+    this.done = false,
+    this.onSubmitted,
+    this.helper,
+    this.suffix,
+    this.validator,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final IconData icon;
+  final TextInputType? keyboard;
+  final TextCapitalization capitalization;
+  final String? autofill;
+  final bool obscure;
+  final bool done;
+  final VoidCallback? onSubmitted;
+  final String? helper;
+  final Widget? suffix;
+  final FormFieldValidator<String>? validator;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    OutlineInputBorder border(Color c, [double w = 1]) => OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: c, width: w),
+    );
+    return TextFormField(
+      controller: controller,
+      keyboardType: keyboard,
+      textCapitalization: capitalization,
+      obscureText: obscure,
+      textInputAction: done ? TextInputAction.done : TextInputAction.next,
+      onFieldSubmitted: (_) => onSubmitted?.call(),
+      autofillHints: autofill == null ? null : [autofill!],
+      validator: validator,
+      style: TextStyle(fontSize: 15, color: pal.text),
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: helper,
+        filled: true,
+        fillColor: dark ? pal.surface : Colors.white,
+        prefixIcon: Icon(icon, size: 20, color: pal.muted),
+        suffixIcon: suffix,
+        contentPadding: const EdgeInsets.symmetric(vertical: 18),
+        border: border(pal.border),
+        enabledBorder: border(pal.border),
+        focusedBorder: border(pal.beacon, 2),
+        errorBorder: border(pal.sos),
+        focusedErrorBorder: border(pal.sos, 2),
+      ),
+    );
+  }
+}
+
+class _PrimaryButton extends StatelessWidget {
+  const _PrimaryButton({
+    required this.label,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool busy;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: pal.beacon.withValues(alpha: 0.35),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: FilledButton(
+        onPressed: onTap,
+        style: FilledButton.styleFrom(
+          minimumSize: const Size.fromHeight(54),
+          shape: const StadiumBorder(),
+          backgroundColor: pal.beacon,
+          disabledBackgroundColor: pal.beacon.withValues(alpha: 0.6),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        child: AnimatedSwitcher(
+          duration: Motion.quick,
+          child: busy
+              ? const SizedBox(
+                  key: ValueKey('busy'),
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: Colors.white,
+                  ),
+                )
+              : Row(
+                  key: ValueKey(label),
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(label),
+                    const SizedBox(width: 8),
+                    const Icon(PhosphorIconsBold.arrowRight, size: 18),
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Three small promises, so people know what an account is for.
+class _Promise extends StatelessWidget {
+  const _Promise({required this.pal});
+  final SignalPalette pal;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(IconData icon, String text) => Expanded(
+      child: Column(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: pal.secondaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 17, color: pal.beacon),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 11.5, height: 1.3, color: pal.muted),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            item(
+              PhosphorIconsRegular.cloudCheck,
+              'Trips and contacts\nbacked up',
+            ),
+            item(
+              PhosphorIconsRegular.usersThree,
+              'Post and vote on\nsignal reports',
+            ),
+            item(
+              PhosphorIconsRegular.phoneCall,
+              'SOS works even\nwhen signed out',
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -375,15 +842,18 @@ class _ErrorLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: pal.errorContainer,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
         children: [
-          Icon(PhosphorIconsRegular.warningCircle,
-              size: 18, color: pal.onErrorContainer),
+          Icon(
+            PhosphorIconsRegular.warningCircle,
+            size: 18,
+            color: pal.onErrorContainer,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -398,7 +868,7 @@ class _ErrorLine extends StatelessWidget {
 }
 
 class _CheckEmail extends StatelessWidget {
-  const _CheckEmail({required this.email, required this.onBack});
+  const _CheckEmail({super.key, required this.email, required this.onBack});
   final String email;
   final VoidCallback onBack;
 
@@ -408,12 +878,27 @@ class _CheckEmail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Mark(color: pal.good),
-        const SizedBox(height: 20),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              color: pal.successContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              PhosphorIconsRegular.envelopeOpen,
+              size: 28,
+              color: pal.onSuccessContainer,
+            ),
+          ).animate().scale(duration: 400.ms, curve: Curves.easeOutBack),
+        ),
+        const SizedBox(height: 18),
         Text(
           'Check your inbox',
           style: TextStyle(
-            fontSize: 28,
+            fontSize: 26,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.6,
             color: pal.text,
@@ -421,20 +906,13 @@ class _CheckEmail extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'We sent a confirmation link to $email. Tap it, then come back and '
-          'sign in.',
+          'We sent a confirmation link to $email. Tap it, then come back '
+          'and sign in.',
           style: TextStyle(fontSize: 15, height: 1.4, color: pal.muted),
         ),
         const SizedBox(height: 28),
-        FilledButton(
-          onPressed: onBack,
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(52),
-            shape: const StadiumBorder(),
-          ),
-          child: const Text('Back to sign in'),
-        ),
+        _PrimaryButton(label: 'Back to sign in', busy: false, onTap: onBack),
       ],
-    ).animate().fadeIn(duration: 250.ms);
+    );
   }
 }

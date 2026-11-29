@@ -66,8 +66,7 @@ class _StagedSheetRoute<T> extends PopupRoute<T> {
   Duration get transitionDuration => Motion.modal;
 
   @override
-  Duration get reverseTransitionDuration =>
-      const Duration(milliseconds: 260);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
 
   @override
   void dispose() {
@@ -118,8 +117,11 @@ class _StagedSheetRoute<T> extends PopupRoute<T> {
       builder: (context, _) {
         final t = _dragging.value
             ? animation!.value
-            : const Interval(0, 0.4, curve: Curves.easeOut)
-                .transform(animation!.value);
+            : const Interval(
+                0,
+                0.4,
+                curve: Curves.easeOut,
+              ).transform(animation!.value);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => Navigator.of(context).maybePop(),
@@ -210,10 +212,7 @@ class _SheetBody extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (leading != null) ...[
-                    leading!,
-                    const SizedBox(width: 14),
-                  ],
+                  if (leading != null) ...[leading!, const SizedBox(width: 14)],
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(top: 6),

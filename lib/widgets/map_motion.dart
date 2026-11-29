@@ -78,12 +78,7 @@ class MapCameraAnimator {
     } catch (_) {
       return Future.value();
     }
-    return moveTo(
-      target.center,
-      target.zoom,
-      duration: duration,
-      rotation: 0,
-    );
+    return moveTo(target.center, target.zoom, duration: duration, rotation: 0);
   }
 }
 

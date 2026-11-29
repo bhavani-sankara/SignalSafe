@@ -101,8 +101,7 @@ class _RoutePreviewPainter extends CustomPainter {
     // Background
     canvas.drawRect(
       bounds,
-      Paint()
-        ..color = dark ? const Color(0xFF0E1512) : const Color(0xFFEEEBE3),
+      Paint()..color = dark ? const Color(0xFF0E1512) : const Color(0xFFEEEBE3),
     );
 
     // Green area (park/forest)
@@ -124,9 +123,12 @@ class _RoutePreviewPainter extends CustomPainter {
     final water = Path()
       ..moveTo(size.width * 0.0, size.height * 0.3)
       ..cubicTo(
-        size.width * 0.08, size.height * 0.18,
-        size.width * 0.22, size.height * 0.26,
-        size.width * 0.18, size.height * 0.46,
+        size.width * 0.08,
+        size.height * 0.18,
+        size.width * 0.22,
+        size.height * 0.26,
+        size.width * 0.18,
+        size.height * 0.46,
       )
       ..lineTo(size.width * 0.0, size.height * 0.5)
       ..close();
@@ -150,18 +152,24 @@ class _RoutePreviewPainter extends CustomPainter {
     final road = Path()
       ..moveTo(-size.width * 0.05, size.height * 0.72)
       ..cubicTo(
-        size.width * 0.22, size.height * 0.5,
-        size.width * 0.65, size.height * 1.02,
-        size.width * 1.05, size.height * 0.52,
+        size.width * 0.22,
+        size.height * 0.5,
+        size.width * 0.65,
+        size.height * 1.02,
+        size.width * 1.05,
+        size.height * 0.52,
       );
     canvas.drawPath(road, roadPaint);
 
     final sideRoad = Path()
       ..moveTo(size.width * 0.2, -size.height * 0.1)
       ..cubicTo(
-        size.width * 0.3, size.height * 0.3,
-        size.width * 0.1, size.height * 0.74,
-        size.width * 0.22, size.height * 1.1,
+        size.width * 0.3,
+        size.height * 0.3,
+        size.width * 0.1,
+        size.height * 0.74,
+        size.width * 0.22,
+        size.height * 1.1,
       );
     canvas.drawPath(sideRoad, roadPaint..strokeWidth = 5);
 
@@ -169,9 +177,12 @@ class _RoutePreviewPainter extends CustomPainter {
     final route = Path()
       ..moveTo(size.width * 0.22, size.height * 0.14)
       ..cubicTo(
-        size.width * 0.36, size.height * 0.5,
-        size.width * 0.62, size.height * 0.78,
-        size.width * 0.85, size.height * 0.54,
+        size.width * 0.36,
+        size.height * 0.5,
+        size.width * 0.62,
+        size.height * 0.78,
+        size.width * 0.85,
+        size.height * 0.54,
       );
 
     canvas.drawPath(
@@ -220,8 +231,7 @@ class _RoutePreviewPainter extends CustomPainter {
 
     // Origin dot
     final origin = Offset(size.width * 0.22, size.height * 0.14);
-    canvas.drawCircle(
-        origin, 10, Paint()..color = Colors.white);
+    canvas.drawCircle(origin, 10, Paint()..color = Colors.white);
     canvas.drawCircle(
       origin,
       10,
@@ -234,8 +244,7 @@ class _RoutePreviewPainter extends CustomPainter {
 
     // Destination pin
     final dest = Offset(size.width * 0.85, size.height * 0.54);
-    final pinPath = Path()
-      ..addOval(Rect.fromCircle(center: dest, radius: 12));
+    final pinPath = Path()..addOval(Rect.fromCircle(center: dest, radius: 12));
     canvas.drawPath(pinPath, Paint()..color = palette.destination);
     canvas.drawCircle(dest, 4.5, Paint()..color = Colors.white);
 
@@ -277,7 +286,8 @@ class SignalChip extends StatelessWidget {
     final color = pal.level(level);
     final foreground = pal.onLevelContainer(level);
     final background = pal.levelContainer(level);
-    final text = label ??
+    final text =
+        label ??
         switch (level) {
           'good' => 'Good signal',
           'moderate' => 'Moderate',
@@ -388,13 +398,13 @@ class RoundIconButton extends StatelessWidget {
     final bg = sos
         ? pal.sos
         : selected
-            ? pal.secondaryContainer
-            : pal.surface;
+        ? pal.secondaryContainer
+        : pal.surface;
     final fg = sos
         ? Colors.white
         : selected
-            ? pal.onSecondaryContainer
-            : pal.text;
+        ? pal.onSecondaryContainer
+        : pal.text;
 
     return Tooltip(
       message: tooltip ?? '',
@@ -436,10 +446,10 @@ class SectionLabel extends StatelessWidget {
       child: Text(
         text.toUpperCase(),
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: context.palette.beacon,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
-            ),
+          color: context.palette.beacon,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.8,
+        ),
       ),
     );
   }
@@ -461,10 +471,10 @@ class SectionHeading extends StatelessWidget {
           Text(
             text,
             style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: context.palette.text,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.1,
-                ),
+              color: context.palette.text,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.1,
+            ),
           ),
           if (subtitle != null) ...[
             const SizedBox(height: 3),
@@ -531,11 +541,11 @@ class SignalCoverageBar extends StatelessWidget {
   static const _levels = ['good', 'moderate', 'weak', 'none'];
 
   static String levelName(String level) => switch (level) {
-        'good' => 'strong',
-        'moderate' => 'fair',
-        'weak' => 'weak',
-        _ => 'none',
-      };
+    'good' => 'strong',
+    'moderate' => 'fair',
+    'weak' => 'weak',
+    _ => 'none',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -549,7 +559,8 @@ class SignalCoverageBar extends StatelessWidget {
     final gap = height >= 6 ? 3.0 : 2.0;
 
     return Semantics(
-      label: 'Signal coverage: '
+      label:
+          'Signal coverage: '
           '${stats['good'] ?? 0}% good, '
           '${stats['moderate'] ?? 0}% moderate, '
           '${stats['weak'] ?? 0}% weak, '
@@ -752,12 +763,12 @@ IconData categoryIcon(String category) {
 }
 
 String operatorLabel(String id) => switch (id) {
-      'jio' => 'Jio',
-      'airtel' => 'Airtel',
-      'vi' => 'Vi',
-      'bsnl' => 'BSNL',
-      _ => 'All networks',
-    };
+  'jio' => 'Jio',
+  'airtel' => 'Airtel',
+  'vi' => 'Vi',
+  'bsnl' => 'BSNL',
+  _ => 'All networks',
+};
 
 String formatDuration(int minutes) {
   final h = minutes ~/ 60;
@@ -774,7 +785,10 @@ String formatDuration(int minutes) {
 extension AnimateIn on Widget {
   Widget fadeSlideIn({int delayMs = 0, int durationMs = 320}) {
     return animate(delay: Duration(milliseconds: delayMs))
-        .fadeIn(duration: Duration(milliseconds: durationMs), curve: Curves.easeOut)
+        .fadeIn(
+          duration: Duration(milliseconds: durationMs),
+          curve: Curves.easeOut,
+        )
         .slideY(
           begin: 0.06,
           end: 0,

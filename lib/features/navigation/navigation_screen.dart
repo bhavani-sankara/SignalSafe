@@ -100,10 +100,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   Future<void> _maybeSpeak() async {
     final session = ref.read(sessionProvider);
     if (session == null || !session.voiceOn) return;
-    final line = _turns[segmentIndex(
-      session.route,
-      session.navProgress,
-    ).clamp(0, _turns.length - 1)];
+    final line =
+        _turns[segmentIndex(
+          session.route,
+          session.navProgress,
+        ).clamp(0, _turns.length - 1)];
     if (line == _spoken) return;
     _spoken = line;
     try {
@@ -194,9 +195,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             here,
             session.destination.point,
           );
-          final remainingMin = (session.route.durationMin *
-                  (1 - session.navProgress))
-              .round();
+          final remainingMin =
+              (session.route.durationMin * (1 - session.navProgress)).round();
           final remainKm = session.route.distanceKm * (1 - session.navProgress);
           final eta = TimeOfDay.fromDateTime(
             DateTime.now().add(Duration(minutes: remainingMin)),
@@ -435,9 +435,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             padding: const EdgeInsets.fromLTRB(12, 7, 14, 8),
             decoration: const BoxDecoration(
               color: NavPalette.instructionDeep,
-              borderRadius: BorderRadius.vertical(
-                bottom: Radius.circular(16),
-              ),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -521,7 +519,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     final noSignal = gap.levelFor(session.operatorFilter) == 'none';
     final inside = kmToGap < 0.5;
     final headline = inside
-        ? (noSignal ? 'No signal on this stretch' : 'Weak signal on this stretch')
+        ? (noSignal
+              ? 'No signal on this stretch'
+              : 'Weak signal on this stretch')
         : '${noSignal ? 'No signal' : 'Weak signal'} in ${kmToGap.toStringAsFixed(kmToGap < 10 ? 1 : 0)} km';
     return Container(
       decoration: BoxDecoration(
@@ -1007,14 +1007,16 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               Polyline(
                 points: slices[i],
                 strokeWidth: 7,
-                color: _isLow(
+                color:
+                    _isLow(
                       session.route.segments[i].levelFor(
                         session.operatorFilter,
                       ),
                     )
                     ? NavPalette.warning
                     : NavPalette.route,
-                pattern: _isLow(
+                pattern:
+                    _isLow(
                       session.route.segments[i].levelFor(
                         session.operatorFilter,
                       ),
@@ -1041,10 +1043,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               point: here,
               width: 52,
               height: 52,
-              child: Semantics(
-                label: 'Your position',
-                child: const _NavPuck(),
-              ),
+              child: Semantics(label: 'Your position', child: const _NavPuck()),
             ),
           ],
         ),

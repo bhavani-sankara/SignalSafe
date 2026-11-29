@@ -22,19 +22,20 @@ class ProfileScreen extends ConsumerWidget {
     final account = ref.watch(currentAccountProvider);
     return SessionGate(
       builder: (context, session) {
-        final displayName =
-            session.userName.isEmpty ? 'Guest' : session.userName;
+        final displayName = session.userName.isEmpty
+            ? 'Guest'
+            : session.userName;
         final handle = !online
             ? session.catalog.userHandle
             : account?.email ?? 'Not signed in';
         final initials = displayName.trim().isEmpty
             ? 'S'
             : displayName
-                .trim()
-                .split(RegExp(r'\s+'))
-                .take(2)
-                .map((w) => w[0].toUpperCase())
-                .join();
+                  .trim()
+                  .split(RegExp(r'\s+'))
+                  .take(2)
+                  .map((w) => w[0].toUpperCase())
+                  .join();
 
         void set(Session Function(Session) change) =>
             ref.read(sessionProvider.notifier).update(change);
@@ -132,9 +133,8 @@ class ProfileScreen extends ConsumerWidget {
                       title: 'Approaching recovery points',
                       value: session.notify.recovery,
                       onChanged: (v) => set(
-                        (s) => s.copyWith(
-                          notify: s.notify.copyWith(recovery: v),
-                        ),
+                        (s) =>
+                            s.copyWith(notify: s.notify.copyWith(recovery: v)),
                       ),
                     ),
                     _ToggleRow(
@@ -142,8 +142,24 @@ class ProfileScreen extends ConsumerWidget {
                       title: 'Safety alerts',
                       value: session.notify.safety,
                       onChanged: (v) => set(
-                        (s) =>
-                            s.copyWith(notify: s.notify.copyWith(safety: v)),
+                        (s) => s.copyWith(notify: s.notify.copyWith(safety: v)),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const _GroupTitle('Help'),
+                _Group(
+                  children: [
+                    _Row(
+                      icon: PhosphorIconsRegular.compass,
+                      title: 'How SignalSafe works',
+                      subtitle: 'A one-minute tour',
+                      onTap: () => context.push('/welcome'),
+                      trailing: Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: context.palette.muted,
                       ),
                     ),
                   ],
@@ -185,7 +201,8 @@ class ProfileScreen extends ConsumerWidget {
                       _Row(
                         icon: PhosphorIconsRegular.cloudCheck,
                         title: 'Backed up',
-                        subtitle: 'Trips, contacts and settings sync to '
+                        subtitle:
+                            'Trips, contacts and settings sync to '
                             'your account',
                       ),
                       _Row(
@@ -272,7 +289,8 @@ class ProfileScreen extends ConsumerWidget {
     showStagedSheet<void>(
       context: context,
       title: 'Your SIM',
-      subtitle: 'We show this network first on the map, in Drive and in '
+      subtitle:
+          'We show this network first on the map, in Drive and in '
           'Signal Check.',
       builder: (context) => Consumer(
         builder: (context, ref, _) {
@@ -288,7 +306,9 @@ class ProfileScreen extends ConsumerWidget {
                     label: operatorLabel(op),
                     selected: op == current,
                     onTap: () {
-                      ref.read(sessionProvider.notifier).update(
+                      ref
+                          .read(sessionProvider.notifier)
+                          .update(
                             (s) => s.copyWith(
                               preferredOperator: op,
                               operatorFilter: op,
@@ -306,23 +326,29 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   Future<void> _rename(
-      BuildContext context, WidgetRef ref, String current) async {
+    BuildContext context,
+    WidgetRef ref,
+    String current,
+  ) async {
     final controller = TextEditingController(text: current);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Your name'),
         content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'Enter your name')),
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Enter your name'),
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save'),
+          ),
         ],
       ),
     );

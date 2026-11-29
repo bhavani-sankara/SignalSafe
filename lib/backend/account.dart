@@ -5,13 +5,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'backend.dart';
 
 class Account {
-  const Account({required this.id, this.email, this.name});
+  const Account({
+    required this.id,
+    this.email,
+    this.name,
+    this.onboarded = true,
+  });
 
   final String id;
   final String? email;
 
   /// From Google, or what they typed when signing up.
   final String? name;
+
+  /// False until they've seen (or skipped) the welcome tour once.
+  final bool onboarded;
 }
 
 /// Null when signed out, and always null in demo mode.
@@ -29,6 +37,7 @@ final accountProvider = StreamProvider<Account?>((ref) async* {
       id: u.id,
       email: u.email,
       name: (meta['full_name'] ?? meta['name']) as String?,
+      onboarded: meta['onboarded'] == true,
     );
   }
 

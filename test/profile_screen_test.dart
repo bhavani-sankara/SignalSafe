@@ -34,7 +34,7 @@ void main() {
     expect(find.text('How you travel'), findsNothing);
     expect(find.text('Best signal'), findsNothing);
 
-    await tester.ensureVisible(find.text('Dark theme'));
+    await tester.scrollUntilVisible(find.text('Dark theme'), 200);
     await tester.pumpAndSettle();
     expect(switchFor('Dark theme').value, isFalse);
     await tester.tap(find.text('Dark theme'));

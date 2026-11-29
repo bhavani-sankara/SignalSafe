@@ -7,12 +7,7 @@ import '../theme/motion.dart';
 /// A soft grey placeholder block. Shown while content "loads" so the layout
 /// never jumps, instead of a spinner.
 class SkeletonBox extends StatelessWidget {
-  const SkeletonBox({
-    super.key,
-    this.width,
-    this.height = 14,
-    this.radius = 8,
-  });
+  const SkeletonBox({super.key, this.width, this.height = 14, this.radius = 8});
 
   final double? width;
   final double height;
@@ -71,10 +66,7 @@ class RouteSheetSkeleton extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (label != null) ...[
-              Text(
-                label!,
-                style: TextStyle(color: pal.muted, fontSize: 13),
-              ),
+              Text(label!, style: TextStyle(color: pal.muted, fontSize: 13)),
               const SizedBox(height: 12),
             ],
             Shimmer(
