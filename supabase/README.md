@@ -1,0 +1,91 @@
+# Signal Safe backend (Supabase)
+
+This folder is the whole backend for everything that **doesn't** depend on how signal is calculated:
+accounts, profiles, saved places, trips, recent searches, emergency contacts, community reports and
+votes, help points (hospitals, police, fuel, recovery points) and live trip sharing.
+
+The signal engine comes later. The app reads signal only through `lib/signal/signal_provider.dart`,
+so whatever approach the team picks will replace `MockSignalProvider` there, and nothing else
+needs to change.
+
+## What's in here
+
+| Path | What it is |
+| --- | --- |
+| `migrations/…_accounts.sql` | Profiles (made automatically at sign-up), saved places, trips, recent searches (max 20), emergency contacts, delete-my-account |
+| `migrations/…_community.sql` | Reports, votes, vote counting, auto-hide when 3+ people say "outdated", 10 reports/hour limit, `reports_in_view` |
+| `migrations/…_help_points_and_sharing.sql` | Help points + `nearest_pois` / `pois_along_route`, live share links + `get_live_share` |
+| `seed.sql` | The demo help points and reports from `assets/mock/catalog.json` (regenerate with `python3 tool/gen_seed.py`) |
+| `tests/database_test.sql` | Checks every security rule: Bob can't see Alice's trips, nobody can fake vote counts, and so on |
+
+Every table has **Row Level Security** on. That means Postgres itself refuses rows that aren't
+yours, so the app can talk to the database directly and it's still safe. The "anon key" that
+ships inside the app can only do what these rules allow.
+
+## Set up a Supabase project (one time, about 10 minutes)
+
+1. Create a free project at [supabase.com](https://supabase.com). Pick the **Mumbai (ap-south-1)**
+   region so it's close to your users.
+2. Install the Supabase CLI: `npm install -g supabase` (or `brew install supabase/tap/supabase`).
+3. From the repo root, link and push:
+   ```sh
+   supabase login
+   supabase link --project-ref <your-project-ref>   # from the project URL
+   supabase db push                                 # runs everything in migrations/
+   psql "$(supabase db url)" -f supabase/seed.sql   # optional demo data
+   ```
+4. In the dashboard under **Authentication → Providers**, email is on by default. For Google,
+   add your OAuth client ID and secret there.
+5. Copy the **Project URL** and **anon public key** from **Project Settings → API**.
+
+## Run the app against it
+
+```sh
+flutter run \
+  --dart-define=SUPABASE_URL=https://<ref>.supabase.co \
+  --dart-define=SUPABASE_ANON_KEY=<anon key>
+```
+
+Leave the two `--dart-define`s off and the app runs in **demo mode** on the bundled mock data,
+exactly as before.
+
+## Test the database locally
+
+You need Postgres 15+ with PostGIS (`sudo apt install postgresql-16-postgis-3`). Then:
+
+```sh
+./tool/test_db.sh
+```
+
+It spins up a throwaway database, runs the migrations, the seed and the tests, and deletes it
+again. You should see `All database tests passed.` With Docker and the Supabase CLI,
+`supabase start` and `supabase db reset` give you a full local Supabase instead.
+
+## Using it from Flutter
+
+Repositories live in `lib/backend/repositories.dart` and are handed out by Riverpod
+(`lib/backend/backend.dart`). Each provider is `null` in demo mode:
+
+```dart
+final trips = ref.read(tripsRepositoryProvider);
+if (trips != null) {
+  final saved = await trips.all(kind: 'saved');
+}
+```
+
+Locations go in as `LatLng`; the tables also expose plain `lat`/`lng` columns because the API
+returns geography as binary.
+
+## Not built yet
+
+- **Screens:** sign-in screen, and switching the Trips, Profile, Community and Safety screens
+  from mock data to these repositories (next round).
+- **Routing:** an Edge Function for OpenRouteService. Its signal scoring waits for the team's
+  decision.
+- **Search:** Photon geocoding on the OSM extract.
+- **Base map tiles:** PMTiles built from the OSM south extract, for offline maps.
+- **Offline outbox:** a local Drift database that queues reports and saves until signal returns.
+- **Push notifications:** Firebase Cloud Messaging.
+
+Seeded reports start with pretend vote counts (from the mock "agreement"). The first real vote
+on one recounts it from real votes only.

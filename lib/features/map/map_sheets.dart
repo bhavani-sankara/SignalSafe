@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
+import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
@@ -126,15 +128,16 @@ String _levelWord(String level) => switch (level) {
 
 /// "Jio Strong · Airtel Strong · Vi Fair · BSNL Fair", each strength in its
 /// signal colour. Your own network comes first.
-class _NetworkSummary extends StatelessWidget {
+class _NetworkSummary extends ConsumerWidget {
   const _NetworkSummary({super.key, required this.session});
 
   final Session session;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final pal = context.palette;
-    final here = session.route.segments.first;
+    final levels = ref.watch(signalProvider)?.levelsAt(session.here) ?? {};
+    String levelOf(String op) => levels[op] ?? 'none';
     final ops = [
       session.preferredOperator,
       ...NetworkTabs.ops.where((o) => o != session.preferredOperator),
@@ -146,9 +149,9 @@ class _NetworkSummary extends StatelessWidget {
             if (op != ops.first) const TextSpan(text: '  ·  '),
             TextSpan(text: '${operatorLabel(op)} '),
             TextSpan(
-              text: _levelWord(here.levelFor(op)).toLowerCase(),
+              text: _levelWord(levelOf(op)).toLowerCase(),
               style: TextStyle(
-                color: pal.level(here.levelFor(op)),
+                color: pal.level(levelOf(op)),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -261,16 +264,16 @@ class ExploreBody extends StatelessWidget {
 }
 
 /// One card, four equal columns split by hairlines: bars, network, strength.
-class _NetworkStrip extends StatelessWidget {
+class _NetworkStrip extends ConsumerWidget {
   const _NetworkStrip({required this.session});
 
   final Session session;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final here = session.route.segments.first;
+    final levels = ref.watch(signalProvider)?.levelsAt(session.here) ?? {};
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(
@@ -292,7 +295,7 @@ class _NetworkStrip extends StatelessWidget {
               Expanded(
                 child: Builder(
                   builder: (context) {
-                    final level = here.levelFor(op);
+                    final level = levels[op] ?? 'none';
                     final mine = op == session.preferredOperator;
                     return Semantics(
                       label:

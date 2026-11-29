@@ -1,0 +1,33 @@
+# Supabase CLI project config. `supabase start` runs the whole stack locally
+# (needs Docker); `supabase db push` sends migrations/ to the hosted project.
+project_id = "signalsafe"
+
+[api]
+port = 54321
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[realtime]
+enabled = true
+
+[auth]
+site_url = "http://localhost:3000"
+# Email + Google first. Phone OTP in India needs DLT registration, so later.
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_GOOGLE_SECRET)"
