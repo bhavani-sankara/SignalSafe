@@ -391,22 +391,20 @@ class _HeroCopy extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Material(
-                color: Colors.white.withValues(alpha: 0.14),
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: onClose,
-                  child: const SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: Icon(
-                      PhosphorIconsRegular.x,
-                      size: 18,
-                      color: Colors.white,
-                    ),
+              TextButton(
+                onPressed: onClose,
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: Colors.white.withValues(alpha: 0.14),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  minimumSize: const Size(0, 40),
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
+                child: const Text('Not now'),
               ),
             ],
           ),
@@ -536,7 +534,7 @@ class _ReasonLine extends StatelessWidget {
       child: Row(
         children: [
           Icon(
-            PhosphorIconsRegular.usersThree,
+            PhosphorIconsRegular.lockSimple,
             size: 18,
             color: pal.onSecondaryContainer,
           ),

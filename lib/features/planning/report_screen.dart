@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../core/models.dart';
+import '../auth/require_account.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
@@ -51,7 +52,16 @@ class ReportScreen extends ConsumerWidget {
                     child: OutlinedButton.icon(
                       onPressed: offlineReady
                           ? null
-                          : () {
+                          : () async {
+                              if (!await requireAccount(
+                                    context,
+                                    ref,
+                                    'Sign in to save trips for offline. '
+                                    'They\'re backed up to your account.',
+                                  ) ||
+                                  !context.mounted) {
+                                return;
+                              }
                               ref.read(sessionProvider.notifier).update((s) {
                                 final existing = s.trips.indexWhere(
                                   (trip) => trip.routeId == route.id,
