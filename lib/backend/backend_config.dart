@@ -21,3 +21,8 @@ class BackendConfig {
   /// True when both values are set; otherwise the app stays in demo mode.
   bool get isConfigured => url.isNotEmpty && anonKey.isNotEmpty;
 }
+
+/// Where Google sign-in and email links send people back to on a phone.
+/// Must match the intent filter in AndroidManifest.xml and the redirect URL
+/// list in the Supabase dashboard (Authentication → URL Configuration).
+const authRedirectUrl = 'signalsafe://login-callback';

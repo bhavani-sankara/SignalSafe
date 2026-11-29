@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../backend/backend.dart' show backendEnabledProvider;
 import 'models.dart';
 
 final catalogProvider = FutureProvider<Catalog>((ref) async {
@@ -165,6 +166,9 @@ class SessionController extends Notifier<Session?> {
   @override
   Session? build() {
     final cat = ref.watch(catalogProvider);
+    // With a real backend, personal data comes from your account (see
+    // backend/sync.dart), so start empty instead of with demo people.
+    final online = ref.watch(backendEnabledProvider);
     return cat.maybeWhen(
       data: (c) => Session(
         catalog: c,
@@ -179,7 +183,9 @@ class SessionController extends Notifier<Session?> {
         avoidLongBlackspots: true,
         stayNearServices: false,
         preferredOperator: c.preferredOperator,
-        contacts: [
+        contacts: online
+            ? const []
+            : [
           EmergencyContact(
             id: 'c1',
             name: 'Meera Reddy',
@@ -193,7 +199,9 @@ class SessionController extends Notifier<Session?> {
             preferred: false,
           ),
         ],
-        trips: [
+        trips: online
+            ? const []
+            : [
           SavedTrip(
             id: 't1',
             name: 'Hyderabad to Srisailam – Weekend Trip',
@@ -213,8 +221,10 @@ class SessionController extends Notifier<Session?> {
             kind: 'recent',
           ),
         ],
-        recents: ['Srisailam', 'Hospitals near NH765', 'Mannanur recovery'],
-        reports: c.reports,
+        recents: online
+            ? const []
+            : ['Srisailam', 'Hospitals near NH765', 'Mannanur recovery'],
+        reports: online ? const [] : c.reports,
         flaggedIds: {},
         simulateLoss: false,
         simulateBlackspot: false,
@@ -223,7 +233,7 @@ class SessionController extends Notifier<Session?> {
         navProgress: 0.18,
         darkMode: false,
         notify: const NotifyPrefs(),
-        userName: c.userName,
+        userName: online ? '' : c.userName,
         queuedSos: false,
         deviated: false,
       ),

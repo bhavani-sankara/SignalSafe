@@ -1,0 +1,429 @@
+// The sync layer, against fake repositories: no network, no Supabase.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:signalsafe/backend/account.dart';
+import 'package:signalsafe/backend/backend.dart';
+import 'package:signalsafe/backend/mappers.dart';
+import 'package:signalsafe/backend/sync.dart';
+import 'package:signalsafe/core/models.dart';
+import 'package:signalsafe/core/session.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
+
+var _n = 0;
+String _uuid() =>
+    '00000000-0000-4000-8000-${(++_n).toString().padLeft(12, '0')}';
+
+final log = <String>[];
+
+class FakeContacts implements ContactsRepository {
+  final rows = <ContactRow>[];
+  @override
+  Future<List<ContactRow>> all() async => [...rows];
+  @override
+  Future<ContactRow> add(ContactRow c) async {
+    log.add('contact.add ${c.name}');
+    final row = ContactRow(
+      id: _uuid(),
+      name: c.name,
+      phone: c.phone,
+      preferred: c.preferred,
+    );
+    rows.add(row);
+    return row;
+  }
+
+  @override
+  Future<void> update(ContactRow c) async =>
+      log.add('contact.update ${c.id} ${c.name}');
+  @override
+  Future<void> remove(String id) async => log.add('contact.remove $id');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class FakeTrips implements TripsRepository {
+  final rows = <TripRow>[];
+  @override
+  Future<List<TripRow>> all({String? kind}) async => [...rows];
+  @override
+  Future<TripRow> save(TripRow t) async {
+    log.add('trip.save ${t.name} ${t.routeSnapshot}');
+    final row = TripRow(
+      id: _uuid(),
+      name: t.name,
+      kind: t.kind,
+      originName: t.originName,
+      origin: t.origin,
+      destinationName: t.destinationName,
+      destination: t.destination,
+      routeId: t.routeId,
+      routeSnapshot: t.routeSnapshot,
+      offlinePrepared: t.offlinePrepared,
+    );
+    rows.add(row);
+    return row;
+  }
+
+  @override
+  Future<void> rename(String id, String name) async =>
+      log.add('trip.rename $id $name');
+  @override
+  Future<void> setOfflinePrepared(String id, bool p) async =>
+      log.add('trip.offline $id $p');
+  @override
+  Future<void> remove(String id) async => log.add('trip.remove $id');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class FakeRecents implements RecentSearchesRepository {
+  @override
+  Future<List<String>> all({int limit = 10}) async => ['Srisailam'];
+  @override
+  Future<void> record(String q) async => log.add('recent.record $q');
+  @override
+  Future<void> clear() async => log.add('recent.clear');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class FakeProfile implements ProfileRepository {
+  @override
+  Future<ProfileRow?> mine() async => const ProfileRow(
+    id: 'u1',
+    name: 'Rehaan',
+    handle: '',
+    preferredOperator: 'airtel',
+    darkMode: false,
+    notifyPrefs: {},
+  );
+  @override
+  Future<void> update({
+    String? name,
+    String? handle,
+    String? preferredOperator,
+    bool? darkMode,
+    Map<String, bool>? notifyPrefs,
+  }) async => log.add('profile ${profileChanges(name: name, preferredOperator: preferredOperator, darkMode: darkMode)}');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class FakeCommunity implements CommunityRepository {
+  final rows = <ReportRow>[];
+  @override
+  Future<List<ReportRow>> inView({
+    required LatLng southWest,
+    required LatLng northEast,
+    Duration within = const Duration(days: 7),
+    int maxRows = 200,
+  }) async => [...rows];
+  @override
+  Future<void> post({
+    required LatLng point,
+    required String level,
+    required String operator,
+    required String tech,
+    String comment = '',
+  }) async {
+    log.add('report.post $level');
+    rows.add(
+      ReportRow(
+        id: _uuid(),
+        point: point,
+        level: level,
+        operator: operator,
+        tech: tech,
+        comment: comment,
+        createdAt: DateTime.now(),
+        agreeCount: 0,
+        disagreeCount: 0,
+        agreement: 0.5,
+        mine: true,
+      ),
+    );
+  }
+
+  @override
+  Future<void> vote(String id, String vote) async => log.add('vote $id $vote');
+  @override
+  Future<void> clearVote(String id) async => log.add('unvote $id');
+  @override
+  RealtimeChannel watch(void Function() onChange) =>
+      throw UnsupportedError('no realtime in tests');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+void main() {
+  late Catalog catalog;
+  late StreamController<Account?> auth;
+  late FakeContacts contacts;
+  late FakeTrips trips;
+  late FakeCommunity community;
+  late ProviderContainer c;
+
+  setUpAll(() {
+    final raw = File('assets/mock/catalog.json').readAsStringSync();
+    catalog = Catalog.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+  });
+
+  setUp(() async {
+    log.clear();
+    auth = StreamController<Account?>();
+    contacts = FakeContacts();
+    trips = FakeTrips();
+    community = FakeCommunity();
+    c = ProviderContainer(
+      overrides: [
+        backendEnabledProvider.overrideWithValue(true),
+        catalogProvider.overrideWith((ref) async => catalog),
+        accountProvider.overrideWith((ref) => auth.stream),
+        contactsRepositoryProvider.overrideWithValue(contacts),
+        tripsRepositoryProvider.overrideWithValue(trips),
+        recentSearchesRepositoryProvider.overrideWithValue(FakeRecents()),
+        profileRepositoryProvider.overrideWithValue(FakeProfile()),
+        communityRepositoryProvider.overrideWithValue(community),
+      ],
+    );
+    c.listen(sessionProvider, (_, _) {});
+    c.listen(currentAccountProvider, (_, _) {});
+    await c.read(catalogProvider.future);
+  });
+
+  tearDown(() {
+    c.dispose();
+    auth.close();
+  });
+
+  Session session() => c.read(sessionProvider)!;
+  void change(Session Function(Session) f) =>
+      c.read(sessionProvider.notifier).update(f);
+
+  Future<void> settle(SessionSync sync) async {
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(Duration.zero);
+      await sync.idle;
+    }
+  }
+
+  Future<SessionSync> signIn() async {
+    final sync = c.read(sessionSyncProvider)!;
+    auth.add(const Account(id: 'u1', email: 'r@example.com'));
+    await settle(sync);
+    return sync;
+  }
+
+  test('with a backend, signed-out starts with no demo people', () async {
+    final s = session();
+    expect(s.contacts, isEmpty);
+    expect(s.trips, isEmpty);
+    expect(s.userName, '');
+  });
+
+  test('signing in loads your profile, trips, contacts and searches', () async {
+    contacts.rows.add(
+      ContactRow(id: _uuid(), name: 'Meera', phone: '+91 98490 11223'),
+    );
+    trips.rows.add(
+      tripToRow(
+        SavedTrip(
+          id: 'x',
+          name: 'Weekend',
+          routeId: 'nh765',
+          originId: 'gachibowli',
+          destinationId: 'srisailam',
+          offlinePrepared: true,
+          kind: 'saved',
+        ),
+        catalog,
+      ).copyWithId(_uuid()),
+    );
+    await signIn();
+
+    final s = session();
+    expect(s.userName, 'Rehaan');
+    expect(s.preferredOperator, 'airtel');
+    expect(s.contacts.single.name, 'Meera');
+    expect(s.trips.single.destinationId, 'srisailam');
+    expect(s.trips.single.offlinePrepared, isTrue);
+    expect(s.recents, ['Srisailam']);
+  });
+
+  test('a new contact is saved, then edits use the real id', () async {
+    final sync = await signIn();
+    change(
+      (s) => s.copyWith(
+        contacts: [
+          EmergencyContact(id: 'c1', name: 'Amma', phone: '112', preferred: true),
+        ],
+      ),
+    );
+    await settle(sync);
+    final saved = session().contacts.single;
+    expect(isServerId(saved.id), isTrue);
+    expect(log, contains('contact.add Amma'));
+
+    change(
+      (s) => s.copyWith(contacts: [saved.copyWith(name: 'Mom')]),
+    );
+    change((s) => s.copyWith(contacts: const []));
+    await settle(sync);
+    expect(log, contains('contact.update ${saved.id} Mom'));
+    expect(log, contains('contact.remove ${saved.id}'));
+  });
+
+  test('saving a trip stores the place ids so it maps back exactly', () async {
+    final sync = await signIn();
+    change(
+      (s) => s.copyWith(
+        trips: [
+          SavedTrip(
+            id: 't1',
+            name: 'Gachibowli to Srisailam',
+            routeId: 'nh765',
+            originId: 'gachibowli',
+            destinationId: 'srisailam',
+            offlinePrepared: false,
+            kind: 'saved',
+          ),
+        ],
+      ),
+    );
+    await settle(sync);
+    expect(
+      log,
+      contains(
+        'trip.save Gachibowli to Srisailam '
+        '{originId: gachibowli, destinationId: srisailam}',
+      ),
+    );
+    final id = session().trips.single.id;
+    expect(isServerId(id), isTrue);
+
+    change(
+      (s) => s.copyWith(
+        trips: [s.trips.single.copyWith(name: 'Temple run', offlinePrepared: true)],
+      ),
+    );
+    await settle(sync);
+    expect(log, containsAll(['trip.rename $id Temple run', 'trip.offline $id true']));
+  });
+
+  test('settings and searches are sent, only what changed', () async {
+    final sync = await signIn();
+    log.clear();
+    change((s) => s.copyWith(darkMode: true));
+    change((s) => s.copyWith(recents: ['Mannanur', ...s.recents]));
+    change((s) => s.copyWith(recents: const []));
+    await settle(sync);
+    expect(log, [
+      'profile {dark_mode: true}',
+      'recent.record Mannanur',
+      'recent.clear',
+    ]);
+  });
+
+  test('posting a report and flagging one', () async {
+    final sync = await signIn();
+    change(
+      (s) => s.copyWith(
+        reports: [
+          SignalReport(
+            id: 'r1',
+            point: s.here,
+            level: 'weak',
+            operator: 'jio',
+            tech: '4G',
+            comment: '',
+            minutesAgo: 0,
+            agreement: 0.5,
+          ),
+          ...s.reports,
+        ],
+      ),
+    );
+    await settle(sync);
+    expect(log, contains('report.post weak'));
+    final posted = session().reports.single;
+    expect(isServerId(posted.id), isTrue);
+
+    change((s) => s.copyWith(flaggedIds: {posted.id}));
+    await settle(sync);
+    expect(log, contains('vote ${posted.id} outdated'));
+  });
+
+  test('signing out clears personal data from the phone', () async {
+    final sync = await signIn();
+    change(
+      (s) => s.copyWith(
+        contacts: [
+          EmergencyContact(id: 'c1', name: 'Amma', phone: '112', preferred: true),
+        ],
+      ),
+    );
+    await settle(sync);
+    auth.add(null);
+    await settle(sync);
+    expect(session().contacts, isEmpty);
+    expect(session().userName, '');
+  });
+
+  test('contacts added while signed out are kept when you sign in', () async {
+    final sync = c.read(sessionSyncProvider)!;
+    auth.add(null);
+    await settle(sync);
+    change(
+      (s) => s.copyWith(
+        contacts: [
+          EmergencyContact(id: 'c9', name: 'Ravi', phone: '100', preferred: true),
+        ],
+      ),
+    );
+    await signIn();
+    expect(log, contains('contact.add Ravi'));
+    expect(session().contacts.single.name, 'Ravi');
+    expect(isServerId(session().contacts.single.id), isTrue);
+  });
+
+  test('diffById spots adds, removals and edits', () {
+    final d = diffById<(String, int)>(
+      [('a', 1), ('b', 2)],
+      [('b', 3), ('c', 4)],
+      (x) => x.$1,
+      (x, y) => x.$2 == y.$2,
+    );
+    expect(d.added, [('c', 4)]);
+    expect(d.removed, [('a', 1)]);
+    expect(d.changed, [('b', 3)]);
+  });
+
+  test('the report box covers every place and route', () {
+    final box = catalogBounds(catalog);
+    for (final p in catalog.places) {
+      expect(p.point.latitude, inInclusiveRange(box.southWest.latitude, box.northEast.latitude));
+      expect(p.point.longitude, inInclusiveRange(box.southWest.longitude, box.northEast.longitude));
+    }
+  });
+}
+
+extension on TripRow {
+  TripRow copyWithId(String id) => TripRow(
+    id: id,
+    name: name,
+    kind: kind,
+    originName: originName,
+    origin: origin,
+    destinationName: destinationName,
+    destination: destination,
+    routeId: routeId,
+    routeSnapshot: routeSnapshot,
+    offlinePrepared: offlinePrepared,
+  );
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'backend/sync.dart';
 import 'core/session.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
@@ -10,11 +11,14 @@ class SignalSafeApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Keeps the Session and the database in step (no-op in demo mode).
+    ref.watch(sessionSyncProvider);
     final session = ref.watch(sessionProvider);
     final dark = session?.darkMode ?? false;
     return MaterialApp.router(
       title: 'SignalSafe',
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: messengerKey,
       theme: AppTheme.of(Brightness.light),
       darkTheme: AppTheme.of(Brightness.dark),
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,

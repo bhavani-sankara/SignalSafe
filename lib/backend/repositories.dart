@@ -22,20 +22,33 @@ class AuthRepository {
   /// Fires on sign-in, sign-out and token refresh.
   Stream<AuthState> get changes => _db.auth.onAuthStateChange;
 
-  Future<void> signUpWithEmail({
+  /// Creates the account. Returns true if you're signed in straight away,
+  /// false if Supabase first wants you to confirm your email.
+  Future<bool> signUpWithEmail({
     required String email,
     required String password,
     String? name,
-  }) => _db.auth.signUp(
-    email: email.trim(),
-    password: password,
-    data: {if (name != null && name.trim().isNotEmpty) 'full_name': name.trim()},
-  );
+    String? redirectTo,
+  }) async {
+    final res = await _db.auth.signUp(
+      email: email.trim(),
+      password: password,
+      emailRedirectTo: redirectTo,
+      data: {
+        if (name != null && name.trim().isNotEmpty) 'full_name': name.trim(),
+      },
+    );
+    return res.session != null;
+  }
 
   Future<void> signInWithEmail({
     required String email,
     required String password,
   }) => _db.auth.signInWithPassword(email: email.trim(), password: password);
+
+  /// Emails a link to set a new password.
+  Future<void> resetPassword(String email, {String? redirectTo}) =>
+      _db.auth.resetPasswordForEmail(email.trim(), redirectTo: redirectTo);
 
   /// Opens Google's sign-in page; the app comes back through [redirectTo]
   /// (a deep link like `signalsafe://login-callback`).
@@ -43,6 +56,11 @@ class AuthRepository {
       _db.auth.signInWithOAuth(OAuthProvider.google, redirectTo: redirectTo);
 
   Future<void> signOut() => _db.auth.signOut();
+
+  /// Remembers on the account (not the phone) that the welcome tour was
+  /// seen, so it shows once per person even across devices.
+  Future<void> markOnboarded() =>
+      _db.auth.updateUser(UserAttributes(data: {'onboarded': true}));
 
   /// Removes the login and every personal row. Community reports stay,
   /// without an author.
@@ -101,10 +119,8 @@ class SavedPlacesRepository {
     return SavedPlaceRow.fromRow(row);
   }
 
-  Future<void> rename(String id, String? customName) => _db
-      .from('saved_places')
-      .update({'custom_name': customName})
-      .eq('id', id);
+  Future<void> rename(String id, String? customName) =>
+      _db.from('saved_places').update({'custom_name': customName}).eq('id', id);
 
   Future<void> remove(String id) =>
       _db.from('saved_places').delete().eq('id', id);
@@ -122,17 +138,19 @@ class TripsRepository {
   }
 
   Future<TripRow> save(TripRow trip) async {
-    final row = await _db.from('trips').insert(trip.toInsert()).select().single();
+    final row = await _db
+        .from('trips')
+        .insert(trip.toInsert())
+        .select()
+        .single();
     return TripRow.fromRow(row);
   }
 
   Future<void> rename(String id, String name) =>
       _db.from('trips').update({'name': name}).eq('id', id);
 
-  Future<void> setOfflinePrepared(String id, bool prepared) => _db
-      .from('trips')
-      .update({'offline_prepared': prepared})
-      .eq('id', id);
+  Future<void> setOfflinePrepared(String id, bool prepared) =>
+      _db.from('trips').update({'offline_prepared': prepared}).eq('id', id);
 
   Future<void> remove(String id) => _db.from('trips').delete().eq('id', id);
 }
@@ -257,9 +275,11 @@ class CommunityRepository {
       );
 
   /// 'agree', 'disagree' or 'outdated'. Voting again changes your vote.
-  Future<void> vote(String reportId, String vote) => _db
-      .from('report_votes')
-      .upsert({'report_id': reportId, 'vote': vote}, onConflict: 'report_id,user_id');
+  Future<void> vote(String reportId, String vote) =>
+      _db.from('report_votes').upsert({
+        'report_id': reportId,
+        'vote': vote,
+      }, onConflict: 'report_id,user_id');
 
   Future<void> clearVote(String reportId) =>
       _db.from('report_votes').delete().eq('report_id', reportId);

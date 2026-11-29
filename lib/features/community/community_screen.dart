@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/account.dart';
+import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
@@ -319,6 +321,20 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
   }
 
   Future<void> _submit(BuildContext context, Session session) async {
+    // With a real backend, reports carry an account so spam can be limited.
+    if (ref.read(backendEnabledProvider) &&
+        ref.read(currentAccountProvider) == null) {
+      final signedIn = await context.push<bool>(
+        Uri(
+          path: '/sign-in',
+          queryParameters: {
+            'reason': 'Sign in to post a signal report. It keeps the '
+                'community map honest.',
+          },
+        ).toString(),
+      );
+      if (signedIn != true || !context.mounted) return;
+    }
     var level = 'moderate';
     var operator = session.preferredOperator;
     var tech = '4G';

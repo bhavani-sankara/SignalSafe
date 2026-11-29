@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/account.dart';
+import '../../backend/backend.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
@@ -15,16 +18,24 @@ class ProfileScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final online = ref.watch(backendEnabledProvider);
+    final account = ref.watch(currentAccountProvider);
     return SessionGate(
       builder: (context, session) {
-        final initials = session.userName.isEmpty
+        final displayName = session.userName.isEmpty
+            ? 'Guest'
+            : session.userName;
+        final handle = !online
+            ? session.catalog.userHandle
+            : account?.email ?? 'Not signed in';
+        final initials = displayName.trim().isEmpty
             ? 'S'
-            : session.userName
-                .trim()
-                .split(RegExp(r'\s+'))
-                .take(2)
-                .map((w) => w[0].toUpperCase())
-                .join();
+            : displayName
+                  .trim()
+                  .split(RegExp(r'\s+'))
+                  .take(2)
+                  .map((w) => w[0].toUpperCase())
+                  .join();
 
         void set(Session Function(Session) change) =>
             ref.read(sessionProvider.notifier).update(change);
@@ -37,10 +48,29 @@ class ProfileScreen extends ConsumerWidget {
               children: [
                 _ProfileHeader(
                   initials: initials,
-                  name: session.userName,
-                  handle: session.catalog.userHandle,
+                  name: displayName,
+                  handle: handle,
                   onEdit: () => _rename(context, ref, session.userName),
                 ).animate().fadeIn(duration: 300.ms),
+
+                if (online && account == null) ...[
+                  const SizedBox(height: 16),
+                  _Group(
+                    children: [
+                      _Row(
+                        icon: PhosphorIconsRegular.cloudArrowUp,
+                        title: 'Sign in',
+                        subtitle: 'Back up your trips and SOS contacts',
+                        onTap: () => context.push('/sign-in'),
+                        trailing: Icon(
+                          PhosphorIconsRegular.caretRight,
+                          size: 16,
+                          color: context.palette.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
 
                 const SizedBox(height: 16),
                 // The one travel setting that matters, set once: everything
@@ -103,9 +133,8 @@ class ProfileScreen extends ConsumerWidget {
                       title: 'Approaching recovery points',
                       value: session.notify.recovery,
                       onChanged: (v) => set(
-                        (s) => s.copyWith(
-                          notify: s.notify.copyWith(recovery: v),
-                        ),
+                        (s) =>
+                            s.copyWith(notify: s.notify.copyWith(recovery: v)),
                       ),
                     ),
                     _ToggleRow(
@@ -113,8 +142,24 @@ class ProfileScreen extends ConsumerWidget {
                       title: 'Safety alerts',
                       value: session.notify.safety,
                       onChanged: (v) => set(
-                        (s) =>
-                            s.copyWith(notify: s.notify.copyWith(safety: v)),
+                        (s) => s.copyWith(notify: s.notify.copyWith(safety: v)),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const _GroupTitle('Help'),
+                _Group(
+                  children: [
+                    _Row(
+                      icon: PhosphorIconsRegular.compass,
+                      title: 'How SignalSafe works',
+                      subtitle: 'A one-minute tour',
+                      onTap: () => context.push('/welcome'),
+                      trailing: Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: context.palette.muted,
                       ),
                     ),
                   ],
@@ -148,6 +193,32 @@ class ProfileScreen extends ConsumerWidget {
                     ],
                   ),
                 ],
+
+                if (online && account != null) ...[
+                  const _GroupTitle('Account'),
+                  _Group(
+                    children: [
+                      _Row(
+                        icon: PhosphorIconsRegular.cloudCheck,
+                        title: 'Backed up',
+                        subtitle:
+                            'Trips, contacts and settings sync to '
+                            'your account',
+                      ),
+                      _Row(
+                        icon: PhosphorIconsRegular.signOut,
+                        title: 'Sign out',
+                        onTap: () => _signOut(context, ref),
+                      ),
+                      _Row(
+                        icon: PhosphorIconsRegular.trash,
+                        title: 'Delete account',
+                        subtitle: 'Removes your data for good',
+                        onTap: () => _deleteAccount(context, ref),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -156,11 +227,70 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _signOut(BuildContext context, WidgetRef ref) async {
+    try {
+      await ref.read(authRepositoryProvider)?.signOut();
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Couldn't sign out. Try again.")),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
+    final pal = context.palette;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete your account?'),
+        content: const Text(
+          'Your trips, saved places, searches and backed-up contacts are '
+          'deleted for good. Signal reports you posted stay up, without '
+          'your name.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep account'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: pal.sos,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(authRepositoryProvider)?.deleteAccount();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Your account was deleted.')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Couldn't delete your account. Try again."),
+          ),
+        );
+      }
+    }
+  }
+
   void _pickSim(BuildContext context, WidgetRef ref) {
     showStagedSheet<void>(
       context: context,
       title: 'Your SIM',
-      subtitle: 'We show this network first on the map, in Drive and in '
+      subtitle:
+          'We show this network first on the map, in Drive and in '
           'Signal Check.',
       builder: (context) => Consumer(
         builder: (context, ref, _) {
@@ -176,7 +306,9 @@ class ProfileScreen extends ConsumerWidget {
                     label: operatorLabel(op),
                     selected: op == current,
                     onTap: () {
-                      ref.read(sessionProvider.notifier).update(
+                      ref
+                          .read(sessionProvider.notifier)
+                          .update(
                             (s) => s.copyWith(
                               preferredOperator: op,
                               operatorFilter: op,
@@ -194,23 +326,29 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   Future<void> _rename(
-      BuildContext context, WidgetRef ref, String current) async {
+    BuildContext context,
+    WidgetRef ref,
+    String current,
+  ) async {
     final controller = TextEditingController(text: current);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Your name'),
         content: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(hintText: 'Enter your name')),
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'Enter your name'),
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save')),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save'),
+          ),
         ],
       ),
     );
