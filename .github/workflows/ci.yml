@@ -47,11 +47,15 @@ jobs:
     name: Server functions (helpers)
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Only once the functions exist on this branch.
-    if: ${{ hashFiles('tool/test_functions.mjs') != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node --experimental-strip-types tool/test_functions.mjs
+      # Skipped on branches that don't have the functions yet.
+      - run: |
+          if [ -f tool/test_functions.mjs ]; then
+            node --experimental-strip-types tool/test_functions.mjs
+          else
+            echo "No server functions on this branch yet."
+          fi
