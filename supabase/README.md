@@ -117,7 +117,21 @@ Email sign-up works without either step; new accounts get a confirmation email f
 - **Search:** Photon geocoding on the OSM extract.
 - **Base map tiles:** PMTiles built from the OSM south extract, for offline maps.
 - **Offline outbox:** a local Drift database that queues reports and saves until signal returns.
-- **Push notifications:** Firebase Cloud Messaging.
+- **Push notifications in the app:** the server side is ready (see below); the app still needs
+  the `firebase_messaging` package and your Firebase project.
+
+## Push notifications (server side)
+
+`device_tokens` + `register_device()` / `unregister_device()` know which phones to reach.
+When someone reports weak or no signal, `push-report-alert` tells people whose **saved trip**
+passes within 3 km (if their blackspot alerts are on). To switch it on:
+
+1. Firebase console → create a project → Project settings → Service accounts → **Generate new
+   private key** (a JSON file). Keep it secret.
+2. `npx supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)" --project-ref qklgdscmtmfbgcfstyha`
+3. `npx supabase functions deploy push-report-alert --project-ref qklgdscmtmfbgcfstyha`
+4. Dashboard → Database → Webhooks → new: table `reports`, event Insert, type Supabase Edge
+   Functions, function `push-report-alert`.
 
 Seeded reports start with pretend vote counts (from the mock "agreement"). The first real vote
 on one recounts it from real votes only.
