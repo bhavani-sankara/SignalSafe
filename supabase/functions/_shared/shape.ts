@@ -1,0 +1,108 @@
+// Small pure helpers shared by the Edge Functions. No network, no Deno APIs,
+// so they can be tested with plain Node (see tool/test_functions.mjs).
+
+export type LatLng = { lat: number; lng: number };
+
+/** True when [p] is a real point on Earth. */
+export function isPoint(p: unknown): p is LatLng {
+  if (typeof p !== "object" || p === null) return false;
+  const { lat, lng } = p as Record<string, unknown>;
+  return (
+    typeof lat === "number" && typeof lng === "number" &&
+    lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+  );
+}
+
+/**
+ * Keeps at most [max] points of a line, always keeping the first and last.
+ * Long routes come back with thousands of points; the phone only needs
+ * enough to draw a smooth line, and every byte counts on one bar of signal.
+ */
+export function thin<T>(points: T[], max: number): T[] {
+  if (points.length <= max) return points;
+  const step = (points.length - 1) / (max - 1);
+  const out: T[] = [];
+  for (let i = 0; i < max; i++) out.push(points[Math.round(i * step)]);
+  return out;
+}
+
+/** Rounds to 5 decimals (about 1 m). Shorter numbers, smaller replies. */
+export const round5 = (n: number) => Math.round(n * 1e5) / 1e5;
+
+// ── OpenRouteService → our route shape ──────────────────────────────────────
+
+export type Route = {
+  distanceKm: number;
+  durationMin: number;
+  points: [number, number][]; // [lat, lng]
+  steps: { text: string; distanceKm: number }[];
+};
+
+// deno-lint-ignore no-explicit-any
+export function routesFromOrs(geojson: any, maxPoints = 400): Route[] {
+  const features = Array.isArray(geojson?.features) ? geojson.features : [];
+  // deno-lint-ignore no-explicit-any
+  return features.map((f: any): Route => {
+    const summary = f?.properties?.summary ?? {};
+    const coords: [number, number][] = f?.geometry?.coordinates ?? [];
+    const steps = (f?.properties?.segments ?? []).flatMap(
+      // deno-lint-ignore no-explicit-any
+      (s: any) => s?.steps ?? [],
+    );
+    return {
+      distanceKm: Math.round((summary.distance ?? 0) / 100) / 10,
+      durationMin: Math.round((summary.duration ?? 0) / 60),
+      points: thin(coords, maxPoints).map(([lng, lat]) => [
+        round5(lat),
+        round5(lng),
+      ]),
+      // deno-lint-ignore no-explicit-any
+      steps: steps.map((s: any) => ({
+        text: String(s?.instruction ?? ""),
+        distanceKm: Math.round((s?.distance ?? 0) / 100) / 10,
+      })),
+    };
+  });
+}
+
+// ── Photon → our place shape ────────────────────────────────────────────────
+
+export type PlaceHit = {
+  id: string;
+  name: string;
+  subtitle: string;
+  category: string;
+  lat: number;
+  lng: number;
+};
+
+// deno-lint-ignore no-explicit-any
+export function placesFromPhoton(geojson: any): PlaceHit[] {
+  const features = Array.isArray(geojson?.features) ? geojson.features : [];
+  const seen = new Set<string>();
+  const out: PlaceHit[] = [];
+  for (const f of features) {
+    const p = f?.properties ?? {};
+    const [lng, lat] = f?.geometry?.coordinates ?? [];
+    if (typeof lat !== "number" || typeof lng !== "number") continue;
+    const name = String(p.name ?? p.street ?? p.city ?? "").trim();
+    if (!name) continue;
+    // "Srisailam, Nandyal, Andhra Pradesh, India", without repeating the name.
+    const subtitle = [p.city, p.county, p.state, p.country]
+      .filter((x) => typeof x === "string" && x && x !== name)
+      .filter((x, i, all) => all.indexOf(x) === i)
+      .join(", ");
+    const id = `${p.osm_type ?? "x"}${p.osm_id ?? `${lat},${lng}`}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      subtitle,
+      category: String(p.osm_value ?? p.type ?? "place"),
+      lat: round5(lat),
+      lng: round5(lng),
+    });
+  }
+  return out;
+}
