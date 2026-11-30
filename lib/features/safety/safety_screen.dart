@@ -4,12 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../backend/help_points.dart';
+import '../../backend/backend_config.dart';
 import '../../core/models.dart';
+import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
@@ -23,49 +23,11 @@ class SafetyScreen extends ConsumerWidget {
     return SessionGate(
       builder: (context, session) {
         final pal = context.palette;
-        final stamp = DateFormat('d MMM, HH:mm').format(DateTime.now());
+
+        final region = currentRegion();
 
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Safety'),
-            actions: [
-              Container(
-                margin: const EdgeInsets.only(right: 12),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: pal.warningContainer,
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: pal.onWarningContainer,
-                        shape: BoxShape.circle,
-                      ),
-                    )
-                        .animate(onPlay: (c) => c.repeat())
-                        .fadeIn(duration: 700.ms)
-                        .then()
-                        .fadeOut(duration: 700.ms),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Demo mode',
-                      style: TextStyle(
-                        color: pal.onWarningContainer,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+          appBar: AppBar(title: const Text('Safety')),
           body: MaxWidthContent(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
@@ -73,65 +35,22 @@ class SafetyScreen extends ConsumerWidget {
                 // ── SOS card ────────────────────────────────────────────
                 _SosCard(
                   session: session,
-                  onActivate: () => _sos(context, ref, session, stamp),
+                  onActivate: () => _sos(context, ref, session),
                 ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.05, end: 0),
 
-                // ── Queued SOS notice ──────────────────────────────────
-                if (session.queuedSos)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: pal.errorContainer,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(PhosphorIconsRegular.warning,
-                              color: pal.onErrorContainer, size: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Demo SOS queued locally — no contact was notified.',
-                              style: TextStyle(
-                                color: pal.onErrorContainer,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 13,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ).animate().fadeIn(duration: 300.ms),
-
-                if (session.simulateLoss)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: pal.elevated,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: pal.border),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(PhosphorIconsRegular.wifiSlash,
-                              color: pal.muted, size: 18),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Mobile data is gone. Calls may fail. This demo keeps the SOS local — it does not send automatically.',
-                              style: TextStyle(color: pal.text, height: 1.4),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ).animate().fadeIn(duration: 300.ms),
+                // ── Emergency numbers for this country ─────────────────
+                SectionHeading(
+                  'Emergency numbers',
+                  subtitle: 'Free to call in ${region.name}, even without credit.',
+                ),
+                Row(
+                  children: [
+                    for (final n in region.emergency) ...[
+                      if (n != region.emergency.first) const SizedBox(width: 8),
+                      Expanded(child: _EmergencyNumberTile(number: n)),
+                    ],
+                  ],
+                ),
 
                 // ── Emergency contacts ─────────────────────────────────
                 Row(
@@ -155,182 +74,48 @@ class SafetyScreen extends ConsumerWidget {
                         .fadeIn(duration: 280.ms)
                         .slideX(begin: 0.04, end: 0),
 
-                // ── Safety alerts ──────────────────────────────────────
-                const SectionHeading('Safety alerts on this route'),
-                for (var i = 0; i < session.catalog.alerts.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _alertCard(context, session.catalog.alerts[i]),
-                  )
-                      .animate(delay: (i * 60).ms)
-                      .fadeIn(duration: 300.ms),
-
-                // ── Offline reference ──────────────────────────────────
-                const SectionHeading(
-                  'Offline reference',
-                  subtitle:
-                      'Demo only — map tiles are not downloaded.',
-                ),
-                Glass(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _infoRow(
-                        context,
-                        icon: PhosphorIconsRegular.mapPin,
-                        label: 'Last known location',
-                        value:
-                            '${session.here.latitude.toStringAsFixed(4)}, ${session.here.longitude.toStringAsFixed(4)} · Gachibowli',
-                      ),
-                      const SizedBox(height: 10),
-                      _infoRow(
-                        context,
-                        icon: PhosphorIconsRegular.path,
-                        label: 'Route',
-                        value:
-                            '${session.origin.name} → ${session.destination.name}',
-                      ),
-                      const SizedBox(height: 14),
-                      for (final line in session.catalog.instructions.where(
-                        (l) => !l.toLowerCase().contains('queued sos'),
-                      ))
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                margin: const EdgeInsets.only(top: 3),
-                                width: 18,
-                                height: 18,
-                                decoration: BoxDecoration(
-                                  color: context.palette.beacon
-                                      .withValues(alpha: 0.15),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(PhosphorIconsRegular.check,
-                                    color: context.palette.beacon, size: 11),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                  child: Text(line,
-                                      style: TextStyle(
-                                          height: 1.4, fontSize: 14))),
-                            ],
-                          ),
-                        ),
-                    ],
+                // ── Test tools (debug and demo builds only) ────────────
+                if (showTestTools) ...[
+                  const SectionHeading(
+                    'Test tools',
+                    subtitle: 'Only in test builds, not in the released app.',
                   ),
-                ),
-
-                // ── Emergency services ─────────────────────────────────
-                const SectionHeading(
-                  'Emergency services',
-                  subtitle: 'Useful stops along the route.',
-                ),
-                for (final place in ref
-                        .watch(helpPointsProvider(session.selectedRouteId))
-                        .value ??
-                    const <Place>[])
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Glass(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      child: ListTile(
-                        leading: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: context.palette.secondaryContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(categoryIcon(place.category),
-                              color: context.palette.beacon, size: 18),
+                  Glass(
+                    padding: EdgeInsets.zero,
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 16),
+                          secondary: Icon(PhosphorIconsRegular.wifiSlash,
+                              color: pal.muted, size: 20),
+                          title: const Text('Pretend there is no signal'),
+                          value: session.simulateLoss,
+                          onChanged: (v) => ref
+                              .read(sessionProvider.notifier)
+                              .update((s) => s.copyWith(simulateLoss: v)),
                         ),
-                        title: Text(place.name,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w500)),
-                        subtitle: Text(place.subtitle,
-                            style: TextStyle(
-                                color: context.palette.muted, fontSize: 13)),
-                      ),
+                        Divider(height: 1, color: pal.border),
+                        SwitchListTile(
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 16),
+                          secondary: Icon(PhosphorIconsRegular.warning,
+                              color: pal.muted, size: 20),
+                          title: const Text('Pretend you are in a dead zone'),
+                          value: session.simulateBlackspot,
+                          onChanged: (v) => ref
+                              .read(sessionProvider.notifier)
+                              .update((s) => s.copyWith(simulateBlackspot: v)),
+                        ),
+                      ],
                     ),
                   ),
-
-                // ── Demo scenarios ─────────────────────────────────────
-                const SectionHeading('Demo scenarios'),
-                Glass(
-                  padding: EdgeInsets.zero,
-                  child: Column(
-                    children: [
-                      SwitchListTile(
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 16),
-                        secondary: Icon(PhosphorIconsRegular.wifiSlash,
-                            color: context.palette.muted, size: 20),
-                        title: const Text('Simulate signal loss'),
-                        subtitle: Text('Triggers offline SOS flow',
-                            style:
-                                TextStyle(color: context.palette.muted, fontSize: 12)),
-                        value: session.simulateLoss,
-                        onChanged: (v) =>
-                            ref.read(sessionProvider.notifier).update(
-                                  (s) => s.copyWith(
-                                    simulateLoss: v,
-                                    queuedSos: v ? s.queuedSos : false,
-                                  ),
-                                ),
-                      ),
-                      Divider(height: 1, color: context.palette.border),
-                      SwitchListTile(
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 16),
-                        secondary: Icon(PhosphorIconsRegular.warning,
-                            color: context.palette.muted, size: 20),
-                        title: const Text('Simulate a blackspot'),
-                        value: session.simulateBlackspot,
-                        onChanged: (v) =>
-                            ref.read(sessionProvider.notifier).update(
-                                (s) => s.copyWith(simulateBlackspot: v)),
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               ],
             ),
           ),
         );
       },
-    );
-  }
-
-  Widget _infoRow(
-    BuildContext context, {
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    final pal = context.palette;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 16, color: pal.muted),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: TextStyle(color: pal.muted, fontSize: 11)),
-              const SizedBox(height: 2),
-              Text(value,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600, fontSize: 14)),
-            ],
-          ),
-        ),
-      ],
     );
   }
 
@@ -440,9 +225,23 @@ class SafetyScreen extends ConsumerWidget {
                                   fontWeight: FontWeight.w600, fontSize: 15),
                             ),
                             if (contact.preferred) ...[
-                              const SizedBox(width: 6),
-                              Icon(PhosphorIconsFill.star,
-                                  size: 13, color: pal.beacon),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: pal.beacon.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  'Called first',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: pal.beacon,
+                                  ),
+                                ),
+                              ),
                             ],
                           ],
                         ),
@@ -473,155 +272,58 @@ class SafetyScreen extends ConsumerWidget {
     );
   }
 
-  Widget _alertCard(BuildContext context, SafetyAlert alert) {
-    final pal = context.palette;
-    final isHigh = alert.severity == 'high';
-    final bg = isHigh ? pal.errorContainer : pal.warningContainer;
-    final fg = isHigh ? pal.onErrorContainer : pal.onWarningContainer;
-
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    // Tinted card instead of hard borders: soft red for high risk, soft
-    // peach for caution.
-    return Container(
-      decoration: BoxDecoration(
-        color: dark
-            ? Color.alphaBlend(
-                (isHigh ? pal.sos : pal.moderate).withValues(alpha: 0.12),
-                pal.surface,
-              )
-            : (isHigh ? const Color(0xFFFDEEEE) : const Color(0xFFFFF3E6)),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(PhosphorIconsRegular.warning, size: 13, color: fg),
-                  const SizedBox(width: 5),
-                  Text(
-                    isHigh ? 'High risk' : 'Caution',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              alert.title,
-              style: Theme.of(context)
-                  .textTheme
-                  .titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(alert.body,
-                style: TextStyle(color: pal.muted, height: 1.4, fontSize: 13)),
-          ],
-        ),
-      ),
-    );
-  }
-
   // ── SOS logic (unchanged behaviour) ──────────────────────────────────
 
   Future<void> _sos(
     BuildContext context,
     WidgetRef ref,
     Session session,
-    String stamp,
   ) async {
     final preferred = session.contacts.where((c) => c.preferred).toList();
     final target = preferred.isEmpty ? session.contacts : preferred;
-    if (target.isEmpty) {
-      final add = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Add an emergency contact'),
-          content: const Text(
-              'Add someone to call before using the emergency action.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Not now')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Add contact')),
-          ],
-        ),
-      );
-      if (add == true && context.mounted) await _editContact(context, ref, null);
-      return;
-    }
-
-    final contact = target.first;
-    final body =
-        'SignalSafe SOS from ${session.userName}. Last location ${session.here.latitude.toStringAsFixed(4)}, '
-        '${session.here.longitude.toStringAsFixed(4)} at $stamp. Route ${session.route.name}.';
-    final send = await showDialog<bool>(
+    final emergency = currentRegion().emergency.first;
+    final contact = target.isEmpty ? null : target.first;
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Emergency SOS'),
+        title: const Text('Call for help'),
         content: Text(
-          session.simulateLoss
-              ? 'No signal. This demo will mark an SOS as queued locally; it will not contact anyone automatically.\n\n$body'
-              : 'Open your phone app to call ${contact.name} at ${contact.phone}. '
-                  'This demo cannot send an SMS or contact multiple people.',
+          [
+            if (session.simulateLoss)
+              'You have no signal here, so a call may not connect. '
+                  '${emergency.number} can still work on any network that reaches you.',
+            if (contact == null)
+              'You have no emergency contacts yet. You can still call '
+                  '${emergency.number}.'
+            else
+              'Call ${contact.name} or ${emergency.number} emergency services.',
+          ].join('\n\n'),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          if (contact != null)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, 'contact'),
+              child: Text('Call ${contact.name.split(' ').first}'),
+            ),
           FilledButton(
             style: FilledButton.styleFrom(
                 backgroundColor: context.palette.sos),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(session.simulateLoss
-                ? 'Queue demo SOS'
-                : 'Call ${contact.name}'),
+            onPressed: () => Navigator.pop(ctx, 'emergency'),
+            child: Text('Call ${emergency.number}'),
           ),
         ],
       ),
     );
-    if (send != true) return;
-
-    if (session.simulateLoss) {
-      ref
-          .read(sessionProvider.notifier)
-          .update((s) => s.copyWith(queuedSos: true));
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('Demo SOS queued locally; no contact was notified.')));
-      }
-      return;
-    }
-
-    final uri = Uri.parse('tel:${contact.phone.replaceAll(' ', '')}');
-    final canCall = await canLaunchUrl(uri);
-    final didLaunch = canCall && await launchUrl(uri);
     if (!context.mounted) return;
-    if (!didLaunch) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open a call to ${contact.name}.')));
-      return;
+    if (choice == 'emergency') {
+      await _dial(context, emergency.number, emergency.number);
+    } else if (choice == 'contact' && contact != null) {
+      await _callContact(context, contact);
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Phone app opened to call ${contact.name}.')));
   }
 
   Future<void> _contactActions(
@@ -655,7 +357,7 @@ class SafetyScreen extends ConsumerWidget {
                   ? PhosphorIconsFill.star
                   : PhosphorIconsRegular.star),
               title: Text(
-                  contact.preferred ? 'Preferred contact' : 'Make preferred'),
+                  contact.preferred ? 'Called first' : 'Call this person first'),
               onTap: () {
                 ref.read(sessionProvider.notifier).update((s) => s.copyWith(
                       contacts: [
@@ -712,19 +414,9 @@ class SafetyScreen extends ConsumerWidget {
   }
 
   Future<void> _callContact(
-      BuildContext context, EmergencyContact contact) async {
-    final uri = Uri.parse('tel:${contact.phone.replaceAll(' ', '')}');
-    final canCall = await canLaunchUrl(uri);
-    final didLaunch = canCall && await launchUrl(uri);
-    if (!context.mounted) return;
-    if (!didLaunch) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open a call to ${contact.name}.')));
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Phone app opened to call ${contact.name}.')));
-  }
+          BuildContext context, EmergencyContact contact) =>
+      _dial(context, contact.phone, contact.name);
+
 
   Future<void> _editContact(
     BuildContext context,
@@ -807,6 +499,64 @@ class SafetyScreen extends ConsumerWidget {
   }
 }
 
+/// Opens the phone app with [number]. Says plainly if that didn't work.
+Future<void> _dial(BuildContext context, String number, String who) async {
+  final uri = Uri.parse('tel:${number.replaceAll(' ', '')}');
+  final didLaunch = await canLaunchUrl(uri) && await launchUrl(uri);
+  if (!context.mounted || didLaunch) return;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text('Couldn\'t open the phone app to call $who.')),
+  );
+}
+
+class _EmergencyNumberTile extends StatelessWidget {
+  const _EmergencyNumberTile({required this.number});
+
+  final EmergencyNumber number;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return Semantics(
+      button: true,
+      label: 'Call ${number.number}, ${number.label}',
+      excludeSemantics: true,
+      child: Material(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => _dial(context, number.number, number.number),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: Border.all(color: pal.border),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  number.number,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: pal.sos,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  number.label,
+                  style: TextStyle(fontSize: 12.5, color: pal.muted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 String _initials(String name) {
   final parts = name.trim().split(RegExp(r'\s+'));
   if (parts.length == 1) return parts.first[0].toUpperCase();
@@ -867,8 +617,8 @@ class _SosCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Call a contact when you have service. '
-                        'This demo does not share live location or send messages.',
+                        'Hold the button to call your first contact or '
+                        '${currentRegion().emergency.first.number}.',
                         style: TextStyle(
                             color: pal.muted, height: 1.4, fontSize: 13),
                       ),
@@ -946,7 +696,7 @@ class _HoldSosButtonState extends State<_HoldSosButton>
     return Semantics(
       button: true,
       label: 'Emergency SOS',
-      hint: 'Press and hold for three seconds to open SOS options.',
+      hint: 'Press and hold for three seconds to choose who to call.',
       onTap: widget.onActivate,
       child: ExcludeSemantics(
         child: Listener(
@@ -987,7 +737,7 @@ class _HoldSosButtonState extends State<_HoldSosButton>
                         size: 20),
                     const SizedBox(width: 10),
                     Text(
-                      'Press and hold for SOS options',
+                      'Hold for SOS',
                       style: TextStyle(
                         color: Theme.of(context).colorScheme.onError,
                         fontWeight: FontWeight.w700,

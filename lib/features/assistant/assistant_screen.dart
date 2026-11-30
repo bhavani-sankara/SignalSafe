@@ -4,13 +4,14 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../core/geo.dart';
+import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
-import '../map/map_widgets.dart' show NetworkTabs, lowSignalMinutes;
+import '../map/map_widgets.dart' show lowSignalMinutes;
 
 /// What the assistant can hand back to the map when you tap an action.
 const assistantShowRoute = 'directions';
@@ -170,7 +171,7 @@ _Message _answer(Session s, String question) {
   final route = s.route;
   final from = s.origin.name.split(',').first;
   final to = s.destination.name;
-  final named = NetworkTabs.ops.where((o) => q.contains(o)).toList();
+  final named = currentRegion().operatorIds.where((o) => q.contains(o)).toList();
   final op = named.isNotEmpty ? named.first : s.preferredOperator;
   final opName = operatorLabel(op);
 
@@ -215,7 +216,7 @@ _Message _answer(Session s, String question) {
 
   // Which network is best?
   if (has(['best', 'which network', 'which sim', 'compare'])) {
-    final ranked = [...NetworkTabs.ops]
+    final ranked = [...currentRegion().operatorIds]
       ..sort(
         (a, b) => (route.stats[b]?['good'] ?? 0).compareTo(
           route.stats[a]?['good'] ?? 0,
@@ -289,7 +290,7 @@ _Message _answer(Session s, String question) {
   if (has(['here', 'now', 'right', 'current', 'my signal', 'signal'])) {
     final here = route.segments.first;
     final lines = [
-      for (final o in NetworkTabs.ops)
+      for (final o in currentRegion().operatorIds)
         '• ${operatorLabel(o)}: ${word(here.levelFor(o))}',
     ];
     return _Message.bot('Around $from right now:\n${lines.join('\n')}');
