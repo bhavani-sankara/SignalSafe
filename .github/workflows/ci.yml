@@ -1,0 +1,57 @@
+# Automatic checks on every pull request (and on main).
+# A green tick on a PR means: the app analyses cleanly, every Flutter test
+# passes, and the database migrations + tests run on a fresh Postgres.
+
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App (analyze + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Infos (like deprecations) are shown but don't fail the build.
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  database:
+    name: Database (migrations + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Postgres + PostGIS
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-16 postgresql-16-postgis-3
+      - run: ./tool/test_db.sh
+        env:
+          PG_BIN: /usr/lib/postgresql/16/bin
+
+  functions:
+    name: Server functions (helpers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only once the functions exist on this branch.
+    if: ${{ hashFiles('tool/test_functions.mjs') != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --experimental-strip-types tool/test_functions.mjs
