@@ -43,7 +43,7 @@ jobs:
       - run: ./tool/test_db.sh
 
   functions:
-    name: Server functions (helpers)
+    name: Server functions + scripts
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -51,10 +51,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      # Skipped on branches that don't have the functions yet.
+      # Every tool/test_*.mjs (server functions) and tool/test_*.py (scripts).
       - run: |
-          if [ -f tool/test_functions.mjs ]; then
-            node --experimental-strip-types tool/test_functions.mjs
-          else
-            echo "No server functions on this branch yet."
-          fi
+          shopt -s nullglob
+          for t in tool/test_*.mjs; do node --experimental-strip-types "$t"; done
+          for t in tool/test_*.py; do python3 "$t"; done
