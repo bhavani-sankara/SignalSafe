@@ -40,14 +40,23 @@ ships inside the app can only do what these rules allow.
 
 ## Run the app against it
 
+Plain `flutter run` (or the Run button in your editor) connects to the hosted SignalSafe
+project. Its URL and publishable key are built into `lib/backend/backend_config.dart`. The
+publishable key is meant to ship in apps; the secret / service_role key must never go there.
+
+To use a different Supabase project:
+
 ```sh
 flutter run \
   --dart-define=SUPABASE_URL=https://<ref>.supabase.co \
-  --dart-define=SUPABASE_ANON_KEY=<anon key>
+  --dart-define=SUPABASE_ANON_KEY=<publishable key>
 ```
 
-Leave the two `--dart-define`s off and the app runs in **demo mode** on the bundled mock data,
-exactly as before.
+To run offline on the bundled mock data (**demo mode**):
+
+```sh
+flutter run --dart-define=DEMO_MODE=true
+```
 
 ## Test the database locally
 
