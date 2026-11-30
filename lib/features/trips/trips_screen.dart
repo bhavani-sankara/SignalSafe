@@ -11,6 +11,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/route_map_preview.dart';
 import '../../widgets/session_gate.dart';
+import '../map/map_screen.dart' show directionsRequestProvider;
 import '../map/map_widgets.dart';
 
 class TripsScreen extends ConsumerWidget {
@@ -55,18 +56,6 @@ class TripsScreen extends ConsumerWidget {
                             style: Theme.of(context).textTheme.headlineMedium,
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Add a place',
-                          onPressed: () =>
-                              context.push('/search?mode=destination'),
-                          style: IconButton.styleFrom(
-                            backgroundColor: pal.secondaryContainer,
-                          ),
-                          icon: Icon(
-                            PhosphorIconsRegular.plus,
-                            color: pal.onSecondaryContainer,
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -99,7 +88,7 @@ class TripsScreen extends ConsumerWidget {
                   ),
 
                   SheetSectionTitle(
-                    'Saved journeys',
+                    'Saved trips',
                     subtitle: journeys.length > 1
                         ? '${journeys.length} saved · swipe for more'
                         : null,
@@ -112,17 +101,15 @@ class TripsScreen extends ConsumerWidget {
                     )
                   else
                     SizedBox(
-                      height: 296,
+                      height: 318,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         itemCount: journeys.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 12),
                         itemBuilder: (context, i) {
-                          final w = MediaQuery.sizeOf(context).width.clamp(
-                            300.0,
-                            560.0,
-                          );
+                          final w = MediaQuery.sizeOf(context).width
+                              .clamp(300.0, 560.0);
                           return SizedBox(
                             // ~86% wide so a second card peeks in.
                             width: journeys.length > 1 ? w * 0.86 : w - 32,
@@ -134,67 +121,6 @@ class TripsScreen extends ConsumerWidget {
                         },
                       ),
                     ),
-
-                  // ── Recent searches ───────────────────────────────────
-                  SheetSectionTitle(
-                    'Recent searches',
-                    trailing: session.recents.isEmpty
-                        ? null
-                        : TextButton(
-                            onPressed: () => ref
-                                .read(sessionProvider.notifier)
-                                .update((s) => s.copyWith(recents: const [])),
-                            child: const Text('Clear'),
-                          ),
-                  ),
-                  if (session.recents.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Text(
-                        'Places you search for will appear here.',
-                        style: TextStyle(color: pal.muted),
-                      ),
-                    )
-                  else
-                    for (final recent in session.recents)
-                      InkWell(
-                        onTap: () => context.go('/map'),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: pal.elevated,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  PhosphorIconsRegular.clockCounterClockwise,
-                                  color: pal.muted,
-                                  size: 18,
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Text(
-                                  recent,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w500,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                PhosphorIconsRegular.arrowUpLeft,
-                                color: pal.muted,
-                                size: 18,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
                 ],
               ),
             ),
@@ -217,14 +143,13 @@ class TripsScreen extends ConsumerWidget {
           Icon(PhosphorIconsRegular.path, color: pal.beacon, size: 28),
           const SizedBox(height: 12),
           Text(
-            'Your next journey starts here.',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            'No saved trips yet',
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           Text(
-            'Compare routes on the map and save one to keep it here.',
+            'Search for a place, check the route\'s signal, then tap Save to keep it here.',
             style: TextStyle(color: pal.muted, height: 1.4),
           ),
           const SizedBox(height: 16),
@@ -310,13 +235,16 @@ class TripsScreen extends ConsumerWidget {
     final origin = session.catalog.place(trip.originId);
     final destination = session.catalog.place(trip.destinationId);
     final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final op = session.preferredOperator;
+    final low = lowSignalMinutes(route, op);
 
     return Material(
-      color: pal.surface,
+      color: dark ? pal.elevated : Colors.white,
       borderRadius: BorderRadius.circular(24),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => context.push('/trip/${trip.id}'),
+        onTap: () => _details(context, ref, trip),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -328,10 +256,7 @@ class TripsScreen extends ConsumerWidget {
                 child: Stack(
                   children: [
                     // Real map, fitted to the route (static, loads once).
-                    RouteMapPreview(
-                      route: route,
-                      op: session.operatorFilter,
-                    ),
+                    RouteMapPreview(route: route, op: session.operatorFilter),
                     Positioned(
                       left: 10,
                       top: 10,
@@ -349,20 +274,75 @@ class TripsScreen extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    trip.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 17,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          trip.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 17,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 32,
+                        height: 24,
+                        child: PopupMenuButton<String>(
+                          tooltip: 'Trip options',
+                          padding: EdgeInsets.zero,
+                          iconSize: 20,
+                          icon: Icon(
+                            PhosphorIconsBold.dotsThree,
+                            color: pal.muted,
+                          ),
+                          onSelected: (v) => v == 'rename'
+                              ? _rename(context, ref, trip)
+                              : _remove(context, ref, trip),
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                              value: 'rename',
+                              child: Text('Rename'),
+                            ),
+                            PopupMenuItem(
+                              value: 'remove',
+                              child: Text('Remove'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 3),
                   MetaLine([
                     '${origin.name.split(',').first} → ${destination.name}',
                     '${route.distanceKm.toStringAsFixed(0)} km',
                   ]),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(
+                        low == 0
+                            ? PhosphorIconsFill.cellSignalHigh
+                            : PhosphorIconsRegular.wifiSlash,
+                        size: 15,
+                        color: low == 0 ? pal.good : pal.weak,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          low == 0
+                              ? '${operatorLabel(op)} signal the whole way'
+                              : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13.5, color: pal.text),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -376,7 +356,7 @@ class TripsScreen extends ConsumerWidget {
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton(
-                        onPressed: () => context.push('/trip/${trip.id}'),
+                        onPressed: () => _details(context, ref, trip),
                         child: const Text('Details'),
                       ),
                     ],
@@ -388,6 +368,94 @@ class TripsScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  /// Shows the trip in the map's Drive sheet: same view as before saving.
+  void _details(BuildContext context, WidgetRef ref, SavedTrip trip) {
+    ref
+        .read(sessionProvider.notifier)
+        .update(
+          (s) => s.copyWith(
+            selectedRouteId: trip.routeId,
+            originId: trip.originId,
+            destinationId: trip.destinationId,
+          ),
+        );
+    ref.read(directionsRequestProvider.notifier).open();
+    context.go('/map');
+  }
+
+  Future<void> _rename(
+    BuildContext context,
+    WidgetRef ref,
+    SavedTrip trip,
+  ) async {
+    final controller = TextEditingController(text: trip.name);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Rename trip'),
+        content: TextField(controller: controller, autofocus: true),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    final name = controller.text.trim();
+    controller.dispose();
+    if (ok != true || name.isEmpty) return;
+    ref
+        .read(sessionProvider.notifier)
+        .update(
+          (s) => s.copyWith(
+            trips: [
+              for (final t in s.trips)
+                if (t.id == trip.id) t.copyWith(name: name) else t,
+            ],
+          ),
+        );
+  }
+
+  Future<void> _remove(
+    BuildContext context,
+    WidgetRef ref,
+    SavedTrip trip,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove saved trip?'),
+        content: Text('“${trip.name}” will be removed from Trips.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep it'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: context.palette.sos,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    ref
+        .read(sessionProvider.notifier)
+        .update(
+          (s) =>
+              s.copyWith(trips: s.trips.where((t) => t.id != trip.id).toList()),
+        );
   }
 
   void _start(BuildContext context, WidgetRef ref, SavedTrip trip) {
@@ -407,10 +475,7 @@ class TripsScreen extends ConsumerWidget {
 
 /// Small frosted label laid over a route image.
 class _FrostedBadge extends StatelessWidget {
-  const _FrostedBadge({
-    required this.icon,
-    required this.label,
-  });
+  const _FrostedBadge({required this.icon, required this.label});
 
   final IconData icon;
   final String label;

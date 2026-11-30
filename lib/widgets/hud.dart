@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../core/region.dart';
 import '../theme/app_theme.dart';
 
 // ---------------------------------------------------------------------------
@@ -280,7 +281,7 @@ class SignalChip extends StatelessWidget {
     final text = label ??
         switch (level) {
           'good' => 'Good signal',
-          'moderate' => 'Moderate',
+          'moderate' => 'Fair signal',
           'weak' => 'Weak signal',
           _ => 'No signal',
         };
@@ -751,13 +752,16 @@ IconData categoryIcon(String category) {
   };
 }
 
-String operatorLabel(String id) => switch (id) {
-      'jio' => 'Jio',
-      'airtel' => 'Airtel',
-      'vi' => 'Vi',
-      'bsnl' => 'BSNL',
-      _ => 'All networks',
+/// The one set of words the whole app uses for a signal level.
+String levelWord(String level) => switch (level) {
+      'good' => 'Good',
+      'moderate' => 'Fair',
+      'weak' => 'Weak',
+      _ => 'No signal',
     };
+
+String operatorLabel(String id) =>
+    id == 'all' ? 'All networks' : regionOperatorLabel(id) ?? id;
 
 String formatDuration(int minutes) {
   final h = minutes ~/ 60;

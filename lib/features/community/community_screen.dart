@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -24,15 +23,9 @@ class CommunityScreen extends ConsumerStatefulWidget {
 }
 
 class _CommunityScreenState extends ConsumerState<CommunityScreen> {
-  String _operatorFilter = 'all';
-
-  static const _filters = [
-    ('all', 'All'),
-    ('jio', 'Jio'),
-    ('airtel', 'Airtel'),
-    ('vi', 'Vi'),
-    ('bsnl', 'BSNL'),
-  ];
+  /// Your own network by default; carriers differ by country, so the only
+  /// other choice is every network.
+  bool _allNetworks = false;
 
   /// The report button shrinks to a round "+" while you scroll down, so it
   /// never sits on top of a report you're reading.
@@ -61,24 +54,18 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     return SessionGate(
       builder: (context, session) {
         final pal = context.palette;
+        final mine = session.preferredOperator;
         final reports = session.reports
-            .where((r) =>
-                _operatorFilter == 'all' || r.operator == _operatorFilter)
+            .where((r) => _allNetworks || r.operator == mine)
             .toList()
           ..sort((a, b) => a.minutesAgo.compareTo(b.minutesAgo));
+        final filters = [
+          (false, 'My network (${operatorLabel(mine)})'),
+          (true, 'All networks'),
+        ];
 
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Community'),
-            actions: [
-              IconButton(
-                tooltip: 'Search places',
-                onPressed: () => context.push('/search'),
-                icon: const Icon(PhosphorIconsRegular.magnifyingGlass),
-              ),
-              const SizedBox(width: 4),
-            ],
-          ),
+          appBar: AppBar(title: const Text('Community')),
           body: MaxWidthContent(
             child: Stack(
               children: [
@@ -93,16 +80,15 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                         scrollDirection: Axis.horizontal,
                         clipBehavior: Clip.none,
                         padding: const EdgeInsets.symmetric(vertical: 4),
-                        itemCount: _filters.length,
+                        itemCount: filters.length,
                         separatorBuilder: (_, _) =>
                             const SizedBox(width: PillMetrics.gap),
                         itemBuilder: (_, i) {
-                          final (value, label) = _filters[i];
+                          final (value, label) = filters[i];
                           return FilterChipPill(
                             label: label,
-                            selected: _operatorFilter == value,
-                            onTap: () =>
-                                setState(() => _operatorFilter = value),
+                            selected: _allNetworks == value,
+                            onTap: () => setState(() => _allNetworks = value),
                           );
                         },
                       ),
@@ -110,8 +96,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
 
                     const SizedBox(height: 8),
                     Text(
-                      'What travellers are seeing right now, separate from '
-                      'estimated coverage',
+                      'Signal reports from people on the road.',
                       style: TextStyle(color: pal.muted, fontSize: 13),
                     ),
                     const SizedBox(height: 6),
@@ -144,7 +129,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
 
                 // ── FAB ────────────────────────────────────────────────
                 Positioned(
-                  right: 0,
+                  right: 16,
                   bottom: 16,
                   child: SafeArea(
                     top: false,
@@ -189,14 +174,14 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                 color: pal.beacon, size: 28),
           ),
           const SizedBox(height: 16),
-          Text('No reports for this network yet.',
+          Text('No reports for this network yet',
               style: Theme.of(context)
                   .textTheme
                   .titleSmall
                   ?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           Text(
-            'Share a signal check to help other travellers.',
+            'Tap Report signal to add the first one.',
             textAlign: TextAlign.center,
             style: TextStyle(color: pal.muted),
           ),
@@ -213,12 +198,10 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     final pal = context.palette;
     final headline = report.comment.isNotEmpty
         ? report.comment
-        : switch (report.level) {
-            'good' => 'Good signal here',
-            'moderate' => 'Signal is patchy here',
-            'weak' => 'Weak signal here',
-            _ => 'No signal here',
-          };
+        : report.level == 'none'
+        ? 'No signal here'
+        : '${levelWord(report.level)} signal here';
+    final km = distance(session.here, report.point) / 1000;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
@@ -250,14 +233,19 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                 ),
                 const SizedBox(height: 3),
                 MetaLine([
-                  operatorLabel(report.operator),
-                  report.tech,
+                  nearLabel(session.catalog.places, report.point),
+                  '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
                   agoLabel(report.minutesAgo),
                 ]),
                 const SizedBox(height: 10),
                 Row(
                   children: [
                     SignalChip(level: report.level, compact: true),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${operatorLabel(report.operator)} ${report.tech}'.trim(),
+                      style: TextStyle(color: pal.muted, fontSize: 12.5),
+                    ),
                     const SizedBox(width: 10),
                     Icon(PhosphorIconsRegular.thumbsUp,
                         size: 14, color: pal.muted),
@@ -338,8 +326,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
       return;
     }
     var level = 'moderate';
-    var operator = session.preferredOperator;
     var tech = '4G';
+    final operator = session.preferredOperator;
     final comment = TextEditingController();
 
     final ok = await showModalBottomSheet<bool>(
@@ -360,12 +348,13 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                       style: Theme.of(ctx).textTheme.titleLarge),
                   const SizedBox(height: 6),
                   Text(
-                    'Location uses your current mock position in Gachibowli.',
+                    'Reporting from ${nearLabel(session.catalog.places, session.here).replaceFirst('Near', 'near')} '
+                    'on ${operatorLabel(operator)}.',
                     style: TextStyle(
                         color: context.palette.muted, fontSize: 13),
                   ),
                   const SizedBox(height: 14),
-                  SectionLabel('Signal level'),
+                  SectionLabel('How is the signal?'),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -395,7 +384,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                               ),
                             ),
                             child: Text(
-                              item == 'none' ? 'No signal' : item,
+                              levelWord(item),
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
@@ -410,38 +399,23 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  DropdownButtonFormField<String>(
-                    initialValue: operator,
-                    decoration:
-                        const InputDecoration(labelText: 'Operator'),
-                    items: const [
-                      DropdownMenuItem(value: 'jio', child: Text('Jio')),
-                      DropdownMenuItem(
-                          value: 'airtel', child: Text('Airtel')),
-                      DropdownMenuItem(value: 'vi', child: Text('Vi')),
-                      DropdownMenuItem(value: 'bsnl', child: Text('BSNL')),
+                  SectionLabel('Network type on your status bar'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final t in const ['2G', '3G', '4G', '5G'])
+                        ChoiceChip(
+                          label: Text(t),
+                          selected: tech == t,
+                          onSelected: (_) => setSheet(() => tech = t),
+                        ),
                     ],
-                    onChanged: (v) =>
-                        setSheet(() => operator = v ?? operator),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: tech,
-                    decoration:
-                        const InputDecoration(labelText: 'Technology'),
-                    items: const [
-                      DropdownMenuItem(value: '2G', child: Text('2G')),
-                      DropdownMenuItem(value: '3G', child: Text('3G')),
-                      DropdownMenuItem(value: '4G', child: Text('4G')),
-                      DropdownMenuItem(value: '5G', child: Text('5G')),
-                    ],
-                    onChanged: (v) => setSheet(() => tech = v ?? tech),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: comment,
                     decoration: const InputDecoration(
-                        labelText: 'Comment (optional)'),
+                        labelText: 'What did you notice? (optional)'),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -479,7 +453,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         .update((s) => s.copyWith(reports: [report, ...s.reports]));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Report added to the community layer')),
+        const SnackBar(content: Text('Thanks! Your report is on the map.')),
       );
     }
   }

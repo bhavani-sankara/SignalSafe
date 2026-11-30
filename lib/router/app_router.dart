@@ -9,11 +9,9 @@ import '../features/map/map_screen.dart';
 import '../features/onboarding/welcome_screen.dart';
 import '../features/map/search_screen.dart';
 import '../features/navigation/navigation_screen.dart';
-import '../features/planning/report_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/safety/safety_screen.dart';
 import '../features/shell/app_shell.dart';
-import '../features/trips/trip_detail_screen.dart';
 import '../features/trips/trips_screen.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -84,10 +82,6 @@ final routerProvider = Provider<GoRouter>((ref) {
           AssistantScreen(initialQuestion: s.uri.queryParameters['q']),
         ),
       ),
-      GoRoute(
-        path: '/report',
-        pageBuilder: (c, s) => _risePage(s, const ReportScreen()),
-      ),
       // Navigation fades through night navy: the light app dims into the
       // dark driving view.
       GoRoute(
@@ -102,11 +96,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/welcome',
         pageBuilder: (c, s) => _fadePage(s, const WelcomeScreen()),
-      ),
-      GoRoute(
-        path: '/trip/:id',
-        pageBuilder: (c, s) =>
-            _risePage(s, TripDetailScreen(id: s.pathParameters['id']!)),
       ),
     ],
   );
