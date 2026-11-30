@@ -9,16 +9,24 @@
 //   • Community reports load for everyone, signed in or not, and refresh
 //     live when someone else posts or votes.
 //
+//   • No signal? Changes wait in an outbox on the phone (local_store.dart)
+//     and go out by themselves once the connection is back.
+//   • Emergency contacts always stay on the phone, even after signing out,
+//     because SOS has to work without an account or internet.
+//
 // The screens don't know any of this happens. That's the point: the same
 // screens work in demo mode, and the database can change without touching
 // UI code.
 
 import 'dart:async';
+import 'dart:io' show SocketException;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show AuthRetryableFetchException, RealtimeChannel;
 
+import '../core/local_store.dart';
 import '../core/models.dart';
 import '../core/session.dart';
 import 'account.dart';
@@ -57,13 +65,36 @@ ListDiff<T> diffById<T>(
   final old = {for (final x in before) id(x): x};
   final now = {for (final x in after) id(x): x};
   return ListDiff(
-    [for (final x in after) if (!old.containsKey(id(x))) x],
-    [for (final x in before) if (!now.containsKey(id(x))) x],
+    [
+      for (final x in after)
+        if (!old.containsKey(id(x))) x,
+    ],
+    [
+      for (final x in before)
+        if (!now.containsKey(id(x))) x,
+    ],
     [
       for (final x in after)
         if (old[id(x)] case final o? when !same(o, x)) x,
     ],
   );
+}
+
+/// True when [e] means "couldn't reach the server" rather than "the server
+/// said no". Only the first kind is worth retrying later.
+bool isOffline(Object e) {
+  if (e is SocketException ||
+      e is TimeoutException ||
+      e is AuthRetryableFetchException) {
+    return true;
+  }
+  final text = '$e';
+  return text.contains('SocketException') ||
+      text.contains('ClientException') ||
+      text.contains('Failed host lookup') ||
+      text.contains('Connection closed') ||
+      text.contains('Connection refused') ||
+      text.contains('Network is unreachable');
 }
 
 class SessionSync {
@@ -91,13 +122,29 @@ class SessionSync {
   RealtimeChannel? _live;
   Timer? _reloadSoon;
 
+  /// Retries the outbox (and a failed sign-in load) every so often.
+  Timer? _retry;
+  AppLifecycleListener? _lifecycle;
+
+  /// The sign-in load failed for lack of signal; try again later.
+  bool _needsHydrate = false;
+
+  /// Catalog place id → saved_places row id.
+  final Map<String, String> _placeIds = {};
+
+  /// Only say "you're offline" once per dry spell.
+  bool _toldOffline = false;
+
+  LocalStore get _store => _ref.read(localStoreProvider);
+
   TripsRepository get _trips => _ref.read(tripsRepositoryProvider)!;
   ContactsRepository get _contacts => _ref.read(contactsRepositoryProvider)!;
   RecentSearchesRepository get _recents =>
       _ref.read(recentSearchesRepositoryProvider)!;
   ProfileRepository get _profile => _ref.read(profileRepositoryProvider)!;
-  CommunityRepository get _community =>
-      _ref.read(communityRepositoryProvider)!;
+  CommunityRepository get _community => _ref.read(communityRepositoryProvider)!;
+  SavedPlacesRepository get _places =>
+      _ref.read(savedPlacesRepositoryProvider)!;
 
   bool get _signedIn => _userId != null;
 
@@ -123,11 +170,38 @@ class SessionSync {
     } catch (e) {
       debugPrint('Live reports unavailable: $e');
     }
+    _retry = Timer.periodic(const Duration(seconds: 45), (_) => retryNow());
+    try {
+      _lifecycle = AppLifecycleListener(onResume: retryNow);
+    } catch (_) {
+      // No Flutter binding (plain Dart tests): the timer still retries.
+    }
   }
 
   void dispose() {
     _reloadSoon?.cancel();
+    _retry?.cancel();
+    _lifecycle?.dispose();
     _live?.unsubscribe();
+  }
+
+  /// Try the outbox and any failed load again. Runs by itself every 45 s and
+  /// when the app comes back to the front.
+  void retryNow() {
+    final id = _userId;
+    if (id == null) return;
+    if (_needsHydrate) {
+      _needsHydrate = false;
+      _run(() => _hydrate(id));
+    } else if (_store.outbox().isNotEmpty) {
+      _run(() async {
+        try {
+          await _flush();
+        } catch (e) {
+          if (!isOffline(e)) rethrow; // still no signal: try next time
+        }
+      });
+    }
   }
 
   /// Resolves once every queued database call has finished. Handy in tests.
@@ -135,20 +209,45 @@ class SessionSync {
 
   // ── Plumbing ──────────────────────────────────────────────────────────────
 
-  void _run(Future<void> Function() job, {String? failMessage}) {
+  /// Queues a database call. If it fails for lack of signal and [later] is
+  /// given, that change goes into the outbox instead of being lost.
+  void _run(
+    Future<void> Function() job, {
+    String? failMessage,
+    Map<String, dynamic>? later,
+  }) {
     _queue = _queue.then((_) async {
       try {
         await job();
+        _toldOffline = false;
       } catch (e) {
         debugPrint('Sync failed: $e');
-        if (failMessage != null) _say(failMessage);
+        if (isOffline(e)) {
+          if (later != null) await _enqueue(later);
+          _sayOffline();
+        } else if (failMessage != null) {
+          _say(failMessage);
+        }
       }
     });
   }
 
-  void _say(String text) => messengerKey.currentState?.showSnackBar(
-    SnackBar(content: Text(text)),
-  );
+  void _sayOffline() {
+    if (_toldOffline) return;
+    _toldOffline = true;
+    _say(
+      "No signal. Your changes are saved on this phone and will sync "
+      "when you're back online.",
+    );
+  }
+
+  void _say(String text) {
+    try {
+      messengerKey.currentState?.showSnackBar(SnackBar(content: Text(text)));
+    } catch (_) {
+      debugPrint(text); // no app on screen (tests, background)
+    }
+  }
 
   /// Writes into the Session without echoing it back to the database.
   void _apply(Session Function(Session s) change) {
@@ -170,32 +269,78 @@ class SessionSync {
   void _onAccount(Account? account) {
     final id = account?.id;
     if (id == _userId) return; // token refresh, same person
+    final previous = _userId;
     _userId = id;
     _serverIds.clear();
+    _placeIds.clear();
+    _needsHydrate = false;
     if (account == null) {
+      if (previous != null) {
+        _store.forgetTrips(previous);
+        _store.saveOutbox(const []);
+      }
       _apply(
         (s) => s.copyWith(
-          contacts: const [],
+          // Contacts stay: SOS works signed out. They become phone-only
+          // again, and get backed up to whichever account signs in next.
+          contacts: [
+            for (final c in s.contacts) isServerId(c.id) ? _phoneOnly(c) : c,
+          ],
           trips: const [],
           recents: const [],
           flaggedIds: const {},
           userName: '',
+          catalog: s.catalog.withSavedPlaces(const []),
         ),
       );
       _run(_loadReports);
       return;
     }
-    _run(() => _hydrate(account), failMessage: "Couldn't load your account.");
+    // Show what we had last time straight away, signal or not.
+    final cached = _store.trips(account.id);
+    if (cached.isNotEmpty) _apply((s) => s.copyWith(trips: cached));
+    _restorePendingReports();
+    _run(
+      () => _hydrate(account.id),
+      failMessage: "Couldn't load your account.",
+    );
   }
 
-  Future<void> _hydrate(Account account) async {
+  EmergencyContact _phoneOnly(EmergencyContact c) => EmergencyContact(
+    id: 'c-${c.id}',
+    name: c.name,
+    phone: c.phone,
+    preferred: c.preferred,
+  );
+
+  static String _digits(String phone) => phone.replaceAll(RegExp(r'\D'), '');
+
+  Future<void> _hydrate(String userId) async {
+    try {
+      await _hydrateOnce(userId);
+    } catch (e) {
+      if (!isOffline(e)) rethrow;
+      // No signal: keep the phone's copy and try again later.
+      debugPrint('Account load waiting for signal: $e');
+      _needsHydrate = true;
+    }
+  }
+
+  Future<void> _hydrateOnce(String userId) async {
     final catalog = await _catalog();
     final local = _ref.read(sessionProvider);
 
-    // Anything added while signed out gets saved to the account first, so
-    // signing in never loses an emergency contact.
+    // Changes made offline go first, so the fresh copy includes them.
+    await _flush();
+
+    // Anything added while signed out (or offline) is saved to the account
+    // first, so signing in never loses an emergency contact. A contact the
+    // account already has (same number) isn't added twice.
+    final onServer = {for (final c in await _contacts.all()) _digits(c.phone)};
     for (final c in local?.contacts ?? const <EmergencyContact>[]) {
-      if (!isServerId(c.id)) await _contacts.add(contactToRow(c));
+      if (isServerId(c.id) || onServer.contains(_digits(c.phone))) continue;
+      await _contacts.add(contactToRow(c));
+      onServer.add(_digits(c.phone));
     }
     for (final t in local?.trips ?? const <SavedTrip>[]) {
       if (!isServerId(t.id)) await _trips.save(tripToRow(t, catalog));
@@ -205,11 +350,22 @@ class SessionSync {
     final trips = await _trips.all();
     final contacts = await _contacts.all();
     final recents = await _recents.all(limit: 8);
-    if (_userId != account.id) return; // signed out meanwhile
+    final places = await _places.all();
+    if (_userId != userId) return; // signed out meanwhile
+    final account = _ref.read(currentAccountProvider);
+
+    _placeIds.clear();
+    final saved = <Map<String, String>>[];
+    for (final p in places) {
+      final match = savedPlaceFromRow(p, catalog);
+      if (match == null || _placeIds.containsKey(match['id'])) continue;
+      _placeIds[match['id']!] = p.id!;
+      saved.add(match);
+    }
 
     final name = (profile?.name.isNotEmpty ?? false)
         ? profile!.name
-        : account.name ?? account.email?.split('@').first ?? '';
+        : account?.name ?? account?.email?.split('@').first ?? '';
     _apply(
       (s) => s.copyWith(
         userName: name,
@@ -219,6 +375,7 @@ class SessionSync {
         contacts: [for (final c in contacts) contactFromRow(c)],
         trips: [for (final t in trips) ?tripFromRow(t, catalog)],
         recents: recents,
+        catalog: s.catalog.withSavedPlaces(saved),
       ),
     );
     await _loadReports();
@@ -255,6 +412,10 @@ class SessionSync {
   void _onSession(Session? next) {
     final before = _shadow;
     _shadow = next;
+    final user = _userId;
+    if (user != null && next != null && !identical(before?.trips, next.trips)) {
+      _store.saveTrips(user, next.trips);
+    }
     if (_quiet || before == null || next == null || !_signedIn) return;
 
     _syncProfile(before, next);
@@ -263,6 +424,7 @@ class SessionSync {
     _syncRecents(before, next);
     _syncReports(before, next);
     _syncFlags(before, next);
+    _syncPlaces(before, next);
   }
 
   void _syncProfile(Session a, Session b) {
@@ -271,8 +433,8 @@ class SessionSync {
         ? b.preferredOperator
         : null;
     final dark = a.darkMode != b.darkMode ? b.darkMode : null;
-    final notify = notifyToMap(a.notify).toString() !=
-            notifyToMap(b.notify).toString()
+    final notify =
+        notifyToMap(a.notify).toString() != notifyToMap(b.notify).toString()
         ? notifyToMap(b.notify)
         : null;
     if (name == null && op == null && dark == null && notify == null) return;
@@ -301,19 +463,32 @@ class SessionSync {
     final changed = [...d.changed]
       ..sort((x, y) => (x.preferred ? 1 : 0) - (y.preferred ? 1 : 0));
     for (final c in d.removed) {
-      _run(() async {
-        final id = _sid(c.id);
-        if (isServerId(id)) await _contacts.remove(id);
-      }, failMessage: fail);
+      _run(
+        () async {
+          final id = _sid(c.id);
+          if (isServerId(id)) await _contacts.remove(id);
+        },
+        failMessage: fail,
+        later: {'op': 'contact.remove', 'id': _sid(c.id)},
+      );
     }
     for (final c in changed) {
-      _run(() async {
-        final id = _sid(c.id);
-        if (!isServerId(id)) return;
-        await _contacts.update(
-          ContactRow(id: id, name: c.name, phone: c.phone, preferred: c.preferred),
-        );
-      }, failMessage: fail);
+      _run(
+        () async {
+          final id = _sid(c.id);
+          if (!isServerId(id)) return;
+          await _contacts.update(
+            ContactRow(
+              id: id,
+              name: c.name,
+              phone: c.phone,
+              preferred: c.preferred,
+            ),
+          );
+        },
+        failMessage: fail,
+        later: {'op': 'contact.update', ...contactToJson(c), 'id': _sid(c.id)},
+      );
     }
     for (final c in d.added) {
       if (isServerId(c.id)) continue;
@@ -343,21 +518,34 @@ class SessionSync {
     const fail = "Couldn't save that trip to your account.";
     final before = {for (final t in a.trips) t.id: t};
     for (final t in d.removed) {
-      _run(() async {
-        final id = _sid(t.id);
-        if (isServerId(id)) await _trips.remove(id);
-      }, failMessage: fail);
+      _run(
+        () async {
+          final id = _sid(t.id);
+          if (isServerId(id)) await _trips.remove(id);
+        },
+        failMessage: fail,
+        later: {'op': 'trip.remove', 'id': _sid(t.id)},
+      );
     }
     for (final t in d.changed) {
       final old = before[t.id]!;
-      _run(() async {
-        final id = _sid(t.id);
-        if (!isServerId(id)) return;
-        if (old.name != t.name) await _trips.rename(id, t.name);
-        if (old.offlinePrepared != t.offlinePrepared) {
-          await _trips.setOfflinePrepared(id, t.offlinePrepared);
-        }
-      }, failMessage: fail);
+      _run(
+        () async {
+          final id = _sid(t.id);
+          if (!isServerId(id)) return;
+          if (old.name != t.name) await _trips.rename(id, t.name);
+          if (old.offlinePrepared != t.offlinePrepared) {
+            await _trips.setOfflinePrepared(id, t.offlinePrepared);
+          }
+        },
+        failMessage: fail,
+        later: {
+          'op': 'trip.update',
+          'id': _sid(t.id),
+          'name': t.name,
+          'offlinePrepared': t.offlinePrepared,
+        },
+      );
     }
     for (final t in d.added) {
       if (isServerId(t.id)) continue;
@@ -388,7 +576,7 @@ class SessionSync {
 
   void _syncRecents(Session a, Session b) {
     if (b.recents.isEmpty && a.recents.isNotEmpty) {
-      _run(_recents.clear);
+      _run(_recents.clear, later: {'op': 'recents.clear'});
     } else if (b.recents.isNotEmpty &&
         (a.recents.isEmpty || a.recents.first != b.recents.first)) {
       final query = b.recents.first;
@@ -411,6 +599,15 @@ class SessionSync {
           );
         } catch (e) {
           debugPrint('Report failed: $e');
+          if (isOffline(e)) {
+            // Dead zone: keep it on the map as "waiting" and send it later.
+            await _enqueue({'op': 'report', ...reportToJson(r)});
+            _say(
+              "No signal. Your report is saved and will post when "
+              "you're back online.",
+            );
+            return;
+          }
           _apply(
             (s) => s.copyWith(
               reports: s.reports.where((x) => x.id != r.id).toList(),
@@ -440,11 +637,144 @@ class SessionSync {
       _run(
         () => _community.vote(id, 'outdated'),
         failMessage: "Couldn't send your flag.",
+        later: {'op': 'vote', 'id': id, 'vote': 'outdated'},
       );
     }
     for (final id in a.flaggedIds.difference(b.flaggedIds)) {
       if (!isServerId(id)) continue;
-      _run(() => _community.clearVote(id));
+      _run(() => _community.clearVote(id), later: {'op': 'unvote', 'id': id});
+    }
+  }
+
+  // ── Saved places (Home, Work, favourites) ─────────────────────────────────
+
+  void _syncPlaces(Session a, Session b) {
+    final d = diffById<Map<String, String>>(
+      a.catalog.savedPlaces,
+      b.catalog.savedPlaces,
+      (p) => p['id']!,
+      (x, y) => x['label'] == y['label'],
+    );
+    if (d.isEmpty) return;
+    const fail = "Couldn't save that place to your account.";
+    for (final p in [...d.removed, ...d.changed]) {
+      _run(() async {
+        final id = _placeIds.remove(p['id']);
+        if (id != null) await _places.remove(id);
+      }, failMessage: fail);
+    }
+    for (final p in [...d.added, ...d.changed]) {
+      _run(() async {
+        final row = savedPlaceToRow(p, await _catalog());
+        if (row == null) return;
+        final saved = await _places.add(row);
+        _placeIds[p['id']!] = saved.id!;
+      }, failMessage: fail);
+    }
+  }
+
+  // ── Outbox: changes waiting for signal ────────────────────────────────────
+
+  Future<void> _enqueue(Map<String, dynamic> op) async {
+    final user = _userId;
+    if (user == null) return;
+    await _store.saveOutbox([
+      ..._store.outbox(),
+      {...op, 'user': user},
+    ]);
+  }
+
+  /// Reports still waiting in the outbox show on the map as "waiting".
+  void _restorePendingReports() {
+    final waiting = [
+      for (final op in _store.outbox())
+        if (op['op'] == 'report' && op['user'] == _userId) reportFromJson(op),
+    ];
+    if (waiting.isEmpty) return;
+    _apply((s) {
+      final have = {for (final r in s.reports) r.id};
+      return s.copyWith(
+        reports: [
+          for (final r in waiting)
+            if (!have.contains(r.id)) r,
+          ...s.reports,
+        ],
+      );
+    });
+  }
+
+  /// Sends everything in the outbox, oldest first. Stops at the first
+  /// "still no signal" and leaves the rest for next time. A change the
+  /// server refuses (say, the contact was deleted on another phone) is
+  /// dropped, so one bad entry can't block the queue forever.
+  Future<void> _flush() async {
+    var postedReport = false;
+    while (true) {
+      final ops = _store.outbox();
+      if (ops.isEmpty) break;
+      final op = ops.first;
+      if (op['user'] == _userId) {
+        try {
+          await _send(op);
+          if (op['op'] == 'report') {
+            postedReport = true;
+            final localId = op['id'];
+            _apply(
+              (s) => s.copyWith(
+                reports: s.reports.where((x) => x.id != localId).toList(),
+              ),
+            );
+          }
+        } catch (e) {
+          if (isOffline(e)) rethrow;
+          debugPrint('Dropped outbox entry ${op['op']}: $e');
+        }
+      }
+      await _store.saveOutbox(ops.sublist(1));
+    }
+    _toldOffline = false;
+    if (postedReport) await _loadReports();
+  }
+
+  Future<void> _send(Map<String, dynamic> op) async {
+    final id = op['id'] as String?;
+    switch (op['op']) {
+      case 'report':
+        final r = reportFromJson(op);
+        await _community.post(
+          point: r.point,
+          level: r.level,
+          operator: r.operator,
+          tech: r.tech,
+          comment: r.comment,
+        );
+      case 'vote':
+        await _community.vote(id!, op['vote'] as String);
+      case 'unvote':
+        await _community.clearVote(id!);
+      case 'contact.remove':
+        if (isServerId(id!)) await _contacts.remove(id);
+      case 'contact.update':
+        if (isServerId(id!)) {
+          final c = contactFromJson(op);
+          await _contacts.update(
+            ContactRow(
+              id: id,
+              name: c.name,
+              phone: c.phone,
+              preferred: c.preferred,
+            ),
+          );
+        }
+      case 'trip.remove':
+        if (isServerId(id!)) await _trips.remove(id);
+      case 'trip.update':
+        if (isServerId(id!)) {
+          await _trips.rename(id, op['name'] as String);
+          await _trips.setOfflinePrepared(id, op['offlinePrepared'] as bool);
+        }
+      case 'recents.clear':
+        await _recents.clear();
     }
   }
 }

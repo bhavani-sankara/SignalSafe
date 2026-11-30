@@ -1,0 +1,152 @@
+// What the app keeps on the phone itself, so it works with no signal and
+// survives restarts and signing out.
+//
+//   • Emergency contacts: always on the phone. SOS must never depend on the
+//     internet or on being signed in. When you're signed in they're also
+//     backed up to your account, but the phone copy is the one SOS reads.
+//   • Your saved trips: a copy for offline use, kept per account.
+//   • The outbox: changes made while offline (reports, flags, edits), waiting
+//     to be sent once there's signal again. See backend/sync.dart.
+//
+// Under the hood it's a small key-value store (SharedPreferences) holding
+// JSON. That's plenty for a few contacts and trips. Map tiles and route
+// caches will need a real database later; they won't go here.
+
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'models.dart';
+
+/// Where the bytes actually live. Swapped for [MemoryKeyValue] in tests.
+abstract interface class KeyValue {
+  String? read(String key);
+  Future<void> write(String key, String? value);
+}
+
+class MemoryKeyValue implements KeyValue {
+  MemoryKeyValue([Map<String, String>? initial]) : data = {...?initial};
+  final Map<String, String> data;
+
+  @override
+  String? read(String key) => data[key];
+
+  @override
+  Future<void> write(String key, String? value) async {
+    if (value == null) {
+      data.remove(key);
+    } else {
+      data[key] = value;
+    }
+  }
+}
+
+class PrefsKeyValue implements KeyValue {
+  PrefsKeyValue(this._prefs);
+  final SharedPreferences _prefs;
+
+  /// Call once in `main()` before `runApp`.
+  static Future<PrefsKeyValue> open() async =>
+      PrefsKeyValue(await SharedPreferences.getInstance());
+
+  @override
+  String? read(String key) => _prefs.getString(key);
+
+  @override
+  Future<void> write(String key, String? value) =>
+      value == null ? _prefs.remove(key) : _prefs.setString(key, value);
+}
+
+class LocalStore {
+  LocalStore(this._kv);
+  final KeyValue _kv;
+
+  static const _contactsKey = 'contacts.v1';
+  static const _outboxKey = 'outbox.v1';
+  static String _tripsKey(String userId) => 'trips.v1.$userId';
+
+  // ── Emergency contacts ────────────────────────────────────────────────────
+
+  /// Null when nothing was ever saved (first launch).
+  List<EmergencyContact>? contacts() {
+    final list = _list(_contactsKey);
+    return list?.map(contactFromJson).toList();
+  }
+
+  Future<void> saveContacts(List<EmergencyContact> contacts) => _kv.write(
+    _contactsKey,
+    jsonEncode([for (final c in contacts) contactToJson(c)]),
+  );
+
+  // ── Saved trips (per account) ─────────────────────────────────────────────
+
+  List<SavedTrip> trips(String userId) =>
+      _list(_tripsKey(userId))?.map(tripFromJson).toList() ?? const [];
+
+  Future<void> saveTrips(String userId, List<SavedTrip> trips) => _kv.write(
+    _tripsKey(userId),
+    jsonEncode([for (final t in trips) tripToJson(t)]),
+  );
+
+  Future<void> forgetTrips(String userId) => _kv.write(_tripsKey(userId), null);
+
+  // ── Outbox ────────────────────────────────────────────────────────────────
+
+  List<Map<String, dynamic>> outbox() => _list(_outboxKey) ?? const [];
+
+  Future<void> saveOutbox(List<Map<String, dynamic>> ops) =>
+      _kv.write(_outboxKey, ops.isEmpty ? null : jsonEncode(ops));
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  List<Map<String, dynamic>>? _list(String key) {
+    final raw = _kv.read(key);
+    if (raw == null) return null;
+    try {
+      return (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+    } catch (_) {
+      return null; // a damaged entry must never crash the app
+    }
+  }
+}
+
+Map<String, dynamic> contactToJson(EmergencyContact c) => {
+  'id': c.id,
+  'name': c.name,
+  'phone': c.phone,
+  'preferred': c.preferred,
+};
+
+EmergencyContact contactFromJson(Map<String, dynamic> j) => EmergencyContact(
+  id: j['id'] as String,
+  name: j['name'] as String,
+  phone: j['phone'] as String,
+  preferred: j['preferred'] as bool? ?? false,
+);
+
+Map<String, dynamic> tripToJson(SavedTrip t) => {
+  'id': t.id,
+  'name': t.name,
+  'routeId': t.routeId,
+  'originId': t.originId,
+  'destinationId': t.destinationId,
+  'offlinePrepared': t.offlinePrepared,
+  'kind': t.kind,
+};
+
+SavedTrip tripFromJson(Map<String, dynamic> j) => SavedTrip(
+  id: j['id'] as String,
+  name: j['name'] as String,
+  routeId: j['routeId'] as String,
+  originId: j['originId'] as String,
+  destinationId: j['destinationId'] as String,
+  offlinePrepared: j['offlinePrepared'] as bool? ?? false,
+  kind: j['kind'] as String? ?? 'saved',
+);
+
+/// Overridden in `main()` with the phone's real storage. Tests get an empty
+/// in-memory one unless they override it.
+final localStoreProvider = Provider<LocalStore>(
+  (ref) => LocalStore(MemoryKeyValue()),
+);
