@@ -4,10 +4,17 @@ import 'package:signalsafe/backend/backend_config.dart';
 import 'package:signalsafe/backend/rows.dart';
 
 void main() {
-  test('demo mode when no backend is configured', () {
-    expect(BackendConfig.fromEnvironment().isConfigured, isFalse);
+  test('connects to the hosted project unless told otherwise', () {
+    final c = BackendConfig.fromEnvironment();
+    expect(c.isConfigured, isTrue);
+    expect(c.url, BackendConfig.defaultUrl);
+    expect(c.anonKey, startsWith('sb_publishable_'));
+    expect(const BackendConfig(url: '', anonKey: '').isConfigured, isFalse);
     expect(
-      const BackendConfig(url: 'https://x.supabase.co', anonKey: 'k').isConfigured,
+      const BackendConfig(
+        url: 'https://x.supabase.co',
+        anonKey: 'k',
+      ).isConfigured,
       isTrue,
     );
   });
@@ -17,13 +24,10 @@ void main() {
       toWkt(const LatLng(17.4401, 78.3489)),
       'SRID=4326;POINT(78.3489 17.4401)',
     );
-    expect(
-      routeToGeoJson(const [LatLng(17.44, 78.34), LatLng(16.07, 78.86)]),
-      [
-        [78.34, 17.44],
-        [78.86, 16.07],
-      ],
-    );
+    expect(routeToGeoJson(const [LatLng(17.44, 78.34), LatLng(16.07, 78.86)]), [
+      [78.34, 17.44],
+      [78.86, 16.07],
+    ]);
   });
 
   test('profile updates only send what changed', () {
@@ -87,7 +91,10 @@ void main() {
       'operator': 'jio',
       'tech': '5G',
       'comment': 'Solid indoor 5G',
-      'created_at': now.subtract(const Duration(minutes: 12)).toUtc().toIso8601String(),
+      'created_at': now
+          .subtract(const Duration(minutes: 12))
+          .toUtc()
+          .toIso8601String(),
       'agree_count': 18,
       'disagree_count': 2,
       'agreement': 0.9,

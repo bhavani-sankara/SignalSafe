@@ -1,19 +1,32 @@
-/// Where the backend lives. Passed at build time so no keys sit in the code:
+/// Where the backend lives. Plain `flutter run` connects to the SignalSafe
+/// project on Supabase. To point at another project, pass both values:
 ///
 ///     flutter run \
 ///       --dart-define=SUPABASE_URL=https://xyz.supabase.co \
-///       --dart-define=SUPABASE_ANON_KEY=eyJ...
+///       --dart-define=SUPABASE_ANON_KEY=sb_publishable_...
 ///
-/// Without them the app runs in demo mode on the bundled mock data, exactly
-/// as before. The anon key is safe to ship in an app: Row Level Security in
-/// the database decides what each user may read or write.
+/// To run offline on the bundled mock data instead:
+///
+///     flutter run --dart-define=DEMO_MODE=true
+///
+/// The publishable key is safe to ship in an app: Row Level Security in the
+/// database decides what each user may read or write. Never put the secret
+/// (service_role) key here.
 class BackendConfig {
   const BackendConfig({required this.url, required this.anonKey});
 
   factory BackendConfig.fromEnvironment() => const BackendConfig(
-    url: String.fromEnvironment('SUPABASE_URL'),
-    anonKey: String.fromEnvironment('SUPABASE_ANON_KEY'),
+    url: bool.fromEnvironment('DEMO_MODE')
+        ? ''
+        : String.fromEnvironment('SUPABASE_URL', defaultValue: defaultUrl),
+    anonKey: bool.fromEnvironment('DEMO_MODE')
+        ? ''
+        : String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: defaultKey),
   );
+
+  /// The hosted SignalSafe project (Mumbai).
+  static const defaultUrl = 'https://qklgdscmtmfbgcfstyha.supabase.co';
+  static const defaultKey = 'sb_publishable_SIrZ3U6hkaePHOn155YTuA_VlwmEoml';
 
   final String url;
   final String anonKey;
