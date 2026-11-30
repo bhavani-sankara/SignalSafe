@@ -8,17 +8,17 @@ insert into public.pois (id, kind, name, subtitle, location, source) values
   ('pol_cyberabad', 'police', 'Cyberabad Police Commissionerate', 'Gachibowli', extensions.st_setsrid(extensions.st_makepoint(78.3668, 17.4442), 4326)::extensions.geography, 'seed'),
   ('pol_mannanur', 'police', 'Forest Check Post Police', 'Mannanur gate', extensions.st_setsrid(extensions.st_makepoint(78.792, 16.401), 4326)::extensions.geography, 'seed'),
   ('pol_srisailam', 'police', 'Srisailam Police Station', 'Main bazaar', extensions.st_setsrid(extensions.st_makepoint(78.8715, 16.0721), 4326)::extensions.geography, 'seed'),
-  ('fuel_orrr', 'fuel', 'HP Petrol Gachibowli', 'Fill before the forest', extensions.st_setsrid(extensions.st_makepoint(78.356, 17.435), 4326)::extensions.geography, 'seed'),
+  ('fuel_orrr', 'fuel', 'HP Petrol Gachibowli', 'Outer Ring Road · open 24h', extensions.st_setsrid(extensions.st_makepoint(78.356, 17.435), 4326)::extensions.geography, 'seed'),
   ('fuel_kalwakurthy', 'fuel', 'IOCL Kalwakurthy', 'Last reliable pumps', extensions.st_setsrid(extensions.st_makepoint(78.492, 16.665), 4326)::extensions.geography, 'seed'),
   ('fuel_dornala', 'fuel', 'Bharat Petroleum Dornala', 'After the ghat', extensions.st_setsrid(extensions.st_makepoint(78.98, 16.155), 4326)::extensions.geography, 'seed'),
   ('hotel_mannanur', 'hotel', 'Haritha Hotel Mannanur', 'Forest edge', extensions.st_setsrid(extensions.st_makepoint(78.788, 16.398), 4326)::extensions.geography, 'seed'),
   ('hotel_srisailam', 'hotel', 'Punnami Srisailam', 'Viewpoint road', extensions.st_setsrid(extensions.st_makepoint(78.866, 16.0764), 4326)::extensions.geography, 'seed'),
   ('rest_achampet', 'restaurant', 'Andhra Mess Achampet', 'Open till 22:00', extensions.st_setsrid(extensions.st_makepoint(78.7588, 16.3905), 4326)::extensions.geography, 'seed'),
   ('atm_srisailam', 'atm', 'SBI ATM Srisailam', 'Temple approach', extensions.st_setsrid(extensions.st_makepoint(78.869, 16.0744), 4326)::extensions.geography, 'seed'),
-  ('rec_mannanur', 'recovery', 'Mannanur recovery', 'Stable 4G · check post wifi', extensions.st_setsrid(extensions.st_makepoint(78.7904, 16.3992), 4326)::extensions.geography, 'seed'),
-  ('rec_atmakur', 'recovery', 'Atmakur recovery', 'Town 4G pocket', extensions.st_setsrid(extensions.st_makepoint(78.587, 16.33), 4326)::extensions.geography, 'seed'),
-  ('rec_dornala', 'recovery', 'Dornala recovery', 'First strong signal after ghat', extensions.st_setsrid(extensions.st_makepoint(78.978, 16.158), 4326)::extensions.geography, 'seed'),
-  ('rec_srisailam', 'recovery', 'Srisailam township recovery', 'Full 4G / 5G patch', extensions.st_setsrid(extensions.st_makepoint(78.8688, 16.0755), 4326)::extensions.geography, 'seed')
+  ('rec_mannanur', 'recovery', 'Mannanur recovery', 'Signal returns at the forest gate', extensions.st_setsrid(extensions.st_makepoint(78.7904, 16.3992), 4326)::extensions.geography, 'seed'),
+  ('rec_atmakur', 'recovery', 'Atmakur recovery', 'Signal returns in town', extensions.st_setsrid(extensions.st_makepoint(78.587, 16.33), 4326)::extensions.geography, 'seed'),
+  ('rec_dornala', 'recovery', 'Dornala recovery', 'First signal after the ghat road', extensions.st_setsrid(extensions.st_makepoint(78.978, 16.158), 4326)::extensions.geography, 'seed'),
+  ('rec_srisailam', 'recovery', 'Srisailam township recovery', 'Signal across the township', extensions.st_setsrid(extensions.st_makepoint(78.8688, 16.0755), 4326)::extensions.geography, 'seed')
 on conflict (id) do update set kind = excluded.kind, name = excluded.name,
   subtitle = excluded.subtitle, location = excluded.location, updated_at = now();
 

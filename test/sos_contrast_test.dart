@@ -30,7 +30,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     final label = tester.widget<Text>(
-      find.text('Press and hold for SOS options'),
+      find.text('Hold for SOS'),
     );
     expect(label.style?.color, darkTheme.colorScheme.onError);
     final sirenIcons = tester.widgetList<Icon>(

@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/backend_config.dart';
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
@@ -494,7 +495,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              '${_levelLabel(level)} · ${operatorLabel(session.operatorFilter)} · Estimated',
+              '${operatorLabel(session.operatorFilter)}: ${levelWord(level)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
@@ -616,7 +617,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           if (session.simulateLoss || level == 'none') ...[
             const SizedBox(height: 8),
             const Text(
-              'No usable signal here. SOS remains local in this demo.',
+              'No signal here. Emergency calls to 112 may still get through on another network.',
               style: TextStyle(color: Color(0xFFFF8A80), fontSize: 12),
             ),
           ],
@@ -828,6 +829,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                   )
                 : const SizedBox(width: double.infinity),
           ),
+          if (showTestTools)
           Row(
             children: [
               Expanded(
@@ -843,12 +845,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                   icon: Icon(
                     _playing ? PhosphorIconsFill.pause : PhosphorIconsFill.car,
                   ),
-                  label: Text(_playing ? 'Pause' : 'Drive'),
+                  label: Text(_playing ? 'Pause simulation' : 'Simulate drive'),
                 ),
               ),
               const SizedBox(width: 8),
               PopupMenuButton<String>(
-                tooltip: 'More navigation options',
+                tooltip: 'More test options',
                 color: NavPalette.raised,
                 onSelected: (value) {
                   if (value == 'reroute_demo') {
@@ -861,7 +863,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 itemBuilder: (context) => const [
                   PopupMenuItem(
                     value: 'reroute_demo',
-                    child: Text('Try route-change demo'),
+                    child: Text('Simulate going off route'),
                   ),
                 ],
                 icon: const Icon(
@@ -1070,12 +1072,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   bool _isLow(String level) => level == 'none' || level == 'weak';
 
-  String _levelLabel(String level) => switch (level) {
-    'good' => 'Good',
-    'moderate' => 'Moderate',
-    'weak' => 'Weak',
-    _ => 'No signal',
-  };
 }
 
 // ---------------------------------------------------------------------------

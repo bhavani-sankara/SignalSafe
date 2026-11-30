@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 /// Where the backend lives. Plain `flutter run` connects to the SignalSafe
 /// project on Supabase. To point at another project, pass both values:
 ///
@@ -39,3 +41,7 @@ class BackendConfig {
 /// Must match the intent filter in AndroidManifest.xml and the redirect URL
 /// list in the Supabase dashboard (Authentication → URL Configuration).
 const authRedirectUrl = 'signalsafe://login-callback';
+
+/// Test switches (simulated driving, fake signal loss) only show in debug
+/// builds and the demo build, never in the app people install.
+const showTestTools = kDebugMode || bool.fromEnvironment('DEMO_MODE');
