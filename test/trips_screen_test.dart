@@ -11,11 +11,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Hyderabad to Srisailam – Weekend Trip'), findsOneWidget);
-    // The signal strip and offline note live on the Details screen now,
-    // and the card has no unexplained "68 signal" badge.
+    // The card says how long you'd be without your network, in minutes,
+    // not an unexplained "68 signal" score.
     expect(find.textContaining('Offline plan'), findsNothing);
-    expect(find.text('54 min low/no signal on this route'), findsNothing);
-    expect(find.textContaining(' signal'), findsNothing);
+    expect(find.textContaining('54m with weak or no Jio signal'), findsOneWidget);
     expect(find.text('Prepared offline'), findsNothing);
+    // Recent searches live in search, not here.
+    expect(find.text('Recent searches'), findsNothing);
   });
 }

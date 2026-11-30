@@ -28,9 +28,12 @@ void main() {
       ),
     );
 
-    // Only the setting that matters stays: your SIM, set from a small sheet.
-    // Route ranking lives on the Drive sheet, travel mode was unused.
-    expect(find.text('Your SIM'), findsOneWidget);
+    // Only the setting that matters stays: your network, set from a small
+    // sheet. Route ranking lives on the Drive sheet, travel mode was unused.
+    expect(find.text('Your network'), findsOneWidget);
+    expect(find.text('Your SIM'), findsNothing);
+    // Saved places live on Trips only.
+    expect(find.text('Saved places'), findsNothing);
     expect(find.text('How you travel'), findsNothing);
     expect(find.text('Best signal'), findsNothing);
 
