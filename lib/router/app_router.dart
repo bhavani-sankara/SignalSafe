@@ -21,6 +21,12 @@ import '../theme/motion.dart';
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/map',
+    // Safety net: a sign-in link (signalsafe://login-callback?code=...) is
+    // for Supabase, never a page. If one ever reaches the router, stay put.
+    redirect: (context, state) =>
+        state.uri.scheme == 'signalsafe' || state.uri.host == 'login-callback'
+        ? '/map'
+        : null,
     routes: [
       StatefulShellRoute(
         builder: (context, state, shell) => AppShell(shell: shell),

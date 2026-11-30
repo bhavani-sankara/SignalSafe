@@ -26,6 +26,12 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Let Supabase, not the app's router, handle the sign-in link
+                 below. Otherwise the router tries to open it as a page and
+                 shows "no routes for location". -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false" />
             <!-- Google sign-in and email links come back here:
                  signalsafe://login-callback -->
             <intent-filter>
