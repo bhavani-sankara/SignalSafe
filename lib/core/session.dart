@@ -103,6 +103,7 @@ class Session {
   }
 
   Session copyWith({
+    Catalog? catalog,
     String? operatorFilter,
     bool? overlayOn,
     bool? communityLayerOn,
@@ -131,7 +132,7 @@ class Session {
     bool? deviated,
   }) {
     return Session(
-      catalog: catalog,
+      catalog: catalog ?? this.catalog,
       operatorFilter: operatorFilter ?? this.operatorFilter,
       overlayOn: overlayOn ?? this.overlayOn,
       communityLayerOn: communityLayerOn ?? this.communityLayerOn,
