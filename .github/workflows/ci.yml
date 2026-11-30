@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -34,22 +34,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install Postgres + PostGIS
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-16 postgresql-16-postgis-3
+          # Whatever Postgres version this Ubuntu ships, with its PostGIS.
+          sudo apt-get install -y -qq postgresql postgis
       - run: ./tool/test_db.sh
-        env:
-          PG_BIN: /usr/lib/postgresql/16/bin
 
   functions:
     name: Server functions (helpers)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       # Skipped on branches that don't have the functions yet.
