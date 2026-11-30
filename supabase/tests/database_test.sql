@@ -249,6 +249,37 @@ select pg_temp.expect_error(
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- "Near X" landmarks
+-- ---------------------------------------------------------------------------
+
+insert into public.pois (id, kind, name, location, source, notable) values
+  ('t_temple', 'place_of_worship', 'Sri Bhramaramba temple', 'SRID=4326;POINT(78.8687 16.0733)', 'manual', 3),
+  ('t_shop', 'shop', 'Tea stall', 'SRID=4326;POINT(78.8690 16.0760)', 'manual', 0),
+  ('t_village', 'village', 'Dornala', 'SRID=4326;POINT(79.0950 15.9000)', 'manual', 2);
+
+set role anon;
+select pg_temp.check(public.compass(0) = 'N' and public.compass(44) = 'NE'
+  and public.compass(359) = 'N' and public.compass(-90) = 'W', 'compass words');
+select pg_temp.check(public.say_distance(412) = '400 m' and public.say_distance(1234) = '1.2 km'
+  and public.say_distance(12345) = '12 km', 'distances said like people say them');
+-- ~350 m north of the temple, with a tea stall even closer: the temple wins.
+select pg_temp.check(
+  (select description from public.describe_location(16.0765, 78.8687))
+    = '350 m N of Sri Bhramaramba temple',
+  'a well-known place beats a closer shop');
+select pg_temp.check(
+  (select description from public.describe_location(16.0733, 78.8687)) = 'At Sri Bhramaramba temple',
+  'standing right at it');
+-- Open highway 5 km from the village: falls back to the village.
+select pg_temp.check(
+  (select landmark from public.describe_location(15.9400, 79.0950)) = 'Dornala',
+  'falls back to the nearest village');
+select pg_temp.check(
+  not exists (select 1 from public.describe_location(10.0, 10.0)), 'nothing nearby → no row');
+reset role;
+delete from public.pois where id in ('t_temple', 't_shop', 't_village');
+
+-- ---------------------------------------------------------------------------
 -- Live shares
 -- ---------------------------------------------------------------------------
 

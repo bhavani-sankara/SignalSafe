@@ -41,3 +41,6 @@ verify_jwt = false
 
 [functions.search]
 verify_jwt = false
+
+[functions.nearest-help]
+verify_jwt = false
