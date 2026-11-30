@@ -249,6 +249,37 @@ select pg_temp.expect_error(
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Live shares
+-- ---------------------------------------------------------------------------
+
+set role authenticated;
+select pg_temp.as_user('aaaaaaaa-0000-4000-8000-000000000001');
+insert into public.live_shares (destination_name, last_location, last_seen_at)
+values ('Srisailam', 'SRID=4326;POINT(78.60 16.50)', now());
+select pg_temp.expect_error(
+  $$insert into public.live_shares (expires_at) values (now() + interval '3 days')$$, '23514');
+reset role;
+
+set role anon;
+select pg_temp.as_user(null);
+select pg_temp.expect_error($$select token from public.live_shares$$, '42501');
+reset role;
+select set_config('test.token', (select token from public.live_shares limit 1), false);
+set role anon;
+select pg_temp.check(
+  (select first_name = 'Alice' and destination_name = 'Srisailam'
+   from public.get_live_share(current_setting('test.token'))),
+  'anyone with the link sees first name + destination');
+select pg_temp.check(
+  (select count(*) from public.get_live_share('not-a-token')) = 0, 'wrong token sees nothing');
+reset role;
+update public.live_shares set created_at = now() - interval '9 hours', expires_at = now() - interval '1 hour';
+set role anon;
+select pg_temp.check(
+  (select count(*) from public.get_live_share(current_setting('test.token'))) = 0, 'expired link sees nothing');
+reset role;
+
+-- ---------------------------------------------------------------------------
 -- Push: devices and who to alert
 -- ---------------------------------------------------------------------------
 
@@ -306,37 +337,6 @@ select public.unregister_device('alice-phone-token-0123456789');
 select pg_temp.check((select count(*) from public.device_tokens) = 0, 'Bob signed out → gone');
 reset role;
 delete from public.reports where comment like 'push test%';
-
--- ---------------------------------------------------------------------------
--- Live shares
--- ---------------------------------------------------------------------------
-
-set role authenticated;
-select pg_temp.as_user('aaaaaaaa-0000-4000-8000-000000000001');
-insert into public.live_shares (destination_name, last_location, last_seen_at)
-values ('Srisailam', 'SRID=4326;POINT(78.60 16.50)', now());
-select pg_temp.expect_error(
-  $$insert into public.live_shares (expires_at) values (now() + interval '3 days')$$, '23514');
-reset role;
-
-set role anon;
-select pg_temp.as_user(null);
-select pg_temp.expect_error($$select token from public.live_shares$$, '42501');
-reset role;
-select set_config('test.token', (select token from public.live_shares limit 1), false);
-set role anon;
-select pg_temp.check(
-  (select first_name = 'Alice' and destination_name = 'Srisailam'
-   from public.get_live_share(current_setting('test.token'))),
-  'anyone with the link sees first name + destination');
-select pg_temp.check(
-  (select count(*) from public.get_live_share('not-a-token')) = 0, 'wrong token sees nothing');
-reset role;
-update public.live_shares set created_at = now() - interval '9 hours', expires_at = now() - interval '1 hour';
-set role anon;
-select pg_temp.check(
-  (select count(*) from public.get_live_share(current_setting('test.token'))) = 0, 'expired link sees nothing');
-reset role;
 
 -- ---------------------------------------------------------------------------
 -- Delete my account
