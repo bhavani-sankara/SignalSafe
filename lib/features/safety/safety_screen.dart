@@ -618,8 +618,8 @@ class _SosCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Hold the button to call your first contact or '
-                        '${currentRegion().emergency.first.number}.',
+                        'Hold to call ${currentRegion().emergency.first.number} '
+                        'or text your location to your contacts.',
                         style: TextStyle(
                             color: pal.muted, height: 1.4, fontSize: 13),
                       ),

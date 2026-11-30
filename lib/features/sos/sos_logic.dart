@@ -56,7 +56,9 @@ class GeolocatorSource implements LocationSource {
     try {
       final p = await Geolocator.getLastKnownPosition();
       return p == null ? null : _fix(p);
-    } on Exception {
+    } catch (_) {
+      // Not every platform keeps a last position (web throws). Fine: we
+      // just wait for a fresh fix.
       return null;
     }
   }
@@ -166,7 +168,10 @@ Uri smsUri(List<String> numbers, String body) => Uri.parse(
 
 /// What the location line on the SOS screen says.
 String fixLabel(SosFix fix, DateTime now) {
-  final acc = fix.accuracyM < 1000
+  // Some phones report 0 when they don't know the accuracy: say nothing then.
+  final acc = fix.accuracyM <= 0
+      ? null
+      : fix.accuracyM < 1000
       ? '±${fix.accuracyM.round()} m'
       : '±${(fix.accuracyM / 1000).toStringAsFixed(1)} km';
   final age = now.difference(fix.at);
@@ -175,7 +180,7 @@ String fixLabel(SosFix fix, DateTime now) {
       : age.inMinutes < 60
       ? '${age.inMinutes} min ago'
       : '${age.inHours} h ago';
-  return '$acc · $when';
+  return acc == null ? when : '$acc · $when';
 }
 
 String noFixLabel(NoFixReason reason) => switch (reason) {

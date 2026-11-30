@@ -87,7 +87,8 @@ class _SosScreenState extends ConsumerState<SosScreen> {
   Future<void> _describe(SosFix fix) async {
     final lookup = ref.read(landmarkLookupProvider);
     final offline = ref.read(sessionProvider)?.simulateLoss ?? false;
-    if (lookup == null || offline) {
+    if (lookup == null) return; // demo mode: no landmark database
+    if (offline) {
       if (mounted) setState(() => _lookupFailed = true);
       return;
     }

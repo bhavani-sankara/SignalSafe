@@ -97,6 +97,7 @@ void main() {
         ),
         '±2.3 km · 7 min ago',
       );
+      expect(fixLabel(SosFix(spot, accuracyM: 0, at: now), now), 'just now');
     });
   });
 
