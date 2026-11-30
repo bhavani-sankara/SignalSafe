@@ -134,6 +134,21 @@ Both functions take signed-out calls too (`verify_jwt = false` in `config.toml`)
 often one address can call them. Test the pure helpers with
 `node --experimental-strip-types tool/test_functions.mjs`.
 
+## Importing hospitals, fuel and landmarks from OpenStreetMap
+
+`tool/import_osm_pois.py` reads an `.osm.pbf` extract on your computer and uploads help points
+and landmarks into `pois` (they power "nearest hospital" and the "near X" line in SOS messages):
+
+```sh
+pip install osmium requests
+python tool/import_osm_pois.py southern-zone-latest.osm.pbf --dry-run   # just count
+set SUPABASE_URL=https://qklgdscmtmfbgcfstyha.supabase.co
+set SUPABASE_SECRET_KEY=sb_secret_...    # Project Settings → API Keys; never commit or share
+python tool/import_osm_pois.py southern-zone-latest.osm.pbf
+```
+
+Re-running updates the same rows. Tests: `python3 tool/test_import_osm_pois.py`.
+
 ## Not built yet
 
 - **Saved places** (Home/Work) on Profile still come from the demo catalog.
