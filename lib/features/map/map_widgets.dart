@@ -313,11 +313,6 @@ const mapCategories = [
   ('hospital', 'Hospitals'),
   ('police', 'Police'),
   ('fuel', 'Fuel'),
-  ('recovery', 'Signal back'),
-  ('hotel', 'Stays'),
-  ('restaurant', 'Food'),
-  ('atm', 'ATMs'),
-  ('blackspot', 'Weak signal'),
 ];
 
 class CategoryChips extends StatelessWidget {
@@ -554,26 +549,30 @@ class RouteBubble extends StatelessWidget {
   const RouteBubble({
     super.key,
     required this.duration,
-    required this.score,
+    required this.lowMinutes,
     required this.selected,
     required this.onTap,
-    this.best = false,
   });
 
   final String duration;
-  final int score;
+
+  /// Minutes of weak or no signal on this route for your network.
+  final int lowMinutes;
   final bool selected;
-  final bool best;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final fg = selected ? Colors.white : pal.text;
+    final low = lowMinutes > 0;
+    final detail = low ? '${formatDuration(lowMinutes)} weak' : 'No gaps';
     return Semantics(
       button: true,
       selected: selected,
-      label: '$duration, signal score $score${best ? ', best signal' : ''}',
+      label: low
+          ? '$duration, ${formatDuration(lowMinutes)} with weak or no signal'
+          : '$duration, signal all the way',
       excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,
@@ -607,13 +606,19 @@ class RouteBubble extends StatelessWidget {
                 ),
               ),
               Icon(
-                PhosphorIconsFill.cellSignalHigh,
+                low
+                    ? PhosphorIconsRegular.wifiSlash
+                    : PhosphorIconsFill.cellSignalHigh,
                 size: 13,
-                color: selected ? Colors.white : scoreColor(pal, score),
+                color: selected
+                    ? Colors.white
+                    : low
+                    ? pal.weak
+                    : pal.good,
               ),
               const SizedBox(width: 3),
               Text(
-                '$score',
+                detail,
                 style: TextStyle(
                   color: fg,
                   fontWeight: FontWeight.w600,
@@ -621,123 +626,6 @@ class RouteBubble extends StatelessWidget {
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Network tabs: every tab shows its value, so you compare without tapping
-// ---------------------------------------------------------------------------
-
-class NetworkTabs extends StatelessWidget {
-  const NetworkTabs({
-    super.key,
-    required this.route,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  final JourneyRoute route;
-  final String selected;
-  final ValueChanged<String> onSelected;
-
-  static const ops = ['jio', 'airtel', 'vi', 'bsnl'];
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final index = ops.indexOf(selected).clamp(0, ops.length - 1);
-    return SizedBox(
-      height: 48,
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final w = c.maxWidth / ops.length;
-          return Stack(
-            children: [
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Divider(height: 1, color: pal.border),
-              ),
-              AnimatedPositioned(
-                duration: Motion.of(context, Motion.standard),
-                curve: Motion.enter,
-                left: w * index + 12,
-                width: w - 24,
-                bottom: 0,
-                height: 3,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: pal.beacon,
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(3),
-                    ),
-                  ),
-                ),
-              ),
-              Row(
-                children: [
-                  for (final op in ops)
-                    Expanded(child: _tab(context, op, op == selected)),
-                ],
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _tab(BuildContext context, String op, bool on) {
-    final pal = context.palette;
-    final score = networkScore(route, op);
-    final label = operatorLabel(op);
-    final fg = on ? pal.beacon : pal.muted;
-    return Semantics(
-      button: true,
-      selected: on,
-      label: '$label, signal score $score',
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: () => onSelected(op),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    PhosphorIconsFill.cellSignalHigh,
-                    size: 15,
-                    color: scoreColor(pal, score),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: on ? FontWeight.w700 : FontWeight.w500,
-                      color: on ? pal.beacon : pal.text,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    '$score',
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w500,
-                      color: fg,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ),
         ),
       ),

@@ -16,7 +16,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Flagged as possibly outdated'), findsOneWidget);
-    expect(find.text('BSNL surprisingly usable in town.'), findsOneWidget);
+    // Opens on your own network (Jio in the sample data), newest first.
+    expect(find.text('Solid indoor 5G near Wipro circle.'), findsOneWidget);
+    expect(find.text('BSNL surprisingly usable in town.'), findsNothing);
 
     await tester.tap(find.byType(PopupMenuButton<String>).first);
     await tester.pumpAndSettle();
