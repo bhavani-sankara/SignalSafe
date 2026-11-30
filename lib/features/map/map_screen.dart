@@ -10,12 +10,13 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../core/geo.dart';
 import '../../core/models.dart';
+import '../../core/region.dart';
 import '../../core/session.dart';
+import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/map_motion.dart';
-import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
 import '../../widgets/staged_sheet.dart';
@@ -27,6 +28,19 @@ import 'map_widgets.dart';
 /// Explore = looking around (search pill + chips + "around you" sheet).
 /// Directions = a route between two places is on screen.
 enum MapMode { explore, directions }
+
+/// Other tabs (Trips) ask the map to open the Drive sheet for whatever
+/// origin, destination and route are in the session.
+class DirectionsRequest extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void open() => state++;
+}
+
+final directionsRequestProvider = NotifierProvider<DirectionsRequest, int>(
+  DirectionsRequest.new,
+);
 
 class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({super.key, this.initialMode = MapMode.explore});
@@ -55,7 +69,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Timer? _loadingTimer;
 
   String? _category;
-  bool _towers = true;
   bool _essentials = true;
   bool _blackspots = true;
 
@@ -87,8 +100,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       _loadingRoutes = !reduced;
       _category = null;
     });
-    // Directions tabs are per network; start on the person's own network.
-    if (session.operatorFilter == 'all') {
+    // The Drive sheet is about your own network.
+    if (session.operatorFilter != session.preferredOperator) {
       ref
           .read(sessionProvider.notifier)
           .update((s) => s.copyWith(operatorFilter: s.preferredOperator));
@@ -125,10 +138,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final all = [for (final r in session.catalog.routes) ...r.points];
     _camera.fitBounds(
       LatLngBounds.fromPoints(all),
+      // Wide side margins so time bubbles on the outer routes stay on
+      // screen.
       padding: EdgeInsets.fromLTRB(
-        40,
+        96,
         170,
-        56,
+        96,
         DirectionsBody.halfHeight + MediaQuery.paddingOf(context).bottom + 24,
       ),
       duration: Motion.of(context, Motion.camera),
@@ -137,13 +152,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   /// A route-preference chip changed: apply it and switch to whichever route
   /// now ranks first.
-  void _applyPrefs(Session Function(Session) change) {
-    ref.read(sessionProvider.notifier).update((s) {
-      final next = change(s);
-      return next.copyWith(selectedRouteId: next.rankedRoutes().first.id);
-    });
-  }
-
   void _selectRoute(String id) {
     if (id == ref.read(sessionProvider)?.selectedRouteId) return;
     ref
@@ -155,6 +163,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(directionsRequestProvider, (_, _) {
+      final session = ref.read(sessionProvider);
+      if (session != null) _enterDirections(session);
+    });
     return SessionGate(
       builder: (context, session) {
         final directions = _mode == MapMode.directions;
@@ -179,7 +191,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               SpringSheet(
                 controller: _sheet,
                 // Peek: handle + title row (+ the pill footer in Drive).
-                peekHeight: directions ? 138 : 88,
+                peekHeight: directions ? 22 + DirectionsHeader.height + 65 : 88,
                 halfFraction: 0.42,
                 // Opens tucked at the bottom: just the area + signal chip,
                 // until you drag it, tap a spot, or search.
@@ -205,9 +217,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         ? DirectionsHeader(
                             key: const ValueKey('dir'),
                             session: session,
-                            onOperator: (op) => ref
-                                .read(sessionProvider.notifier)
-                                .update((s) => s.copyWith(operatorFilter: op)),
                             onClose: () => _exitDirections(session),
                           )
                         : ExploreHeader(
@@ -234,13 +243,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           onStart: () => _start(context, session),
                           onAddStop: () => _toast(
                             context,
-                            'Adding stops is coming soon (demo)',
+                            'Adding stops isn\'t available yet',
                             PhosphorIconsRegular.mapPinPlus,
                           ),
                           onShare: () => _share(context),
                           onSave: () => _save(context),
                           onOffline: () => _offline(context),
-                          onReport: () => context.push('/report'),
                         )
                       : const SizedBox(width: double.infinity),
                 ),
@@ -255,10 +263,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           scroll: scroll,
                           physics: physics,
                           loading: _loadingRoutes,
-                          onPrefs: _applyPrefs,
                           onDestination: () =>
                               _placeSheet(context, session.destination),
                           onSelectRoute: _selectRoute,
+                          onCompare: () => _compareSheet(context),
                         )
                       : ExploreBody(
                           key: const ValueKey('explore'),
@@ -267,7 +275,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           physics: physics,
                           onAsk: ([q]) => _openAssistant(session, q),
                           onPlace: (p) => _placeSheet(context, p),
-                          onTower: (t) => _towerSheet(context, t),
                           onReport: (r) => _reportSheet(context, r),
                           onSeeCommunity: () => context.go('/community'),
                         ),
@@ -338,7 +345,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       ),
                                       onVoice: () => _toast(
                                         context,
-                                        'Voice search is coming soon (demo)',
+                                        'Voice search isn\'t available yet',
                                         PhosphorIconsRegular.microphone,
                                       ),
                                     ),
@@ -410,7 +417,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             duration: Duration(milliseconds: 220),
           ),
         ),
-        if (session.overlayOn && _blackspots)
+        if (_blackspots)
           PolygonLayer(
             polygons: [
               for (final spot in session.catalog.blackspots)
@@ -551,7 +558,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // Time/signal bubbles pop in last, one after another.
     final routes = session.catalog.routes;
-    const anchors = [0.42, 0.6, 0.3];
+    const anchors = [0.42, 0.6, 0.5];
     for (var i = 0; i < routes.length; i++) {
       final r = routes[i];
       final start = (900 + 90 * i) / 1500;
@@ -561,11 +568,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         curve: Motion.enter,
       ).transform(_reveal.value);
       if (p <= 0) continue;
-      final best = r.id == session.rankedRoutes().first.id;
       markers.add(
         Marker(
           point: pointAlong(r.points, anchors[i % anchors.length]),
-          width: 170,
+          width: 210,
           height: 40,
           child: Opacity(
             opacity: p,
@@ -575,9 +581,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 fit: BoxFit.scaleDown,
                 child: RouteBubble(
                   duration: formatDuration(r.durationMin),
-                  score: networkScore(r, op),
+                  lowMinutes: lowSignalMinutes(r, op),
                   selected: r.id == route.id,
-                  best: best,
                   onTap: () => _selectRoute(r.id),
                 ),
               ),
@@ -604,9 +609,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
       markers.add(
         Marker(
           point: slices[gap][slices[gap].length ~/ 2],
-          width: 150,
+          width: 170,
           height: 34,
-          alignment: Alignment.centerLeft,
+          alignment: Alignment.centerRight,
           child: Opacity(
             opacity: cp,
             child: Semantics(
@@ -636,7 +641,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       ),
                       const SizedBox(width: 5),
                       Text(
-                        '${seg.min} min ${none ? 'no signal' : 'weak'}',
+                        none
+                            ? 'No signal for ${seg.min} min'
+                            : 'Weak signal for ${seg.min} min',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -664,42 +671,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
   ) {
     final markers = <Marker>[];
     final directions = _mode == MapMode.directions;
-
-    if (_towers) {
-      for (final tower in session.catalog.towers) {
-        if (session.operatorFilter != 'all' &&
-            tower.operator != session.operatorFilter) {
-          continue;
-        }
-        final score = towerScore(tower);
-        markers.add(
-          Marker(
-            point: tower.point,
-            width: 72,
-            height: 40,
-            alignment: Alignment.topCenter,
-            child: Semantics(
-              button: true,
-              label:
-                  '${operatorLabel(tower.operator)} tower, ${tower.name}, '
-                  'signal score $score',
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _towerSheet(context, tower),
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: ScoreBubblePin(
-                    color: operatorColor(tower.operator),
-                    icon: PhosphorIconsFill.broadcast,
-                    score: score,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-    }
 
     if (_essentials) {
       for (final place in session.catalog.places) {
@@ -732,10 +703,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (session.communityLayerOn) {
       for (final report in session.reports) {
         if (session.flaggedIds.contains(report.id)) continue;
-        if (session.operatorFilter != 'all' &&
-            report.operator != session.operatorFilter) {
-          continue;
-        }
+        if (report.operator != session.preferredOperator) continue;
         markers.add(
           Marker(
             point: report.point,
@@ -744,7 +712,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
             child: Semantics(
               button: true,
               label:
-                  '${_levelWord(report.level)} signal report, '
+                  '${levelWord(report.level)} signal report, '
                   '${operatorLabel(report.operator)}, '
                   '${agoLabel(report.minutesAgo)}',
               onTap: () => _reportSheet(context, report),
@@ -773,13 +741,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     return markers;
   }
-
-  String _levelWord(String level) => switch (level) {
-    'good' => 'Good',
-    'moderate' => 'Moderate',
-    'weak' => 'Weak',
-    _ => 'No',
-  };
 
   Marker _destinationPin(
     BuildContext context,
@@ -880,7 +841,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _share(BuildContext context) => _toast(
     context,
-    'Route link copied (demo)',
+    'Sharing routes isn\'t available yet',
     PhosphorIconsRegular.shareNetwork,
   );
 
@@ -938,7 +899,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     });
     _toast(
       context,
-      'Offline plan saved (demo). Map tiles still need a connection.',
+      'Signal plan saved. Offline maps aren\'t available yet, so the map still needs a connection.',
       PhosphorIconsRegular.downloadSimple,
     );
   }
@@ -978,7 +939,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void> _layers(BuildContext context) {
     return showStagedSheet<void>(
       context: context,
-      title: 'Map details',
+      title: 'Show on the map',
       builder: (context) => StatefulBuilder(
         builder: (context, setSheet) {
           final session = ref.watch(sessionProvider);
@@ -991,15 +952,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
           final tiles = [
             (
-              'Signal',
-              PhosphorIconsRegular.wifiHigh,
-              session.overlayOn,
-              () => ref
-                  .read(sessionProvider.notifier)
-                  .update((s) => s.copyWith(overlayOn: !s.overlayOn)),
+              'Dead zones',
+              PhosphorIconsRegular.warning,
+              _blackspots,
+              () => _blackspots = !_blackspots,
             ),
             (
-              'Community',
+              'Help points',
+              PhosphorIconsRegular.firstAid,
+              _essentials,
+              () => _essentials = !_essentials,
+            ),
+            (
+              'Signal reports',
               PhosphorIconsRegular.usersThree,
               session.communityLayerOn,
               () => ref
@@ -1008,26 +973,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     (s) => s.copyWith(communityLayerOn: !s.communityLayerOn),
                   ),
             ),
-            (
-              'Towers',
-              PhosphorIconsRegular.broadcast,
-              _towers,
-              () => _towers = !_towers,
-            ),
-            (
-              'Essentials',
-              PhosphorIconsRegular.firstAid,
-              _essentials,
-              () => _essentials = !_essentials,
-            ),
-            (
-              'Blackspots',
-              PhosphorIconsRegular.warning,
-              _blackspots,
-              () => _blackspots = !_blackspots,
-            ),
           ];
-          final pal = context.palette;
           return Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
             child: Column(
@@ -1059,32 +1005,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     );
                   },
                 ),
-                const SizedBox(height: 24),
-                Text(
-                  'Network',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: pal.text,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: PillMetrics.gap,
-                  runSpacing: PillMetrics.gap,
-                  children: [
-                    for (final op in ['all', ...NetworkTabs.ops])
-                      FilterChipPill(
-                        label: op == 'all' ? 'All networks' : operatorLabel(op),
-                        selected: session.operatorFilter == op,
-                        onTap: () => toggle(
-                          () => ref
-                              .read(sessionProvider.notifier)
-                              .update((s) => s.copyWith(operatorFilter: op)),
-                        ),
-                      ),
-                  ],
-                ),
               ],
             ),
           );
@@ -1093,11 +1013,78 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
+  /// Every network on the selected route, least time without signal first.
+  /// Tapping one shows the route for that network.
+  void _compareSheet(BuildContext context) {
+    final session = ref.read(sessionProvider)!;
+    final route = session.route;
+    final ops = [...currentRegion().operatorIds]
+      ..sort(
+        (a, b) => lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
+      );
+    showStagedSheet<void>(
+      context: context,
+      title: 'Other networks on this trip',
+      subtitle: 'Time with weak or no signal on ${route.name}',
+      builder: (sheetContext) {
+        final pal = sheetContext.palette;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(0, 4, 0, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final op in ops)
+                InkWell(
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    ref
+                        .read(sessionProvider.notifier)
+                        .update((s) => s.copyWith(operatorFilter: op));
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            op == session.preferredOperator
+                                ? '${operatorLabel(op)} (yours)'
+                                : operatorLabel(op),
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: op == session.operatorFilter
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: op == session.operatorFilter
+                                  ? pal.beacon
+                                  : pal.text,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          lowSignalMinutes(route, op) == 0
+                              ? 'Signal all the way'
+                              : '${formatDuration(lowSignalMinutes(route, op))} weak or none',
+                          style: TextStyle(fontSize: 14, color: pal.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _placeSheet(BuildContext context, Place place) {
     final pal = context.palette;
     final session = ref.read(sessionProvider)!;
     final km = distance(session.here, place.point) / 1000;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final op = session.preferredOperator;
+    final level = ref.read(signalProvider)?.levelAt(place.point, op) ?? 'none';
     showStagedSheet<void>(
       context: context,
       title: place.name,
@@ -1125,8 +1112,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
               child: MetaLine([
                 _categoryWord(place.category),
                 '${km.toStringAsFixed(km < 10 ? 1 : 0)} km from you',
-                'Estimated',
               ]),
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  SignalBars(level: level),
+                  const SizedBox(width: 8),
+                  Text(
+                    level == 'none'
+                        ? 'No ${operatorLabel(op)} signal here'
+                        : '${operatorLabel(op)}: ${levelWord(level).toLowerCase()} signal here',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: pal.level(level),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
             SizedBox(
@@ -1156,26 +1162,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     ),
                     label: const Text('Directions'),
                   ),
-                  const SizedBox(width: 8),
-                  TonalPill(
-                    icon: PhosphorIconsRegular.navigationArrow,
-                    label: 'Set as start',
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      ref
-                          .read(sessionProvider.notifier)
-                          .update((s) => s.copyWith(originId: place.id));
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  TonalPill(
-                    icon: PhosphorIconsRegular.crosshair,
-                    label: 'Show on map',
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      _camera.moveTo(place.point, 13.5);
-                    },
-                  ),
                 ],
               ),
             ),
@@ -1198,58 +1184,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _ => 'Place',
   };
 
-  void _towerSheet(BuildContext context, Tower tower) {
-    final pal = context.palette;
-    final c = operatorColor(tower.operator);
-    showStagedSheet<void>(
-      context: context,
-      title: tower.name,
-      subtitle: '${operatorLabel(tower.operator)} · ${tower.tech}',
-      leading: Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(
-          color: c.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Icon(PhosphorIconsFill.broadcast, color: c),
-      ),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(tower.detail, style: TextStyle(color: pal.text, height: 1.45)),
-            const SizedBox(height: 10),
-            MetaLine([
-              switch (tower.source) {
-                'measured' => 'Measured',
-                'metadata' => 'Tower metadata',
-                'community' => 'Community',
-                _ => 'Estimated',
-              },
-              '${tower.point.latitude.toStringAsFixed(4)}, '
-                  '${tower.point.longitude.toStringAsFixed(4)}',
-            ]),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _reportSheet(BuildContext context, SignalReport report) {
     final pal = context.palette;
     showStagedSheet<void>(
       context: context,
-      title: switch (report.level) {
-        'good' => 'Good signal here',
-        'moderate' => 'Moderate signal',
-        'weak' => 'Weak signal here',
-        _ => 'No signal here',
-      },
+      title: report.level == 'none'
+          ? 'No ${operatorLabel(report.operator)} signal'
+          : '${levelWord(report.level)} ${operatorLabel(report.operator)} signal',
       subtitle:
-          '${operatorLabel(report.operator)} · ${report.tech} · ${agoLabel(report.minutesAgo)}',
+          '${nearLabel(ref.read(sessionProvider)!.catalog.places, report.point)} · ${agoLabel(report.minutesAgo)}',
       leading: Container(
         width: 48,
         height: 48,
@@ -1276,7 +1219,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 const SourceTag(source: 'community'),
                 const Spacer(),
                 Text(
-                  '${(report.agreement * 100).round()}% agree',
+                  '${(report.agreement * 100).round()}% of drivers agree',
                   style: dataStyle(context, size: 13),
                 ),
               ],

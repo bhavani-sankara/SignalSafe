@@ -27,7 +27,6 @@ class SearchScreen extends ConsumerStatefulWidget {
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   final _query = TextEditingController();
-  String? _category;
 
   @override
   void dispose() {
@@ -41,15 +40,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       builder: (context, session) {
         final pal = context.palette;
         final q = _query.text.trim().toLowerCase();
+        final settingOrigin = widget.mode == 'origin';
         final results = session.catalog.places.where((place) {
-          if (_category != null && place.category != _category) return false;
+          // Dead zones and signal points are map features, not places you
+          // drive to; your own location gets its own row.
+          if (const {'blackspot', 'recovery'}.contains(place.category)) {
+            return false;
+          }
+          if (place.category == 'origin') return false;
           if (q.isEmpty) return true;
           return place.name.toLowerCase().contains(q) ||
               place.subtitle.toLowerCase().contains(q) ||
               place.category.contains(q);
         }).toList();
-        final settingOrigin = widget.mode == 'origin';
-        final showRecents = q.isEmpty && _category == null;
+        final showRecents = q.isEmpty;
+        final origin = session.catalog.places
+            .where((p) => p.category == 'origin')
+            .firstOrNull;
 
         return Scaffold(
           backgroundColor: pal.surface,
@@ -114,10 +121,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       ),
                     ),
                   ),
-                  CategoryChips(
-                    selected: _category,
-                    onSelected: (c) => setState(() => _category = c),
-                  ),
                   const SizedBox(height: 4),
                   Expanded(
                     child: results.isEmpty
@@ -125,6 +128,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         : ListView(
                             padding: const EdgeInsets.only(bottom: 24),
                             children: [
+                              if (settingOrigin && q.isEmpty && origin != null)
+                                _row(
+                                  context,
+                                  icon: PhosphorIconsFill.navigationArrow,
+                                  tint: pal.beacon.withValues(alpha: 0.12),
+                                  iconColor: pal.beacon,
+                                  title: 'Your location',
+                                  onTap: () {
+                                    ref
+                                        .read(sessionProvider.notifier)
+                                        .update(
+                                          (s) =>
+                                              s.copyWith(originId: origin.id),
+                                        );
+                                    context.pop(origin.id);
+                                  },
+                                ),
                               if (showRecents &&
                                   session.recents.isNotEmpty) ...[
                                 _label(context, 'Recent'),
@@ -158,7 +178,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     )
                                     .animate(
                                       key: ValueKey(
-                                        '$q-$_category-${results[i].id}',
+                                        '$q-${results[i].id}',
                                       ),
                                     )
                                     .fadeIn(
@@ -304,7 +324,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Try another name or clear the filters.',
+              'Try another name.',
               textAlign: TextAlign.center,
               style: TextStyle(color: pal.muted),
             ),
@@ -312,9 +332,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             OutlinedButton(
               onPressed: () {
                 _query.clear();
-                setState(() => _category = null);
+                setState(() {});
               },
-              child: const Text('Clear search and filters'),
+              child: const Text('Clear search'),
             ),
           ],
         ),
