@@ -6,6 +6,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
+import '../../core/region.dart';
 import '../../core/session.dart';
 import '../auth/require_account.dart';
 import '../../theme/app_theme.dart';
@@ -13,6 +14,9 @@ import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/staged_sheet.dart';
+
+/// Keep in step with `version:` in pubspec.yaml.
+const appVersion = '1.0.0';
 
 class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
@@ -26,9 +30,7 @@ class ProfileScreen extends ConsumerWidget {
         final displayName = session.userName.isEmpty
             ? 'Guest'
             : session.userName;
-        final handle = !online
-            ? session.catalog.userHandle
-            : account?.email ?? 'Not signed in';
+        final handle = account?.email ?? 'Not signed in';
         final initials = displayName.trim().isEmpty
             ? 'S'
             : displayName
@@ -80,9 +82,9 @@ class ProfileScreen extends ConsumerWidget {
                   children: [
                     _Row(
                       icon: PhosphorIconsRegular.simCard,
-                      title: 'Your SIM',
-                      subtitle: 'Shown first across the app',
-                      onTap: () => _pickSim(context, ref),
+                      title: 'Your network',
+                      subtitle: 'Maps and trips show signal for this network',
+                      onTap: () => _pickNetwork(context, ref),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -106,12 +108,12 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
 
-                const _GroupTitle('Notify me about'),
+                const _GroupTitle('While driving, tell me about'),
                 _Group(
                   children: [
                     _ToggleRow(
                       icon: PhosphorIconsRegular.cellSignalSlash,
-                      title: 'Upcoming blackspots',
+                      title: 'Dead zones ahead',
                       value: session.notify.blackspots,
                       onChanged: (v) => set(
                         (s) => s.copyWith(
@@ -131,7 +133,7 @@ class ProfileScreen extends ConsumerWidget {
                     ),
                     _ToggleRow(
                       icon: PhosphorIconsRegular.wifiHigh,
-                      title: 'Approaching recovery points',
+                      title: 'Where signal comes back',
                       value: session.notify.recovery,
                       onChanged: (v) => set(
                         (s) =>
@@ -179,22 +181,6 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
 
-                if (session.catalog.savedPlaces.isNotEmpty) ...[
-                  const _GroupTitle('Saved places'),
-                  _Group(
-                    children: [
-                      for (final place in session.catalog.savedPlaces)
-                        _Row(
-                          icon: PhosphorIconsRegular.mapPinLine,
-                          title: place['label']!.split(' · ').first,
-                          subtitle: place['label']!.contains(' · ')
-                              ? place['label']!.split(' · ').last
-                              : null,
-                        ),
-                    ],
-                  ),
-                ],
-
                 if (online && account != null) ...[
                   const _GroupTitle('Account'),
                   _Group(
@@ -220,6 +206,17 @@ class ProfileScreen extends ConsumerWidget {
                     ],
                   ),
                 ],
+
+                const _GroupTitle('About'),
+                _Group(
+                  children: [
+                    _Row(
+                      icon: PhosphorIconsRegular.info,
+                      title: 'SignalSafe',
+                      subtitle: 'Version $appVersion',
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -286,13 +283,12 @@ class ProfileScreen extends ConsumerWidget {
     }
   }
 
-  void _pickSim(BuildContext context, WidgetRef ref) {
+  void _pickNetwork(BuildContext context, WidgetRef ref) {
     showStagedSheet<void>(
       context: context,
-      title: 'Your SIM',
+      title: 'Your network',
       subtitle:
-          'We show this network first on the map, in Drive and in '
-          'Signal Check.',
+          'The map, Drive and Community show signal for this network.',
       builder: (context) => Consumer(
         builder: (context, ref, _) {
           final current = ref.watch(sessionProvider)?.preferredOperator;
@@ -302,7 +298,7 @@ class ProfileScreen extends ConsumerWidget {
               spacing: PillMetrics.gap,
               runSpacing: PillMetrics.gap,
               children: [
-                for (final op in const ['jio', 'airtel', 'vi', 'bsnl'])
+                for (final op in currentRegion().operatorIds)
                   FilterChipPill(
                     label: operatorLabel(op),
                     selected: op == current,

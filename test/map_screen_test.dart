@@ -9,8 +9,11 @@ import 'package:signalsafe/features/map/map_screen.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 import 'package:signalsafe/widgets/spring_sheet.dart';
 
-Future<ProviderContainer> _pumpMap(WidgetTester tester) async {
-  tester.view.physicalSize = const Size(412, 915);
+Future<ProviderContainer> _pumpMap(
+  WidgetTester tester, {
+  Size size = const Size(412, 915),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -69,13 +72,14 @@ void main() {
     // No extra directions button: "Where to?" does that job.
     expect(find.byTooltip('Directions'), findsNothing);
     expect(find.byType(SpringSheet), findsOneWidget);
-    // Opens tucked at the bottom: only the "Signal near you" strip shows,
-    // with a one-line readout for every network and no trip content.
+    // Opens tucked at the bottom: only the title strip shows, about your
+    // own network, with no carrier-by-carrier comparison.
     expect(
-      tester.getTopLeft(find.text('Signal near you')).dy,
+      tester.getTopLeft(find.text('Check a route before you go')).dy,
       greaterThan(750),
     );
-    expect(find.textContaining('Airtel strong'), findsOneWidget);
+    expect(find.text('See where Jio drops on the way'), findsOneWidget);
+    expect(find.textContaining('Airtel'), findsNothing);
     expect(find.text('Gachibowli'), findsNothing);
     expect(find.text('Continue your trip'), findsNothing);
     // The assistant chip leads the chip row, like Google's "Ask Maps", and
@@ -92,13 +96,13 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('directions runs the staged reveal and shows network scores', (
+  testWidgets('directions runs the staged reveal and talks about your network', (
     tester,
   ) async {
     final container = await _pumpMap(tester);
     // Open the sheet, then ask Signal Check for the trip.
     await tester.fling(
-      find.text('Signal near you'),
+      find.text('Check a route before you go'),
       const Offset(0, -300),
       1500,
     );
@@ -121,20 +125,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1600));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Finding the best-signal route…'), findsNothing);
-    expect(find.text('Drive'), findsOneWidget);
+    expect(find.textContaining('Drive · arrive around'), findsOneWidget);
     expect(find.text('Start'), findsOneWidget);
-    expect(find.text('Avoid blackspots'), findsOneWidget);
-    // Networks only: no "All" tab in directions.
-    expect(find.text('All'), findsNothing);
-    expect(find.text('Airtel'), findsWidgets);
-
-    // Network tabs switch the operator.
-    await tester.tap(find.text('Airtel').first);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(container.read(sessionProvider)?.operatorFilter, 'airtel');
-    await tester.tap(find.text('Jio').first);
-    await tester.pump(const Duration(milliseconds: 400));
+    // The sheet is about your network: no carrier tabs, no scores.
     expect(container.read(sessionProvider)?.operatorFilter, 'jio');
+    expect(find.text('Airtel'), findsNothing);
+    expect(find.textContaining('with weak or no Jio signal'), findsOneWidget);
 
     // Back returns to explore.
     await tester.tap(find.byTooltip('Back'));
@@ -146,19 +142,20 @@ void main() {
   testWidgets('a quick flick up takes the sheet to full and hides search', (
     tester,
   ) async {
-    await _pumpMap(tester);
+    // A shorter phone, so the sheet's list is long enough to glide.
+    await _pumpMap(tester, size: const Size(412, 700));
     final sheet = tester.state(find.byType(SpringSheet));
     expect(sheet, isNotNull);
     // Peek → half → full, one flick per detent.
     await tester.fling(
-      find.text('Signal near you'),
+      find.text('Check a route before you go'),
       const Offset(0, -300),
       1500,
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
     expect(find.text('Gachibowli to Srisailam?'), findsOneWidget);
-    expect(find.text('Signal right here'), findsOneWidget);
+    expect(find.text('Signal right here'), findsNothing);
     expect(find.text('Your trip'), findsNothing);
     await tester.fling(
       find.text('Gachibowli to Srisailam?'),
@@ -167,7 +164,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
-    expect(find.text('Signal near you'), findsOneWidget);
+    expect(find.text('Check a route before you go'), findsOneWidget);
     expect(find.byTooltip('Show map'), findsOneWidget);
     // Search chrome has faded out and no longer takes taps.
     final opacity = tester.widget<Opacity>(
@@ -189,7 +186,7 @@ void main() {
     body!.jumpTo(0);
     await tester.pump();
     await tester.fling(
-      find.text('Signal right here'),
+      find.text('Help points nearby'),
       const Offset(0, -120),
       2000,
     );
