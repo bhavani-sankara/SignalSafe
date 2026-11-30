@@ -31,10 +31,11 @@ void main() {
 
     expect(find.text('Head south on the Outer Ring Road'), findsOneWidget);
     expect(find.text('Then'), findsOneWidget);
-    expect(find.text('Good · All networks · Estimated'), findsOneWidget);
+    expect(find.text('All networks: Good'), findsOneWidget);
     expect(find.text('Toward Srisailam'), findsNothing);
     expect(find.text('Mannanur – Dornala forest'), findsOneWidget);
-    expect(find.text('Drive'), findsOneWidget);
+    // Simulated driving is a test tool (debug and demo builds only).
+    expect(find.text('Simulate drive'), findsOneWidget);
     expect(find.byTooltip('End navigation'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Expand route details'));
@@ -42,10 +43,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Route connectivity'), findsOneWidget);
 
-    await tester.tap(find.text('Drive'));
+    await tester.tap(find.text('Simulate drive'));
     await tester.pump();
-    expect(find.text('Pause'), findsOneWidget);
-    await tester.tap(find.text('Pause'));
+    expect(find.text('Pause simulation'), findsOneWidget);
+    await tester.tap(find.text('Pause simulation'));
     await tester.pump();
   });
 }

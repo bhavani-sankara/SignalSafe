@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../core/models.dart';
+import '../core/region.dart';
 import '../core/session.dart';
 
 /// Strength words used everywhere: 'good', 'moderate', 'weak', 'none'.
@@ -28,22 +29,51 @@ abstract interface class SignalProvider {
   List<SignalLevel> alongRoute(JourneyRoute route, String op);
 }
 
-/// Today's behaviour, from the bundled mock catalog: "here" is the start of
-/// the selected route, stretches are the route's segments.
+/// Today's behaviour, from the bundled mock catalog: a point takes the
+/// level of the closest stretch of any bundled route; stretches are the
+/// route's segments.
 class MockSignalProvider implements SignalProvider {
   MockSignalProvider(this._session);
 
   final Session _session;
 
-  static const operators = ['jio', 'airtel', 'vi', 'bsnl'];
+
+  static const _distance = Distance();
 
   @override
-  SignalLevel levelAt(LatLng point, String op) =>
-      _session.route.segments.first.levelFor(op);
+  SignalLevel levelAt(LatLng point, String op) {
+    JourneyRoute? bestRoute;
+    var bestIndex = 0;
+    var bestM = double.infinity;
+    for (final r in _session.catalog.routes) {
+      for (var i = 0; i < r.points.length; i++) {
+        final m = _distance(point, r.points[i]);
+        if (m < bestM) {
+          bestM = m;
+          bestRoute = r;
+          bestIndex = i;
+        }
+      }
+    }
+    final r = bestRoute;
+    if (r == null || r.segments.isEmpty || r.points.length < 2) {
+      return _session.route.segments.first.levelFor(op);
+    }
+    // Where along the route that point sits, matched to the stretch that
+    // covers the same share of the route's length.
+    final t = bestIndex / (r.points.length - 1);
+    final total = r.segments.fold<double>(0, (a, s) => a + s.km);
+    var run = 0.0;
+    for (final s in r.segments) {
+      run += s.km;
+      if (total == 0 || run / total >= t) return s.levelFor(op);
+    }
+    return r.segments.last.levelFor(op);
+  }
 
   @override
   Map<String, SignalLevel> levelsAt(LatLng point) => {
-    for (final op in operators) op: levelAt(point, op),
+    for (final op in currentRegion().operatorIds) op: levelAt(point, op),
   };
 
   @override

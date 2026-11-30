@@ -31,7 +31,7 @@ class SignalStretch {
 /// Colour bands for bar heights: tall green, mid amber, short red, and a
 /// near-black stub for no signal at all.
 enum SignalBand {
-  strong('Strong'),
+  strong('Good'),
   fair('Fair'),
   weak('Weak'),
   none('No signal');
@@ -432,7 +432,7 @@ class SignalNotes extends StatelessWidget {
           icon: PhosphorIconsBold.cellSignalFull,
           tint: SignalBand.strong,
           title: '$name signal returns near $back',
-          subtitle: 'Queued messages send automatically here',
+          subtitle: 'Calls and messages work again from here',
         ),
       );
     }

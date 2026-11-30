@@ -73,3 +73,24 @@ String agoLabel(int minutes) {
   if (hours < 24) return '${hours}h ago';
   return '${hours ~/ 24}d ago';
 }
+
+/// "Near Mannanur" for a point: the closest named place in the catalog.
+/// Stands in for reverse geocoding until the backend does it.
+String nearLabel(List<Place> places, LatLng p) {
+  if (places.isEmpty) return 'Nearby';
+  Place best = places.first;
+  var bestM = double.infinity;
+  for (final place in places) {
+    final m = distance(place.point, p);
+    if (m < bestM) {
+      bestM = m;
+      best = place;
+    }
+  }
+  final name = best.name
+      .split(',')
+      .first
+      .replaceAll(RegExp(r' recovery$'), '')
+      .trim();
+  return 'Near $name';
+}

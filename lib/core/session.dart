@@ -200,8 +200,8 @@ class SessionController extends Notifier<Session?> {
           ),
           EmergencyContact(
             id: 'c2',
-            name: 'Hyderabad Traffic Helpline',
-            phone: '103',
+            name: 'Arjun Rao',
+            phone: '+91 99088 45512',
             preferred: false,
           ),
         ]),
