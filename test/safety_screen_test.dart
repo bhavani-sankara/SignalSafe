@@ -26,23 +26,7 @@ void main() {
     // Emergency numbers come from the country data.
     expect(find.text('112'), findsOneWidget);
 
-    // A tap alone doesn't open the SOS choice; it needs a hold.
-    final button = find.text('Hold for SOS');
-    await tester.tap(button);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Emergency SOS'), findsOneWidget);
-    expect(find.text('Call for help'), findsNothing);
-
-    final gesture = await tester.startGesture(tester.getCenter(button));
-    await tester.pump(const Duration(seconds: 3));
-    await gesture.up();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-
-    // Calling a contact and calling 112 are separate, explicit choices.
-    expect(find.text('Call for help'), findsOneWidget);
-    expect(find.text('Call 112'), findsOneWidget);
-    expect(find.text('Call Meera'), findsOneWidget);
+    // Holding SOS opens the SOS screen: see sos_test.dart.
+    expect(find.text('Hold for SOS'), findsOneWidget);
   });
 }

@@ -11,6 +11,7 @@ import '../features/map/search_screen.dart';
 import '../features/navigation/navigation_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/safety/safety_screen.dart';
+import '../features/sos/sos_screen.dart';
 import '../features/shell/app_shell.dart';
 import '../features/trips/trips_screen.dart';
 import '../theme/app_theme.dart';
@@ -87,6 +88,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/navigate',
         pageBuilder: (c, s) => _nightPage(s, const NavigationScreen()),
+      ),
+      // SOS covers the whole screen, tabs and all.
+      GoRoute(
+        path: '/sos',
+        pageBuilder: (c, s) => _risePage(s, const SosScreen()),
       ),
       GoRoute(
         path: '/sign-in',

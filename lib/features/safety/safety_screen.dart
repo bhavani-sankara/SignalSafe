@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -14,6 +15,7 @@ import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
+import '../sos/sos_logic.dart';
 
 class SafetyScreen extends ConsumerWidget {
   const SafetyScreen({super.key});
@@ -35,7 +37,7 @@ class SafetyScreen extends ConsumerWidget {
                 // ── SOS card ────────────────────────────────────────────
                 _SosCard(
                   session: session,
-                  onActivate: () => _sos(context, ref, session),
+                  onActivate: () => context.push('/sos'),
                 ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.05, end: 0),
 
                 // ── Emergency numbers for this country ─────────────────
@@ -147,10 +149,20 @@ class SafetyScreen extends ConsumerWidget {
             style: TextStyle(color: pal.muted, fontSize: 13),
           ),
           const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: () => _editContact(context, ref, null),
-            icon: const Icon(PhosphorIconsRegular.plus, size: 16),
-            label: const Text('Add contact'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: () => _pickContact(context, ref),
+                icon: const Icon(PhosphorIconsRegular.addressBook, size: 16),
+                label: const Text('Choose from contacts'),
+              ),
+              OutlinedButton(
+                onPressed: () => _editContact(context, ref, null),
+                child: const Text('Type a number'),
+              ),
+            ],
           ),
         ],
       ),
@@ -272,60 +284,6 @@ class SafetyScreen extends ConsumerWidget {
     );
   }
 
-  // ── SOS logic (unchanged behaviour) ──────────────────────────────────
-
-  Future<void> _sos(
-    BuildContext context,
-    WidgetRef ref,
-    Session session,
-  ) async {
-    final preferred = session.contacts.where((c) => c.preferred).toList();
-    final target = preferred.isEmpty ? session.contacts : preferred;
-    final emergency = currentRegion().emergency.first;
-    final contact = target.isEmpty ? null : target.first;
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Call for help'),
-        content: Text(
-          [
-            if (session.simulateLoss)
-              'You have no signal here, so a call may not connect. '
-                  '${emergency.number} can still work on any network that reaches you.',
-            if (contact == null)
-              'You have no emergency contacts yet. You can still call '
-                  '${emergency.number}.'
-            else
-              'Call ${contact.name} or ${emergency.number} emergency services.',
-          ].join('\n\n'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          if (contact != null)
-            OutlinedButton(
-              onPressed: () => Navigator.pop(ctx, 'contact'),
-              child: Text('Call ${contact.name.split(' ').first}'),
-            ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-                backgroundColor: context.palette.sos),
-            onPressed: () => Navigator.pop(ctx, 'emergency'),
-            child: Text('Call ${emergency.number}'),
-          ),
-        ],
-      ),
-    );
-    if (!context.mounted) return;
-    if (choice == 'emergency') {
-      await _dial(context, emergency.number, emergency.number);
-    } else if (choice == 'contact' && contact != null) {
-      await _callContact(context, contact);
-    }
-  }
-
   Future<void> _contactActions(
     BuildContext context,
     WidgetRef ref,
@@ -418,6 +376,33 @@ class SafetyScreen extends ConsumerWidget {
       _dial(context, contact.phone, contact.name);
 
 
+  /// Adds someone straight from the phone's contacts. Skips a number that's
+  /// already on the list.
+  Future<void> _pickContact(BuildContext context, WidgetRef ref) async {
+    final picked = await ref.read(contactPickerProvider).pick();
+    if (picked == null) return;
+    var duplicate = false;
+    ref.read(sessionProvider.notifier).update((s) {
+      duplicate =
+          s.contacts.any((c) => phoneKey(c.phone) == phoneKey(picked.phone));
+      if (duplicate) return s;
+      return s.copyWith(contacts: [
+        ...s.contacts,
+        EmergencyContact(
+          id: 'c${DateTime.now().millisecondsSinceEpoch}',
+          name: picked.name,
+          phone: picked.phone,
+          preferred: s.contacts.isEmpty,
+        ),
+      ]);
+    });
+    if (duplicate && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${picked.name} is already on your list.')),
+      );
+    }
+  }
+
   Future<void> _editContact(
     BuildContext context,
     WidgetRef ref,
@@ -436,9 +421,25 @@ class SafetyScreen extends ConsumerWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (existing == null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final picked =
+                          await ref.read(contactPickerProvider).pick();
+                      if (picked == null) return;
+                      name.text = picked.name;
+                      phone.text = picked.phone;
+                    },
+                    icon: const Icon(PhosphorIconsRegular.addressBook,
+                        size: 16),
+                    label: const Text('Choose from contacts'),
+                  ),
+                ),
               TextFormField(
                 controller: name,
-                autofocus: true,
+                autofocus: existing != null,
                 decoration: const InputDecoration(labelText: 'Name'),
                 validator: (v) =>
                     v == null || v.trim().isEmpty ? 'Enter a name.' : null,
@@ -617,8 +618,8 @@ class _SosCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Hold the button to call your first contact or '
-                        '${currentRegion().emergency.first.number}.',
+                        'Hold to call ${currentRegion().emergency.first.number} '
+                        'or text your location to your contacts.',
                         style: TextStyle(
                             color: pal.muted, height: 1.4, fontSize: 13),
                       ),
