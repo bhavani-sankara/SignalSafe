@@ -67,6 +67,13 @@ select pg_temp.check(
   (select preferred_operator from public.profiles) = 'airtel', 'Alice can change her SIM');
 select pg_temp.expect_error(
   $$update public.profiles set preferred_operator = 'airtel ' $$, '23514');
+-- Any country's network, by its MCC-MNC code.
+update public.profiles set preferred_operator = '234-15';
+select pg_temp.check(
+  (select preferred_operator from public.profiles) = '234-15', 'a UK network code is fine');
+select pg_temp.expect_error(
+  $$update public.profiles set preferred_operator = '23415' $$, '23514');
+update public.profiles set preferred_operator = 'airtel';
 select pg_temp.expect_error(
   $$insert into public.profiles (id) values ('cccccccc-0000-4000-8000-000000000003')$$, '42501');
 
