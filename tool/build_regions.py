@@ -249,7 +249,7 @@ def main() -> int:
 
     towers = {}
     if args.towers:
-        with open(args.towers, newline='') as f:
+        with open(args.towers, newline='', encoding='utf-8-sig') as f:
             for row in csv.DictReader(f):
                 towers[_num_code(row['mcc'], row['mnc'])] = int(row['towers'])
 

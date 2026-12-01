@@ -2,7 +2,10 @@
 """Counts cell towers per mobile network in an OpenCellID export, so
 tool/build_regions.py can rank each country's networks by real coverage.
 
-    python3 tool/count_towers.py cell_towers.csv.gz > tool/regions/towers.csv
+    python3 tool/count_towers.py cell_towers.csv.gz -o towers.csv
+
+(On Windows: `python tool\count_towers.py cell_towers.csv.gz -o towers.csv`.
+Use -o rather than `>`: PowerShell's `>` writes UTF-16.)
 
 Get cell_towers.csv.gz from https://opencellid.org (Downloads, "full
 database", needs your free account's token). The output is small (one line
@@ -80,16 +83,20 @@ def main() -> int:
         default='2023-01-01',
         help='only cells seen on or after this date (default 2023-01-01)',
     )
+    ap.add_argument('-o', '--out', help='write here (UTF-8) instead of stdout')
     args = ap.parse_args()
     since = int(
         datetime.fromisoformat(args.since).replace(tzinfo=timezone.utc).timestamp()
     )
     towers = count(args.export, since)
-    out = csv.writer(sys.stdout, lineterminator='\n')
-    out.writerow(['mcc', 'mnc', 'towers'])
-    for (mcc, mnc), n in sorted(towers.items()):
-        out.writerow([mcc, mnc, n])
-    print(f'{len(towers)} network codes', file=sys.stderr)
+    f = open(args.out, 'w', encoding='utf-8', newline='') if args.out else sys.stdout
+    with f:
+        out = csv.writer(f, lineterminator='\n')
+        out.writerow(['mcc', 'mnc', 'towers'])
+        for (mcc, mnc), n in sorted(towers.items()):
+            out.writerow([mcc, mnc, n])
+    print(f'{len(towers)} network codes' + (f' -> {args.out}' if args.out else ''),
+          file=sys.stderr)
     return 0
 
 
