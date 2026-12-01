@@ -12,14 +12,17 @@ import '../features/navigation/navigation_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/safety/safety_screen.dart';
 import '../features/sos/sos_screen.dart';
+import '../core/local_store.dart';
 import '../features/shell/app_shell.dart';
 import '../features/trips/trips_screen.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
+  // A brand-new install opens on the welcome tour once, then the map.
+  final firstRun = !ref.read(localStoreProvider).tourSeen();
   return GoRouter(
-    initialLocation: '/map',
+    initialLocation: firstRun ? '/welcome' : '/map',
     // Safety net: a sign-in link (signalsafe://login-callback?code=...) is
     // for Supabase, never a page. If one ever reaches the router, stay put.
     redirect: (context, state) =>

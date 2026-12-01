@@ -64,6 +64,7 @@ class LocalStore {
 
   static const _contactsKey = 'contacts.v1';
   static const _outboxKey = 'outbox.v1';
+  static const _tourKey = 'tour.seen.v1';
   static String _tripsKey(String userId) => 'trips.v1.$userId';
 
   // ── Emergency contacts ────────────────────────────────────────────────────
@@ -90,6 +91,14 @@ class LocalStore {
   );
 
   Future<void> forgetTrips(String userId) => _kv.write(_tripsKey(userId), null);
+
+  // ── Welcome tour ──────────────────────────────────────────────────────────
+
+  /// False on a brand-new install, so the app opens on the welcome tour
+  /// once. Kept on the phone: someone who never signs in still sees it once.
+  bool tourSeen() => _kv.read(_tourKey) != null;
+
+  Future<void> markTourSeen() => _kv.write(_tourKey, '1');
 
   // ── Outbox ────────────────────────────────────────────────────────────────
 

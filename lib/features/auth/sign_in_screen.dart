@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' show AuthException;
 
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
+import '../../core/local_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import 'route_hero.dart';
@@ -55,9 +56,18 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   void _finish(Account account) {
     if (_left || !mounted) return;
     _left = true;
-    if (!account.onboarded) {
+    // Everyone sees the tour on their first launch now, so only show it
+    // here if this phone somehow skipped it; otherwise just note it on the
+    // new account and carry on with what they were doing.
+    final seenHere = ref.read(localStoreProvider).tourSeen();
+    if (!account.onboarded && !seenHere) {
       context.pushReplacement('/welcome');
-    } else if (context.canPop()) {
+      return;
+    }
+    if (!account.onboarded) {
+      ref.read(authRepositoryProvider)?.markOnboarded().catchError((_) {});
+    }
+    if (context.canPop()) {
       context.pop(true);
     }
   }
