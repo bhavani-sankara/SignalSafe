@@ -1,0 +1,58 @@
+# Automatic checks on every pull request (and on main).
+# A green tick on a PR means: the app analyses cleanly, every Flutter test
+# passes, and the database migrations + tests run on a fresh Postgres.
+
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App (analyze + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Infos (like deprecations) are shown but don't fail the build.
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  database:
+    name: Database (migrations + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Postgres + PostGIS
+        run: |
+          sudo apt-get update -qq
+          # Whatever Postgres version this Ubuntu ships, with its PostGIS.
+          sudo apt-get install -y -qq postgresql postgis
+      - run: ./tool/test_db.sh
+
+  functions:
+    name: Server functions + scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      # Every tool/test_*.mjs (server functions) and tool/test_*.py (scripts).
+      - run: |
+          shopt -s nullglob
+          for t in tool/test_*.mjs; do node --experimental-strip-types "$t"; done
+          for t in tool/test_*.py; do python3 "$t"; done
