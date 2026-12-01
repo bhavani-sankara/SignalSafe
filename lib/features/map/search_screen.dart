@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
@@ -11,6 +14,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
+import 'live_routes.dart';
 import 'map_widgets.dart';
 
 /// Full-screen search. It cross-fades in over the map (see the router), with
@@ -28,10 +32,102 @@ class SearchScreen extends ConsumerStatefulWidget {
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   final _query = TextEditingController();
 
+  // Online search (any country). Empty in demo mode.
+  List<PlaceHit> _hits = const [];
+  String _hitsFor = '';
+  bool _searching = false;
+  bool _searchFailed = false;
+  Timer? _debounce;
+  int _searchSeq = 0;
+
+  /// The place whose routes are being fetched, to show a spinner on its row.
+  String? _planning;
+
   @override
   void dispose() {
+    _debounce?.cancel();
     _query.dispose();
     super.dispose();
+  }
+
+  void _onQuery() {
+    setState(() {});
+    final api = ref.read(placesAndRoutesProvider);
+    final q = _query.text.trim();
+    _debounce?.cancel();
+    if (api == null || q.length < 2) {
+      setState(() {
+        _hits = const [];
+        _hitsFor = '';
+        _searching = false;
+        _searchFailed = false;
+      });
+      return;
+    }
+    setState(() => _searching = true);
+    // Ask once typing pauses, not on every letter.
+    _debounce = Timer(const Duration(milliseconds: 350), () async {
+      final seq = ++_searchSeq;
+      final near = ref.read(sessionProvider)?.here;
+      try {
+        final hits = await api
+            .search(q, near: near)
+            .timeout(const Duration(seconds: 8));
+        if (!mounted || seq != _searchSeq) return;
+        setState(() {
+          _hits = hits;
+          _hitsFor = q;
+          _searching = false;
+          _searchFailed = false;
+        });
+      } on Object {
+        if (!mounted || seq != _searchSeq) return;
+        setState(() {
+          _hits = const [];
+          _searching = false;
+          _searchFailed = true;
+        });
+      }
+    });
+  }
+
+  /// Picks [place]. Online, real road routes are fetched first, so the map
+  /// opens on the right roads; if that fails we stay here and say so.
+  Future<void> _choose(Place place, bool origin) async {
+    final online = ref.read(placesAndRoutesProvider) != null;
+    if (online) {
+      setState(() => _planning = place.id);
+      try {
+        await planLiveTrip(ref, destination: place, asOrigin: origin);
+      } on Object catch (e) {
+        if (!mounted) return;
+        setState(() => _planning = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is NoRouteFound
+                  ? 'No road route found to ${place.name}.'
+                  : 'Couldn\'t get routes to ${place.name}. Check your '
+                        'internet and try again.',
+            ),
+          ),
+        );
+        return;
+      }
+      if (!mounted) return;
+    }
+    ref.read(sessionProvider.notifier).update((s) {
+      final recent = [
+        place.name,
+        ...s.recents.where((r) => r != place.name),
+      ].take(8).toList();
+      return s.copyWith(
+        originId: origin ? place.id : s.originId,
+        destinationId: origin ? s.destinationId : place.id,
+        recents: recent,
+      );
+    });
+    context.pop(place.id);
   }
 
   @override
@@ -54,6 +150,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               place.category.contains(q);
         }).toList();
         final showRecents = q.isEmpty;
+        final hits = [
+          for (final h
+              in _hitsFor.toLowerCase() == q ? _hits : const <PlaceHit>[])
+            placeFromHit(h),
+        ];
+        final hitNames = {for (final h in hits) h.name.toLowerCase()};
+        final local = results
+            .where((p) => !hitNames.contains(p.name.toLowerCase()))
+            .toList();
+        final nothing = hits.isEmpty && local.isEmpty && !_searching;
         final origin = session.catalog.places
             .where((p) => p.category == 'origin')
             .firstOrNull;
@@ -85,7 +191,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             child: TextField(
                               controller: _query,
                               autofocus: true,
-                              onChanged: (_) => setState(() {}),
+                              onChanged: (_) => _onQuery(),
                               style: TextStyle(fontSize: 16, color: pal.text),
                               decoration: InputDecoration(
                                 hintText: settingOrigin
@@ -108,7 +214,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               tooltip: 'Clear search',
                               onPressed: () {
                                 _query.clear();
-                                setState(() {});
+                                _onQuery();
                               },
                               icon: Icon(
                                 PhosphorIconsRegular.x,
@@ -123,7 +229,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                   const SizedBox(height: 4),
                   Expanded(
-                    child: results.isEmpty
+                    child: nothing
                         ? _empty(context)
                         : ListView(
                             padding: const EdgeInsets.only(bottom: 24),
@@ -158,7 +264,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     title: r,
                                     onTap: () {
                                       _query.text = r;
-                                      setState(() {});
+                                      _onQuery();
                                     },
                                     trailing: Icon(
                                       PhosphorIconsRegular.arrowUpLeft,
@@ -169,18 +275,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 const SizedBox(height: 8),
                                 _label(context, 'Places'),
                               ],
-                              for (var i = 0; i < results.length; i++)
+                              if (_searching && hits.isEmpty)
+                                _row(
+                                  context,
+                                  icon: PhosphorIconsRegular.magnifyingGlass,
+                                  tint: pal.elevated,
+                                  iconColor: pal.muted,
+                                  title: 'Searching…',
+                                  onTap: () {},
+                                ),
+                              if (_searchFailed)
+                                _row(
+                                  context,
+                                  icon: PhosphorIconsRegular.wifiSlash,
+                                  tint: pal.elevated,
+                                  iconColor: pal.muted,
+                                  title: 'Can\'t search online right now',
+                                  subtitle: 'Showing places saved in the app.',
+                                  onTap: _onQuery,
+                                ),
+                              for (final (i, place) in [
+                                ...hits,
+                                ...local,
+                              ].indexed)
                                 _placeRow(
                                       context,
                                       session,
-                                      results[i],
+                                      place,
                                       settingOrigin,
                                     )
-                                    .animate(
-                                      key: ValueKey(
-                                        '$q-${results[i].id}',
-                                      ),
-                                    )
+                                    .animate(key: ValueKey('$q-${place.id}'))
                                     .fadeIn(
                                       delay: Motion.reduced(context)
                                           ? Duration.zero
@@ -287,19 +411,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         if (km > 0.05) '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
         place.subtitle,
       ].join('  ·  '),
+      trailing: _planning == place.id
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
       onTap: () {
-        ref.read(sessionProvider.notifier).update((s) {
-          final recent = [
-            place.name,
-            ...s.recents.where((r) => r != place.name),
-          ].take(8).toList();
-          return s.copyWith(
-            originId: origin ? place.id : s.originId,
-            destinationId: origin ? s.destinationId : place.id,
-            recents: recent,
-          );
-        });
-        context.pop(place.id);
+        if (_planning == null) _choose(place, origin);
       },
     );
   }
@@ -332,7 +452,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             OutlinedButton(
               onPressed: () {
                 _query.clear();
-                setState(() {});
+                _onQuery();
               },
               child: const Text('Clear search'),
             ),

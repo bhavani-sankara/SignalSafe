@@ -1,0 +1,216 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:signalsafe/backend/places_and_routes.dart';
+import 'package:signalsafe/core/session.dart';
+import 'package:signalsafe/features/map/live_routes.dart';
+import 'package:signalsafe/features/map/search_screen.dart';
+import 'package:signalsafe/signal/signal_provider.dart';
+
+class FakeSignal implements SignalProvider {
+  /// No signal south of 16.5°N, good north of it.
+  @override
+  String levelAt(LatLng p, String op) =>
+      p.latitude < 16.5 ? 'none' : (op == 'vi' ? 'weak' : 'good');
+  @override
+  Map<String, String> levelsAt(LatLng p) => {};
+  @override
+  List<String> alongRoute(r, op) => [];
+}
+
+PlannedRoute line(
+  double fromLat,
+  double toLat, {
+  int n = 21,
+  String road = 'NH765',
+}) => PlannedRoute(
+  distanceKm: (fromLat - toLat).abs() * 111,
+  durationMin: 120,
+  points: [
+    for (var i = 0; i < n; i++)
+      LatLng(fromLat + (toLat - fromLat) * i / (n - 1), 78.5),
+  ],
+  steps: [
+    RouteStep('Head south on Outer Ring Road', 10),
+    RouteStep('Turn right onto $road', 100),
+    RouteStep('Arrive at destination', 0),
+  ],
+);
+
+void main() {
+  test('road names come from the longest stretches', () {
+    expect(
+      mainRoads([
+        const RouteStep('Turn left onto SH 20', 5),
+        const RouteStep('Continue on NH765', 80),
+        const RouteStep('Keep right onto SH 20', 30),
+        const RouteStep('Arrive', 0),
+      ]),
+      ['NH765', 'SH 20'],
+    );
+  });
+
+  test('a line is split into even stretches that share end points', () {
+    final pts = [for (var i = 0; i <= 100; i++) LatLng(17 - i * 0.01, 78)];
+    final parts = stretches(pts, count: 4);
+    expect(parts, hasLength(4));
+    expect(parts.first.first, pts.first);
+    expect(parts.last.last, pts.last);
+    for (var i = 1; i < parts.length; i++) {
+      expect(parts[i].first, parts[i - 1].last);
+    }
+  });
+
+  test('real routes get signal per stretch from the signal provider', () {
+    final routes = journeysFromPlanned(
+      [line(17.4, 16.0), line(17.4, 16.9, road: 'SH 20')],
+      signal: FakeSignal(),
+      operators: const ['jio', 'vi'],
+    );
+    final long = routes[0];
+    final short = routes[1];
+    expect(long.name, 'Via NH765');
+    expect(long.via, 'Outer Ring Road');
+    expect(long.segments, hasLength(8));
+    expect(long.segments.first.levelFor('jio'), 'good');
+    expect(long.segments.first.levelFor('vi'), 'weak');
+    expect(long.segments.first.levelFor('all'), 'good');
+    expect(long.segments.last.levelFor('all'), 'none');
+    for (final s in routes) {
+      final pct = s.stats['all']!.values.fold<int>(0, (a, b) => a + b);
+      expect(pct, inInclusiveRange(98, 102));
+      expect(
+        s.segments.fold<double>(0, (a, x) => a + x.km),
+        closeTo(s.distanceKm, 0.5),
+      );
+    }
+    expect(long.outlook, contains('no signal'));
+    expect(short.outlook, contains('whole way'));
+    // The fully covered route is the recommended one.
+    expect(short.recommended, isTrue);
+    expect(long.recommended, isFalse);
+  });
+
+  group('search screen online', () {
+    late List<String> calls;
+    late Completer<void> routeGate;
+    var failRoutes = false;
+
+    Future<ProviderContainer> open(WidgetTester tester) async {
+      calls = [];
+      routeGate = Completer<void>()..complete();
+      final api = PlacesAndRoutes((name, body) async {
+        calls.add(name);
+        if (name == 'search') {
+          return {
+            'places': [
+              {
+                'id': 'node/42',
+                'name': 'Mallela Theertham',
+                'subtitle': 'Waterfall · Nagarkurnool, Telangana',
+                'category': 'tourism',
+                'lat': 16.31,
+                'lng': 78.69,
+              },
+            ],
+          };
+        }
+        await routeGate.future;
+        if (failRoutes) throw Exception('SocketException');
+        return {
+          'routes': [
+            {
+              'distanceKm': 152.4,
+              'durationMin': 210,
+              'points': [
+                [17.44, 78.35],
+                [16.9, 78.5],
+                [16.31, 78.69],
+              ],
+              'steps': [
+                {'text': 'Turn right onto NH765', 'distanceKm': 140},
+              ],
+            },
+          ],
+        };
+      });
+      final container = ProviderContainer(
+        overrides: [placesAndRoutesProvider.overrideWithValue(api)],
+      );
+      addTearDown(container.dispose);
+      await tester.runAsync(() => container.read(catalogProvider.future));
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (c, s) => const Scaffold(body: Text('map')),
+          ),
+          GoRoute(path: '/search', builder: (c, s) => const SearchScreen()),
+        ],
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      router.push('/search');
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    testWidgets('finds places anywhere and opens real roads to them', (
+      tester,
+    ) async {
+      failRoutes = false;
+      final container = await open(tester);
+      await tester.enterText(find.byType(TextField), 'mallela');
+      await tester.pump();
+      expect(find.text('Searching…'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(calls, ['search']);
+      expect(find.text('Mallela Theertham'), findsOneWidget);
+
+      await tester.tap(find.text('Mallela Theertham'));
+      await tester.pumpAndSettle();
+      expect(calls, ['search', 'route']);
+      expect(find.text('map'), findsOneWidget);
+
+      final s = container.read(sessionProvider)!;
+      expect(s.destination.name, 'Mallela Theertham');
+      expect(s.catalog.routes.single.id, 'live-0');
+      expect(s.route.name, 'Via NH765');
+      expect(s.route.distanceKm, 152.4);
+      expect(s.recents.first, 'Mallela Theertham');
+    });
+
+    testWidgets('no internet for routes: stays on search and says so', (
+      tester,
+    ) async {
+      failRoutes = true;
+      final container = await open(tester);
+      final before = container.read(sessionProvider)!;
+      await tester.enterText(find.byType(TextField), 'mallela');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mallela Theertham'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Couldn\'t get routes to Mallela Theertham'),
+        findsOneWidget,
+      );
+      expect(find.byType(SearchScreen), findsOneWidget);
+      final s = container.read(sessionProvider)!;
+      expect(s.destinationId, before.destinationId);
+      expect(
+        s.catalog.routes.map((r) => r.id),
+        before.catalog.routes.map((r) => r.id),
+      );
+    });
+  });
+}
