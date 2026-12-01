@@ -117,6 +117,7 @@ void main() {
                 'lng': 78.69,
               },
             ],
+            'source': 'Geoapify',
           };
         }
         await routeGate.future;
@@ -175,6 +176,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, ['search']);
       expect(find.text('Mallela Theertham'), findsOneWidget);
+      // The free plans require crediting the search service and OSM.
+      expect(
+        find.text('Search by Geoapify · © OpenStreetMap contributors'),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('Mallela Theertham'));
       await tester.pumpAndSettle();

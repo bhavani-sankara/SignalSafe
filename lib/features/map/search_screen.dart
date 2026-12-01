@@ -5,6 +5,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
@@ -311,6 +312,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                           : (18 * i.clamp(0, 10)).ms,
                                       duration: 200.ms,
                                     ),
+                              if (_hitsFor.toLowerCase() == q &&
+                                  _hits.isNotEmpty)
+                                _SearchCredit(source: _hits.first.source),
                             ],
                           ),
                   ),
@@ -457,6 +461,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               child: const Text('Clear search'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Credits under online results. Geoapify's free plan requires a Geoapify
+/// credit, and every OpenStreetMap-based service requires the OSM one.
+class _SearchCredit extends StatelessWidget {
+  const _SearchCredit({this.source});
+
+  final String? source;
+
+  @override
+  Widget build(BuildContext context) {
+    final by = source == null ? '' : 'Search by $source · ';
+    return Semantics(
+      link: true,
+      child: InkWell(
+        onTap: () => launchUrl(
+          Uri.parse('https://www.openstreetmap.org/copyright'),
+          mode: LaunchMode.externalApplication,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          child: Text(
+            '$by© OpenStreetMap contributors',
+            style: TextStyle(color: context.palette.muted, fontSize: 12),
+          ),
         ),
       ),
     );

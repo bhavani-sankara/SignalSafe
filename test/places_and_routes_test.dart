@@ -26,6 +26,7 @@ void main() {
           'lng': 78.8687,
         },
       ],
+      'source': 'Geoapify',
     };
     final hits = await api.search(
       ' srisail ',
@@ -40,6 +41,7 @@ void main() {
     });
     expect(hits.single.name, 'Srisailam');
     expect(hits.single.point, const LatLng(16.0733, 78.8687));
+    expect(hits.single.source, 'Geoapify');
   });
 
   test('no call for one letter, and no location when unknown', () async {
