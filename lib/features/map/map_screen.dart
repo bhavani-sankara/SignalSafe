@@ -12,6 +12,7 @@ import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
+import '../../maps/offline_maps.dart' show offlineMapsProvider;
 import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
@@ -24,6 +25,7 @@ import '../assistant/assistant_screen.dart' show assistantShowRoute;
 import '../auth/require_account.dart';
 import 'map_sheets.dart';
 import 'map_widgets.dart';
+import 'offline_map_sheet.dart';
 
 /// Explore = looking around (search pill + chips + "around you" sheet).
 /// Directions = a route between two places is on screen.
@@ -887,7 +889,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _offline(BuildContext context) {
+  Future<void> _offline(BuildContext context) async {
+    final maps = ref.read(offlineMapsProvider);
+    final now = ref.read(sessionProvider);
+    if (maps != null && now != null) {
+      // Download the map along this route first; nothing is marked as ready
+      // unless the map really is on the phone.
+      final ok = await showOfflineMapSheet(
+        context,
+        maps: maps,
+        id: tripMapId(now.originId, now.destinationId, now.selectedRouteId),
+        name: '${now.origin.name} to ${now.destination.name}',
+        route: now.route.points,
+      );
+      if (!ok || !context.mounted) return;
+      ref.invalidate(savedTripMapsProvider);
+    }
     ref.read(sessionProvider.notifier).update((s) {
       final trips = [
         for (final t in s.trips)
@@ -897,9 +914,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ];
       return s.copyWith(trips: trips);
     });
+    if (!context.mounted) return;
     _toast(
       context,
-      'Signal plan saved. Offline maps aren\'t available yet, so the map still needs a connection.',
+      maps == null
+          ? 'Signal plan saved. Offline maps aren\'t available yet, so the map still needs a connection.'
+          : 'Route and map saved for offline',
       PhosphorIconsRegular.downloadSimple,
     );
   }
