@@ -102,10 +102,11 @@ String? phoneCountry() =>
 /// works, but the map has nothing to show for it yet.
 const signalDataCountries = {'IN'};
 
-/// True when the phone looks to be outside every country we have signal
-/// data for. Unknown country counts as covered (we don't nag on a guess).
+/// True when the SIM says the phone is outside every country we have signal
+/// data for. Only the SIM counts: lots of phones in India are set to
+/// English (US), so the language setting would cry wolf.
 bool outsideSignalData() {
-  final c = phoneCountry();
+  final c = detectedSim?.countryIso;
   return c != null && !signalDataCountries.contains(c);
 }
 
