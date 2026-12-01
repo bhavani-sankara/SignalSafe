@@ -12,7 +12,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre/maplibre.dart' as ml;
@@ -78,7 +80,15 @@ class MapMarker {
   final Alignment alignment;
 }
 
+/// MapLibre counts zoom on 512-pixel tiles, so its zoom 12 shows what
+/// Google Maps and OpenStreetMap call zoom 13. The app speaks the usual
+/// (256-pixel) zoom everywhere; only the MapLibre calls convert.
+const _mlZoomOffset = 1.0;
+
 /// Moves the map's camera. Create one per screen, hand it to [AppMap].
+///
+/// Zoom levels are the usual web-map ones (13 is a town, 16 a street), the
+/// same numbers the app used before MapLibre.
 class AppMapController {
   _Camera? _camera;
   LatLng? _lastCenter;
@@ -243,6 +253,8 @@ class _AppMapState extends ConsumerState<AppMap> {
   }
 
   Future<void> _loadSaved() async {
+    // Trip maps are files on a phone; the web build only reads online.
+    if (kIsWeb) return;
     final maps = ref.read(offlineMapsProvider);
     if (maps == null) return;
     try {
@@ -375,10 +387,10 @@ class _AppMapState extends ConsumerState<AppMap> {
         style: ml.MapStyle.json(styleJson),
         initCamera: ml.CameraUpdate.position(
           center: _geo(start),
-          zoom: c.zoom ?? widget.initialZoom,
+          zoom: (c.zoom ?? widget.initialZoom) - _mlZoomOffset,
           pitch: widget.initialPitch,
         ),
-        maxZoom: 19,
+        maxZoom: 19 - _mlZoomOffset,
         gestures: widget.interactive
             ? const ml.MapGestures()
             : const ml.MapGestures.none(),
@@ -393,7 +405,11 @@ class _AppMapState extends ConsumerState<AppMap> {
           : (e) => widget.onLongPress!(_latLng(e.point)),
       onCameraMoveStart: (e) {
         if (e.reason == ml.CameraChangeReason.gesture) {
-          (c._camera as _NativeCamera?)?._animating = false;
+          final camera = c._camera;
+          if (camera is _NativeCamera) {
+            camera._run++;
+            camera._animating = false;
+          }
           widget.onUserMove?.call();
         }
       },
@@ -510,7 +526,7 @@ class _NativeCamera implements _Camera {
   @override
   LatLng get center => _latLng(_pos.center);
   @override
-  double get zoom => _pos.zoom.toDouble();
+  double get zoom => _pos.zoom.toDouble() + _mlZoomOffset;
   @override
   double get bearing => _pos.bearing.toDouble();
   @override
@@ -518,25 +534,48 @@ class _NativeCamera implements _Camera {
   @override
   bool get isAnimating => _animating;
 
-  Future<void> _go(ml.CameraUpdate update, Duration duration, Curve curve) {
-    if (duration == Duration.zero) {
+  Future<void> _go(
+    ml.CameraUpdate update,
+    Duration duration,
+    Curve curve,
+  ) async {
+    final run = ++_run;
+    final fit = update is ml.CameraUpdateFit;
+    if (duration == Duration.zero && !(kIsWeb && fit)) {
       _animating = false;
       return map.moveCamera(update);
     }
-    final run = ++_run;
     _animating = true;
-    return map
-        .animateCamera(
+    try {
+      for (var attempt = 0; ; attempt++) {
+        final result = await map.animateCamera(
           update,
           animation: ml.CameraAnimation.ease(
-            duration: duration,
+            duration: duration == Duration.zero
+                ? const Duration(milliseconds: 1)
+                : duration,
             curve: curve is Cubic ? curve : Curves.easeInOutCubic,
           ),
-        )
-        .then((_) {}, onError: (_) {})
-        .whenComplete(() {
-          if (run == _run) _animating = false;
-        });
+        );
+        // On the web the map is a page element, and Flutter takes it off
+        // the page while another screen covers it (search, say). A fit asked
+        // for in that moment can't measure the map, so MapLibre drops it.
+        // Wait for the frame that shows the map again, then ask again.
+        if (!kIsWeb ||
+            !fit ||
+            result != ml.CameraAnimationResult.cancelled ||
+            run != _run ||
+            attempt >= 5) {
+          break;
+        }
+        await SchedulerBinding.instance.endOfFrame;
+        if (run != _run) break;
+      }
+    } on Object {
+      // A map that is going away can't move: nothing to do.
+    } finally {
+      if (run == _run) _animating = false;
+    }
   }
 
   @override
@@ -551,7 +590,7 @@ class _NativeCamera implements _Camera {
   }) => _go(
     ml.CameraUpdate.position(
       center: _geo(center),
-      zoom: zoom,
+      zoom: zoom - _mlZoomOffset,
       bearing: bearing,
       pitch: pitch,
       padding: padding,
@@ -572,7 +611,7 @@ class _NativeCamera implements _Camera {
     ml.CameraUpdate.points(
       [for (final p in points) _geo(p)],
       padding: padding,
-      maxZoom: maxZoom,
+      maxZoom: maxZoom - _mlZoomOffset,
       bearing: bearing ?? 0,
       pitch: pitch ?? 0,
     ),
@@ -582,6 +621,7 @@ class _NativeCamera implements _Camera {
 
   @override
   void stop() {
+    _run++;
     _animating = false;
     unawaited(map.stopCamera().catchError((_) {}));
   }

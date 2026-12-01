@@ -47,7 +47,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   bool _introDone = false;
   double _cameraProgress = -1;
 
-  static const _driveZoom = 15.2;
+  static const _driveZoom = 15.0;
 
   /// The driving view's 3D tilt, in degrees (MapLibre allows up to 60).
   static const _drivePitch = 52.0;
