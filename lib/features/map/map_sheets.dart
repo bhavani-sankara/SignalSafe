@@ -110,9 +110,14 @@ class ExploreBody extends StatelessWidget {
     required this.onPlace,
     required this.onReport,
     required this.onSeeCommunity,
+    this.networkKnown = true,
   });
 
   final Session session;
+
+  /// False while the app only shows a default network (no SIM read and
+  /// none picked), so suggestions say "my network".
+  final bool networkKnown;
   final ScrollController scroll;
   final ScrollPhysics physics;
   /// Opens Signal Check; null opens it empty, a string asks that question.
@@ -146,7 +151,11 @@ class ExploreBody extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: _PlanCard(session: session, onAsk: onAsk),
+          child: _PlanCard(
+            session: session,
+            networkKnown: networkKnown,
+            onAsk: onAsk,
+          ),
         ),
         const SheetSectionTitle('Help points nearby'),
         for (final p in help.take(3))
@@ -306,9 +315,14 @@ class ReadyCard extends StatelessWidget {
 /// "Make plans with Ask Maps", as ours: a tinted card with a title, stacked
 /// suggestion pills, and a cluster of round glyphs on the right.
 class _PlanCard extends StatelessWidget {
-  const _PlanCard({required this.session, required this.onAsk});
+  const _PlanCard({
+    required this.session,
+    required this.networkKnown,
+    required this.onAsk,
+  });
 
   final Session session;
+  final bool networkKnown;
   final void Function([String? question]) onAsk;
 
   @override
@@ -316,7 +330,10 @@ class _PlanCard extends StatelessWidget {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
     // A first-time user has no trip, so the ideas are about where they are.
-    final ideas = signalCheckIdeas(session).take(2).toList();
+    final ideas = signalCheckIdeas(
+      session,
+      networkKnown: networkKnown,
+    ).take(2).toList();
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
       decoration: BoxDecoration(
