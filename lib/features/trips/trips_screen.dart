@@ -391,7 +391,7 @@ class TripsScreen extends ConsumerWidget {
     WidgetRef ref,
     SavedTrip trip,
   ) async {
-    final name = await promptText(
+    final name = await showTextPrompt(
       context,
       title: 'Rename trip',
       initial: trip.name,

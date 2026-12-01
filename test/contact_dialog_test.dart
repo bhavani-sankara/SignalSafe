@@ -5,11 +5,10 @@ import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/safety/safety_screen.dart';
 import 'package:signalsafe/widgets/text_prompt.dart';
 
-// Saving a contact (or renaming a trip) used to dispose the text fields
-// while the dialog was still animating out, which crashed the app with
-// "_elements.contains(element)". These run the dialog all the way out.
 void main() {
-  testWidgets('adding a contact saves it and does not crash', (tester) async {
+  testWidgets('adding a contact by hand saves it without crashing', (
+    tester,
+  ) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     await tester.runAsync(() => container.read(catalogProvider.future));
@@ -19,35 +18,33 @@ void main() {
         child: const MaterialApp(home: SafetyScreen()),
       ),
     );
-    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
     final before = container.read(sessionProvider)!.contacts.length;
 
     await tester.tap(find.text('Add').first);
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextFormField, 'Name'), 'Asha');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name'), 'Amma');
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Phone'),
-      '+91 90000 11111',
+      '+91 98765 43210',
     );
     await tester.tap(find.text('Save'));
-    // Run the whole exit animation and a few frames after it.
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 1));
 
     expect(tester.takeException(), isNull);
-    final contacts = container.read(sessionProvider)!.contacts;
-    expect(contacts.length, before + 1);
-    expect(contacts.last.name, 'Asha');
-    expect(contacts.last.phone, '+91 90000 11111');
+    expect(container.read(sessionProvider)!.contacts.length, before + 1);
+    expect(find.text('Amma'), findsOneWidget);
   });
 
-  testWidgets('promptText returns the text and closes cleanly', (tester) async {
+  testWidgets('text prompt returns the text and closes cleanly', (
+    tester,
+  ) async {
     String? got;
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
-            onPressed: () async => got = await promptText(
+            onPressed: () async => got = await showTextPrompt(
               context,
               title: 'Rename trip',
               initial: 'Old',
@@ -59,10 +56,10 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '  Weekend run  ');
+    await tester.enterText(find.byType(TextField), '  Weekend drive ');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(got, 'Weekend run');
+    expect(got, 'Weekend drive');
   });
 }

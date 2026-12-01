@@ -1,45 +1,53 @@
+// A small dialog that asks for one line of text.
+//
+// The dialog owns its TextEditingController and throws it away only when
+// the dialog itself is gone. Disposing a controller right after
+// `await showDialog(...)` returns crashes the app, because the dialog is
+// still animating closed and still reading the controller.
+
 import 'package:flutter/material.dart';
 
-/// Asks for one line of text in a dialog. Returns the trimmed text, or null
-/// on Cancel or when it's left empty.
-///
-/// The dialog owns its text field, so the field is disposed only after the
-/// dialog has finished animating out. Disposing it from the caller right
-/// after `showDialog` returns crashes the app ("_elements.contains").
-Future<String?> promptText(
+/// Shows a one-field dialog and returns the trimmed text, or null if the
+/// person cancelled or left it empty.
+Future<String?> showTextPrompt(
   BuildContext context, {
   required String title,
   String initial = '',
   String? hint,
-  String action = 'Save',
+  String saveLabel = 'Save',
 }) async {
   final text = await showDialog<String>(
     context: context,
-    builder: (_) =>
-        _TextPrompt(title: title, initial: initial, hint: hint, action: action),
+    builder: (_) => TextPromptDialog(
+      title: title,
+      initial: initial,
+      hint: hint,
+      saveLabel: saveLabel,
+    ),
   );
   final trimmed = text?.trim();
   return trimmed == null || trimmed.isEmpty ? null : trimmed;
 }
 
-class _TextPrompt extends StatefulWidget {
-  const _TextPrompt({
+class TextPromptDialog extends StatefulWidget {
+  const TextPromptDialog({
+    super.key,
     required this.title,
-    required this.initial,
-    required this.hint,
-    required this.action,
+    this.initial = '',
+    this.hint,
+    this.saveLabel = 'Save',
   });
 
   final String title;
   final String initial;
   final String? hint;
-  final String action;
+  final String saveLabel;
 
   @override
-  State<_TextPrompt> createState() => _TextPromptState();
+  State<TextPromptDialog> createState() => _TextPromptDialogState();
 }
 
-class _TextPromptState extends State<_TextPrompt> {
+class _TextPromptDialogState extends State<TextPromptDialog> {
   late final _controller = TextEditingController(text: widget.initial);
 
   @override
@@ -48,6 +56,8 @@ class _TextPromptState extends State<_TextPrompt> {
     super.dispose();
   }
 
+  void _save() => Navigator.pop(context, _controller.text);
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -55,18 +65,16 @@ class _TextPromptState extends State<_TextPrompt> {
       content: TextField(
         controller: _controller,
         autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _save(),
         decoration: InputDecoration(hintText: widget.hint),
-        onSubmitted: (v) => Navigator.pop(context, v),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text),
-          child: Text(widget.action),
-        ),
+        FilledButton(onPressed: _save, child: Text(widget.saveLabel)),
       ],
     );
   }
