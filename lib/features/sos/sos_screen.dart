@@ -15,6 +15,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../backend/landmarks.dart';
+import '../../core/location.dart';
 import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
@@ -55,10 +56,33 @@ class _SosScreenState extends ConsumerState<SosScreen> {
 
   DateTime _now() => widget.now?.call() ?? DateTime.now();
 
+  // Back from Settings with location now allowed: try again by itself.
+  late final _life = AppLifecycleListener(
+    onResume: () {
+      if (_fix == null && !_locating && _noFix != null) unawaited(_locate());
+    },
+  );
+
   @override
   void initState() {
     super.initState();
+    _life; // start listening
     unawaited(_locate());
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openSettings() async {
+    final platform = ref.read(locationPlatformProvider);
+    if (_noFix == NoFixReason.servicesOff) {
+      await platform.openLocationSettings();
+    } else {
+      await platform.openAppSettings();
+    }
   }
 
   Future<void> _locate() async {
@@ -235,6 +259,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                         noFix: _noFix,
                         now: _now(),
                         onRetry: _locate,
+                        onSettings: _openSettings,
                       ),
                       if (_fix != null && _nearNow == null && _lookupFailed)
                         Padding(
@@ -355,6 +380,7 @@ class _LocationLine extends StatelessWidget {
     required this.noFix,
     required this.now,
     required this.onRetry,
+    required this.onSettings,
   });
 
   final bool locating;
@@ -362,6 +388,9 @@ class _LocationLine extends StatelessWidget {
   final NoFixReason? noFix;
   final DateTime now;
   final VoidCallback onRetry;
+
+  /// Opens the phone's settings when only Settings can fix it.
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -396,7 +425,11 @@ class _LocationLine extends StatelessWidget {
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
-        if (!locating && (fix == null || noFix != null))
+        if (!locating &&
+            (noFix == NoFixReason.deniedForever ||
+                noFix == NoFixReason.servicesOff))
+          TextButton(onPressed: onSettings, child: const Text('Settings'))
+        else if (!locating && (fix == null || noFix != null))
           TextButton(onPressed: onRetry, child: const Text('Try again')),
       ],
     );

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/backend/places_and_routes.dart';
+import 'package:signalsafe/core/location.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/map/live_routes.dart';
 import 'package:signalsafe/features/map/search_screen.dart';
@@ -139,7 +140,11 @@ void main() {
         };
       });
       final container = ProviderContainer(
-        overrides: [placesAndRoutesProvider.overrideWithValue(api)],
+        overrides: [
+          placesAndRoutesProvider.overrideWithValue(api),
+          // Location allowed, phone in Gachibowli.
+          locationPlatformProvider.overrideWithValue(_Here()),
+        ],
       );
       addTearDown(container.dispose);
       await tester.runAsync(() => container.read(catalogProvider.future));
@@ -213,4 +218,22 @@ void main() {
       );
     });
   });
+}
+
+class _Here implements LocationPlatform {
+  static const point = LatLng(17.4401, 78.3489);
+  @override
+  Future<bool> servicesOn() async => true;
+  @override
+  Future<LocationAccess> check() async => LocationAccess.granted;
+  @override
+  Future<LocationAccess> request() async => LocationAccess.granted;
+  @override
+  Future<LatLng?> lastKnown() async => point;
+  @override
+  Future<LatLng?> current({Duration timeLimit = Duration.zero}) async => point;
+  @override
+  Future<bool> openAppSettings() async => true;
+  @override
+  Future<bool> openLocationSettings() async => true;
 }

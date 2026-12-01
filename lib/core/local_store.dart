@@ -67,6 +67,13 @@ class LocalStore {
   static const _tourKey = 'tour.seen.v1';
   static String _tripsKey(String userId) => 'trips.v1.$userId';
 
+  // ── Small yes/no settings ─────────────────────────────────────────────────
+
+  bool flag(String key) => _kv.read(key) == 'true';
+
+  Future<void> setFlag(String key, bool value) =>
+      _kv.write(key, value ? 'true' : null);
+
   // ── Emergency contacts ────────────────────────────────────────────────────
 
   /// Null when nothing was ever saved (first launch).

@@ -8,7 +8,9 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../core/geo.dart';
+import '../../core/location.dart';
 import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
@@ -17,6 +19,7 @@ import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
+import '../../widgets/location_sheet.dart';
 import '../../widgets/map_motion.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
@@ -78,6 +81,41 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void initState() {
     super.initState();
     if (_mode == MapMode.directions) _reveal.value = 1;
+    unawaited(_firstLocationAsk());
+  }
+
+  /// The first time the map opens, say why we'd like location and offer
+  /// the system prompt. Once (Allow or Not now); after that only the things
+  /// that need it (My location, planning a route, SOS) ask again.
+  Future<void> _firstLocationAsk() async {
+    if (!ref.read(backendEnabledProvider)) return; // demo: fixed demo spot
+    final loc = ref.read(userLocationProvider.notifier);
+    final access = await loc.refresh();
+    if (access == LocationAccess.granted) return;
+    // Let the map settle on screen first so the sheet has context.
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (!mounted || ref.read(userLocationProvider).askedBefore) return;
+    await showLocationSheet(context);
+  }
+
+  /// My location: centre on the phone, asking for location if needed.
+  Future<void> _locate(Session session) async {
+    if (!ref.read(backendEnabledProvider)) {
+      _camera.moveTo(
+        session.here,
+        13,
+        duration: Motion.of(context, Motion.recenter),
+      );
+      return;
+    }
+    // Centre on what we know right away, then on the fresh fix.
+    final known = ref.read(userLocationProvider).fix;
+    if (known != null) {
+      _camera.moveTo(known, 15, duration: Motion.of(context, Motion.recenter));
+    }
+    final fix = await ensureLocation(context, ref, why: LocationWhy.locate);
+    if (!mounted || fix == null) return;
+    _camera.moveTo(fix, 15, duration: Motion.of(context, Motion.recenter));
   }
 
   @override
@@ -169,6 +207,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final session = ref.read(sessionProvider);
       if (session != null) _enterDirections(session);
     });
+    // The first fix of this run: fly there, unless a route is on screen.
+    ref.listen(userLocationProvider.select((l) => l.fix), (prev, fix) {
+      if (prev == null && fix != null && _mode == MapMode.explore) {
+        _camera.moveTo(fix, 13, duration: Motion.of(context, Motion.recenter));
+      }
+    });
     return SessionGate(
       builder: (context, session) {
         final directions = _mode == MapMode.directions;
@@ -183,11 +227,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 sheet: _sheet,
                 directions: directions,
                 onLayers: () => _layers(context),
-                onLocate: () => _camera.moveTo(
-                  session.here,
-                  13,
-                  duration: Motion.of(context, Motion.recenter),
-                ),
+                onLocate: () => _locate(session),
               ),
 
               SpringSheet(
@@ -443,6 +483,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
             builder: (context, _) =>
                 MarkerLayer(markers: _routeMarkers(context, session, pal)),
           ),
+        // Online, the blue dot means "the phone is here": without a fix
+        // there's nothing honest to show.
+        if (!ref.watch(backendEnabledProvider) ||
+            ref.watch(userLocationProvider.select((l) => l.fix != null)))
         MarkerLayer(
           markers: [
             Marker(

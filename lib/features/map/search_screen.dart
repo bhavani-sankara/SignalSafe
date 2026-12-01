@@ -8,11 +8,13 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
+import '../../core/location.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
+import '../../widgets/location_sheet.dart';
 import '../../widgets/session_gate.dart';
 import 'live_routes.dart';
 import 'map_widgets.dart';
@@ -95,6 +97,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// opens on the right roads; if that fails we stay here and say so.
   Future<void> _choose(Place place, bool origin) async {
     final online = ref.read(placesAndRoutesProvider) != null;
+    if (online && !origin && !await _haveStart()) return;
+    if (!mounted) return;
     if (online) {
       setState(() => _planning = place.id);
       try {
@@ -128,6 +132,78 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     });
     context.pop(place.id);
+  }
+
+  /// Routes start from "Your location" unless another start was picked.
+  /// Makes sure we know where that is, asking for location if needed.
+  /// False (with a note on screen) when we can't.
+  Future<bool> _haveStart() async {
+    final s = ref.read(sessionProvider);
+    if (s == null || s.origin.category != 'origin') return true;
+    if (ref.read(userLocationProvider).fix != null) return true;
+    final fix = await ensureLocation(context, ref, why: LocationWhy.route);
+    if (fix != null || !mounted) return fix != null;
+    final blocked =
+        ref.read(userLocationProvider).access == LocationAccess.blocked;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Routes start from your location. Allow location to plan one, '
+          'or open Directions and choose a start point.',
+        ),
+        action: blocked
+            ? SnackBarAction(
+                label: 'Settings',
+                onPressed: () =>
+                    ref.read(userLocationProvider.notifier).openSettings(),
+              )
+            : null,
+      ),
+    );
+    return false;
+  }
+
+  /// The "Your location" row when choosing a start: needs location, and
+  /// online the routes are fetched again from there.
+  Future<void> _startFromHere(Place origin) async {
+    final online = ref.read(placesAndRoutesProvider) != null;
+    if (online) {
+      final fix = await ensureLocation(context, ref, why: LocationWhy.route);
+      if (!mounted) return;
+      if (fix == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Couldn\'t find where you are. Choose a start point instead.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    ref
+        .read(sessionProvider.notifier)
+        .update((s) => s.copyWith(originId: origin.id));
+    final s = ref.read(sessionProvider);
+    if (online && s != null) {
+      setState(() => _planning = origin.id);
+      try {
+        await planLiveTrip(ref, destination: s.destination);
+      } on Object {
+        if (!mounted) return;
+        setState(() => _planning = null);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Couldn\'t get routes to ${s.destination.name}. Check your '
+              'internet and try again.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    if (mounted) context.pop(origin.id);
   }
 
   @override
@@ -251,15 +327,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                   tint: pal.beacon.withValues(alpha: 0.12),
                                   iconColor: pal.beacon,
                                   title: 'Your location',
-                                  onTap: () {
-                                    ref
-                                        .read(sessionProvider.notifier)
-                                        .update(
-                                          (s) =>
-                                              s.copyWith(originId: origin.id),
-                                        );
-                                    context.pop(origin.id);
-                                  },
+                                  onTap: () => _startFromHere(origin),
                                 ),
                               if (showRecents &&
                                   session.recents.isNotEmpty) ...[

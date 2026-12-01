@@ -224,7 +224,7 @@ void main() {
       expect(find.text('Text Meera'), findsOneWidget);
     });
 
-    testWidgets('no GPS: says why, offers a retry, text asks them to call', (
+    testWidgets('location off: says why, offers Settings, retries on return', (
       tester,
     ) async {
       final loc = FakeLocation(fail: NoFixReason.servicesOff);
@@ -246,6 +246,28 @@ void main() {
         contains('Location: not available. Please call me.'),
       );
 
+      // Only Settings can fix this, so that's what the button opens.
+      expect(find.text('Settings'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+
+      // They turn location on and come back: it tries again by itself.
+      loc
+        ..fail = null
+        ..fresh = SosFix(spot, accuracyM: 5, at: now);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Location ±5 m · just now'), findsOneWidget);
+    });
+
+    testWidgets('no fix in time: offers a retry', (tester) async {
+      final loc = FakeLocation(fail: NoFixReason.timedOut);
+      await open(tester, location: loc);
       loc
         ..fail = null
         ..fresh = SosFix(spot, accuracyM: 5, at: now);

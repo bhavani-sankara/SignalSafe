@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../backend/backend.dart' show backendEnabledProvider;
 import 'local_store.dart';
+import 'location.dart';
 import 'models.dart';
 
 final catalogProvider = FutureProvider<Catalog>((ref) async {
@@ -83,6 +84,10 @@ class Session {
   Place get origin => catalog.place(originId);
   Place get destination => catalog.place(destinationId);
   JourneyRoute get route => catalog.routeById(selectedRouteId);
+
+  /// This session with the phone at [fix]: the map centres there and the
+  /// trip's start ("Your location") moves there.
+  Session atGps(LatLng fix) => copyWith(catalog: catalog.atGps(fix));
 
   List<JourneyRoute> rankedRoutes() {
     final list = [...catalog.routes];
@@ -184,8 +189,29 @@ class SessionController extends Notifier<Session?> {
     // Contacts live on the phone (see local_store.dart), so they're there
     // with no signal and after signing out.
     final kept = ref.watch(localStoreProvider).contacts();
+    // With the live route service, trips start from the phone's real
+    // position. Demo mode keeps the demo start, because its bundled routes
+    // all begin there.
+    if (online) {
+      ref.listen(userLocationProvider.select((l) => l.fix), (_, fix) {
+        final cur = state;
+        if (fix != null && cur != null) state = cur.atGps(fix);
+      });
+    }
+    final fix = online ? ref.read(userLocationProvider).fix : null;
     return cat.maybeWhen(
-      data: (c) => Session(
+      data: (c) => _start(c, online, kept, fix),
+      orElse: () => null,
+    );
+  }
+
+  Session _start(
+    Catalog c,
+    bool online,
+    List<EmergencyContact>? kept,
+    LatLng? fix,
+  ) {
+    final s = Session(
         // Saved places come from your account when there's a backend.
         catalog: online ? c.withSavedPlaces(const []) : c,
         operatorFilter: 'all',
@@ -252,9 +278,8 @@ class SessionController extends Notifier<Session?> {
         userName: online ? '' : c.userName,
         queuedSos: false,
         deviated: false,
-      ),
-      orElse: () => null,
-    );
+      );
+    return fix == null ? s : s.atGps(fix);
   }
 
   void update(Session Function(Session s) fn) {
@@ -272,3 +297,35 @@ class SessionController extends Notifier<Session?> {
 final sessionProvider = NotifierProvider<SessionController, Session?>(
   SessionController.new,
 );
+
+extension GpsCatalog on Catalog {
+  /// The catalog with the phone at [fix]. The start-of-trip place (category
+  /// "origin") becomes "Your location" at that point, so every route
+  /// planned from it starts where the phone really is.
+  Catalog atGps(LatLng fix) => Catalog(
+    userName: userName,
+    userHandle: userHandle,
+    preferredOperator: preferredOperator,
+    currentLocation: fix,
+    places: [
+      for (final p in places)
+        if (p.category == 'origin')
+          Place(
+            id: p.id,
+            name: 'Your location',
+            category: 'origin',
+            point: fix,
+            subtitle: '',
+          )
+        else
+          p,
+    ],
+    towers: towers,
+    blackspots: blackspots,
+    routes: routes,
+    reports: reports,
+    alerts: alerts,
+    instructions: instructions,
+    savedPlaces: savedPlaces,
+  );
+}
