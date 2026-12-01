@@ -155,3 +155,77 @@ NotifyPrefs notifyFromMap(Map<String, bool> m) => NotifyPrefs(
   recovery: m['recovery'] ?? true,
   safety: m['safety'] ?? true,
 );
+
+// ── Reports waiting in the outbox ───────────────────────────────────────────
+
+Map<String, dynamic> reportToJson(SignalReport r) => {
+  'id': r.id,
+  'lat': r.point.latitude,
+  'lng': r.point.longitude,
+  'level': r.level,
+  'operator': r.operator,
+  'tech': r.tech,
+  'comment': r.comment,
+};
+
+SignalReport reportFromJson(Map<String, dynamic> j) => SignalReport(
+  id: j['id'] as String,
+  point: LatLng((j['lat'] as num).toDouble(), (j['lng'] as num).toDouble()),
+  level: j['level'] as String,
+  operator: j['operator'] as String,
+  tech: j['tech'] as String,
+  comment: j['comment'] as String? ?? '',
+  minutesAgo: 0,
+  agreement: 0.5,
+);
+
+// ── Saved places ────────────────────────────────────────────────────────────
+//
+// The app's screens still pick places from the catalog by id, so a saved
+// place from the database is matched to the nearest catalog place. When
+// search returns real places, this matching goes away.
+
+const _distance = Distance();
+
+/// The chip the screens show ({'id', 'label'}), or null when no catalog
+/// place is within 2 km.
+Map<String, String>? savedPlaceFromRow(SavedPlaceRow row, Catalog catalog) {
+  Place? best;
+  var bestM = 2000.0;
+  for (final p in catalog.places) {
+    final m = _distance(p.point, row.point);
+    if (m <= bestM) {
+      bestM = m;
+      best = p;
+    }
+  }
+  if (best == null) return null;
+  final label = switch (row.listType) {
+    'home' => 'Home · ${row.customName ?? best.name}',
+    'work' => 'Work · ${row.customName ?? best.name}',
+    _ => row.customName ?? best.name,
+  };
+  return {'id': best.id, 'label': label};
+}
+
+/// The other way: a chip from the screens → a row to save. "Home · …" and
+/// "Work · …" become Home and Work; anything else is a favourite.
+SavedPlaceRow? savedPlaceToRow(Map<String, String> chip, Catalog catalog) {
+  final place = catalog.places.where((p) => p.id == chip['id']).firstOrNull;
+  if (place == null) return null;
+  final label = chip['label'] ?? place.name;
+  final type = label.startsWith('Home')
+      ? 'home'
+      : label.startsWith('Work')
+      ? 'work'
+      : 'favourite';
+  final shown = type == 'favourite'
+      ? label
+      : (label.contains(' · ') ? label.split(' · ').last : place.name);
+  return SavedPlaceRow(
+    listType: type,
+    name: place.name,
+    point: place.point,
+    customName: shown == place.name ? null : shown,
+  );
+}

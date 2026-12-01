@@ -301,6 +301,22 @@ class Catalog {
 
   Place place(String id) => places.firstWhere((p) => p.id == id);
 
+  /// The same catalog with your own Home / Work / favourites.
+  Catalog withSavedPlaces(List<Map<String, String>> saved) => Catalog(
+        userName: userName,
+        userHandle: userHandle,
+        preferredOperator: preferredOperator,
+        currentLocation: currentLocation,
+        places: places,
+        towers: towers,
+        blackspots: blackspots,
+        routes: routes,
+        reports: reports,
+        alerts: alerts,
+        instructions: instructions,
+        savedPlaces: saved,
+      );
+
   JourneyRoute routeById(String id) =>
       routes.firstWhere((r) => r.id == id, orElse: () => routes.first);
 }

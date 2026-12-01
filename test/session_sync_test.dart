@@ -11,6 +11,7 @@ import 'package:signalsafe/backend/account.dart';
 import 'package:signalsafe/backend/backend.dart';
 import 'package:signalsafe/backend/mappers.dart';
 import 'package:signalsafe/backend/sync.dart';
+import 'package:signalsafe/core/local_store.dart';
 import 'package:signalsafe/core/models.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
@@ -21,12 +22,45 @@ String _uuid() =>
 
 final log = <String>[];
 
+/// Flip on to make every fake repository act like there's no signal.
+var offline = false;
+void _net() {
+  if (offline) throw const SocketException('Network is unreachable');
+}
+
+class FakePlaces implements SavedPlacesRepository {
+  final rows = <SavedPlaceRow>[];
+  @override
+  Future<List<SavedPlaceRow>> all() async => [...rows];
+  @override
+  Future<SavedPlaceRow> add(SavedPlaceRow p) async {
+    log.add('place.add ${p.listType} ${p.name}');
+    return SavedPlaceRow(
+      id: _uuid(),
+      listType: p.listType,
+      name: p.name,
+      point: p.point,
+      customName: p.customName,
+    );
+  }
+
+  @override
+  Future<void> remove(String id) async => log.add('place.remove $id');
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class FakeContacts implements ContactsRepository {
   final rows = <ContactRow>[];
   @override
-  Future<List<ContactRow>> all() async => [...rows];
+  Future<List<ContactRow>> all() async {
+    _net();
+    return [...rows];
+  }
+
   @override
   Future<ContactRow> add(ContactRow c) async {
+    _net();
     log.add('contact.add ${c.name}');
     final row = ContactRow(
       id: _uuid(),
@@ -42,7 +76,10 @@ class FakeContacts implements ContactsRepository {
   Future<void> update(ContactRow c) async =>
       log.add('contact.update ${c.id} ${c.name}');
   @override
-  Future<void> remove(String id) async => log.add('contact.remove $id');
+  Future<void> remove(String id) async {
+    _net();
+    log.add('contact.remove $id');
+  }
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -132,6 +169,7 @@ class FakeCommunity implements CommunityRepository {
     required String tech,
     String comment = '',
   }) async {
+    _net();
     log.add('report.post $level');
     rows.add(
       ReportRow(
@@ -167,6 +205,8 @@ void main() {
   late FakeContacts contacts;
   late FakeTrips trips;
   late FakeCommunity community;
+  late FakePlaces places;
+  late MemoryKeyValue phone;
   late ProviderContainer c;
 
   setUpAll(() {
@@ -174,24 +214,31 @@ void main() {
     catalog = Catalog.fromJson(jsonDecode(raw) as Map<String, dynamic>);
   });
 
+  ProviderContainer makeContainer() => ProviderContainer(
+    overrides: [
+      backendEnabledProvider.overrideWithValue(true),
+      catalogProvider.overrideWith((ref) async => catalog),
+      accountProvider.overrideWith((ref) => auth.stream),
+      contactsRepositoryProvider.overrideWithValue(contacts),
+      tripsRepositoryProvider.overrideWithValue(trips),
+      recentSearchesRepositoryProvider.overrideWithValue(FakeRecents()),
+      profileRepositoryProvider.overrideWithValue(FakeProfile()),
+      communityRepositoryProvider.overrideWithValue(community),
+      savedPlacesRepositoryProvider.overrideWithValue(places),
+      localStoreProvider.overrideWithValue(LocalStore(phone)),
+    ],
+  );
+
   setUp(() async {
     log.clear();
+    offline = false;
+    places = FakePlaces();
+    phone = MemoryKeyValue();
     auth = StreamController<Account?>();
     contacts = FakeContacts();
     trips = FakeTrips();
     community = FakeCommunity();
-    c = ProviderContainer(
-      overrides: [
-        backendEnabledProvider.overrideWithValue(true),
-        catalogProvider.overrideWith((ref) async => catalog),
-        accountProvider.overrideWith((ref) => auth.stream),
-        contactsRepositoryProvider.overrideWithValue(contacts),
-        tripsRepositoryProvider.overrideWithValue(trips),
-        recentSearchesRepositoryProvider.overrideWithValue(FakeRecents()),
-        profileRepositoryProvider.overrideWithValue(FakeProfile()),
-        communityRepositoryProvider.overrideWithValue(community),
-      ],
-    );
+    c = makeContainer();
     c.listen(sessionProvider, (_, _) {});
     c.listen(currentAccountProvider, (_, _) {});
     await c.read(catalogProvider.future);
@@ -359,7 +406,7 @@ void main() {
     expect(log, contains('vote ${posted.id} outdated'));
   });
 
-  test('signing out clears personal data from the phone', () async {
+  test('signing out clears your account data but keeps contacts', () async {
     final sync = await signIn();
     change(
       (s) => s.copyWith(
@@ -371,8 +418,128 @@ void main() {
     await settle(sync);
     auth.add(null);
     await settle(sync);
-    expect(session().contacts, isEmpty);
     expect(session().userName, '');
+    expect(session().trips, isEmpty);
+    // SOS still has someone to call, as a phone-only contact again.
+    expect(session().contacts.single.name, 'Amma');
+    expect(isServerId(session().contacts.single.id), isFalse);
+
+    // Signing back in doesn't add Amma a second time.
+    log.clear();
+    auth.add(const Account(id: 'u1', email: 'r@example.com'));
+    await settle(sync);
+    expect(log.where((l) => l.startsWith('contact.add')), isEmpty);
+    expect(session().contacts.single.name, 'Amma');
+  });
+
+  test('contacts are kept on the phone across restarts', () async {
+    change(
+      (s) => s.copyWith(
+        contacts: [
+          EmergencyContact(id: 'c1', name: 'Amma', phone: '112', preferred: true),
+        ],
+      ),
+    );
+    c.dispose();
+    c = makeContainer();
+    c.listen(sessionProvider, (_, _) {});
+    await c.read(catalogProvider.future);
+    expect(session().contacts.single.name, 'Amma');
+  });
+
+  test('a report made with no signal waits, then posts itself', () async {
+    final sync = await signIn();
+    offline = true;
+    change(
+      (s) => s.copyWith(
+        reports: [
+          SignalReport(
+            id: 'r1',
+            point: s.here,
+            level: 'none',
+            operator: 'jio',
+            tech: '4G',
+            comment: 'dead zone',
+            minutesAgo: 0,
+            agreement: 0.5,
+          ),
+          ...s.reports,
+        ],
+      ),
+    );
+    await settle(sync);
+    expect(log, isNot(contains('report.post none')));
+    expect(session().reports.single.id, 'r1'); // still on the map, waiting
+    expect(LocalStore(phone).outbox().single['op'], 'report');
+
+    offline = false;
+    sync.retryNow();
+    await settle(sync);
+    expect(log, contains('report.post none'));
+    expect(LocalStore(phone).outbox(), isEmpty);
+    expect(isServerId(session().reports.single.id), isTrue);
+  });
+
+  test('a contact deleted offline is deleted on the server later', () async {
+    contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+    final sync = await signIn();
+    final id = session().contacts.single.id;
+    offline = true;
+    change((s) => s.copyWith(contacts: const []));
+    await settle(sync);
+    expect(LocalStore(phone).outbox().single['op'], 'contact.remove');
+
+    offline = false;
+    sync.retryNow();
+    await settle(sync);
+    expect(log, contains('contact.remove $id'));
+    expect(LocalStore(phone).outbox(), isEmpty);
+  });
+
+  test('no signal at sign-in shows your saved trips from last time', () async {
+    final trip = SavedTrip(
+      id: '00000000-0000-4000-8000-00000000aaaa',
+      name: 'Weekend',
+      routeId: 'nh765',
+      originId: 'gachibowli',
+      destinationId: 'srisailam',
+      offlinePrepared: true,
+      kind: 'saved',
+    );
+    await LocalStore(phone).saveTrips('u1', [trip]);
+    offline = true;
+    final sync = await signIn();
+    expect(session().trips.single.name, 'Weekend');
+
+    offline = false;
+    sync.retryNow();
+    await settle(sync);
+    expect(session().userName, 'Rehaan'); // loaded once signal came back
+  });
+
+  test('saved places come from your account', () async {
+    final home = catalog.places.firstWhere((p) => p.id == 'gachibowli');
+    places.rows.add(
+      SavedPlaceRow(id: _uuid(), listType: 'home', name: 'Home', point: home.point),
+    );
+    // Before signing in: none of the demo person's places.
+    expect(session().catalog.savedPlaces, isEmpty);
+    final sync = await signIn();
+    expect(session().catalog.savedPlaces, [
+      {'id': 'gachibowli', 'label': 'Home · ${home.name}'},
+    ]);
+
+    final temple = catalog.places.firstWhere((p) => p.id == 'srisailam');
+    change(
+      (s) => s.copyWith(
+        catalog: s.catalog.withSavedPlaces([
+          ...s.catalog.savedPlaces,
+          {'id': temple.id, 'label': temple.name},
+        ]),
+      ),
+    );
+    await settle(sync);
+    expect(log, contains('place.add favourite ${temple.name}'));
   });
 
   test('contacts added while signed out are kept when you sign in', () async {

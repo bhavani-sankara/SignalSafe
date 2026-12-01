@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../backend/backend.dart' show backendEnabledProvider;
+import 'local_store.dart';
 import 'models.dart';
 
 final catalogProvider = FutureProvider<Catalog>((ref) async {
@@ -103,6 +104,7 @@ class Session {
   }
 
   Session copyWith({
+    Catalog? catalog,
     String? operatorFilter,
     bool? overlayOn,
     bool? communityLayerOn,
@@ -131,7 +133,7 @@ class Session {
     bool? deviated,
   }) {
     return Session(
-      catalog: catalog,
+      catalog: catalog ?? this.catalog,
       operatorFilter: operatorFilter ?? this.operatorFilter,
       overlayOn: overlayOn ?? this.overlayOn,
       communityLayerOn: communityLayerOn ?? this.communityLayerOn,
@@ -169,9 +171,13 @@ class SessionController extends Notifier<Session?> {
     // With a real backend, personal data comes from your account (see
     // backend/sync.dart), so start empty instead of with demo people.
     final online = ref.watch(backendEnabledProvider);
+    // Contacts live on the phone (see local_store.dart), so they're there
+    // with no signal and after signing out.
+    final kept = ref.watch(localStoreProvider).contacts();
     return cat.maybeWhen(
       data: (c) => Session(
-        catalog: c,
+        // Saved places come from your account when there's a backend.
+        catalog: online ? c.withSavedPlaces(const []) : c,
         operatorFilter: 'all',
         overlayOn: true,
         communityLayerOn: true,
@@ -183,7 +189,7 @@ class SessionController extends Notifier<Session?> {
         avoidLongBlackspots: true,
         stayNearServices: false,
         preferredOperator: c.preferredOperator,
-        contacts: online
+        contacts: kept ?? (online
             ? const []
             : [
           EmergencyContact(
@@ -198,7 +204,7 @@ class SessionController extends Notifier<Session?> {
             phone: '+91 99088 45512',
             preferred: false,
           ),
-        ],
+        ]),
         trips: online
             ? const []
             : [
@@ -244,7 +250,12 @@ class SessionController extends Notifier<Session?> {
   void update(Session Function(Session s) fn) {
     final cur = state;
     if (cur == null) return;
-    state = fn(cur);
+    final next = fn(cur);
+    state = next;
+    // Keep the phone's copy of emergency contacts up to date.
+    if (!identical(next.contacts, cur.contacts)) {
+      ref.read(localStoreProvider).saveContacts(next.contacts);
+    }
   }
 }
 
