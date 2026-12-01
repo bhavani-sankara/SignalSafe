@@ -109,12 +109,33 @@ screens didn't need rewriting:
 
 Email sign-up works without either step; new accounts get a confirmation email first.
 
+## Server functions: routes and place search
+
+Two Edge Functions live in `supabase/functions/`. The app calls them through
+`lib/backend/places_and_routes.dart`.
+
+| Function | What it does | Needs |
+| --- | --- | --- |
+| `search` | Type-as-you-go place suggestions from Photon (OpenStreetMap). Works in any country; results near you rank first. | Nothing. Optional `PHOTON_URL` for a self-hosted Photon later. |
+| `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [openrouteservice.org](https://openrouteservice.org/dev/#/signup) |
+
+Keys stay on the server, never in the app. To deploy (from the repo folder):
+
+```sh
+npx supabase secrets set ORS_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
+npx supabase functions deploy route search --project-ref qklgdscmtmfbgcfstyha
+```
+
+Both functions take signed-out calls too (`verify_jwt = false` in `config.toml`) and limit how
+often one address can call them. Test the pure helpers with
+`node --experimental-strip-types tool/test_functions.mjs`.
+
 ## Not built yet
 
 - **Saved places** (Home/Work) on Profile still come from the demo catalog.
-- **Routing:** an Edge Function for OpenRouteService. Its signal scoring waits for the team's
-  decision.
-- **Search:** Photon geocoding on the OSM extract.
+- **Routes and search on screen:** the functions and the client are ready; the map and search
+  screens switch over after the screen cleanup. Colouring routes by signal waits for the
+  team's decision.
 - **Base map tiles:** PMTiles built from the OSM south extract, for offline maps.
 - **Offline outbox:** a local Drift database that queues reports and saves until signal returns.
 - **Push notifications:** Firebase Cloud Messaging.
