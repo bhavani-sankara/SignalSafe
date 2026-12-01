@@ -283,6 +283,24 @@ select pg_temp.check(
   'falls back to the nearest village');
 select pg_temp.check(
   not exists (select 1 from public.describe_location(10.0, 10.0)), 'nothing nearby → no row');
+-- Offline pack for the Srisailam road: help, landmarks near the road, the
+-- far village left out (it's 30 km off), all in driving order.
+select pg_temp.check(
+  (select jsonb_array_length(public.offline_pack(
+     '[[78.3489, 17.4401], [78.60, 16.50], [78.8687, 16.0733]]'::jsonb) -> 'help')) >= 3,
+  'offline pack has help points along the road');
+select pg_temp.check(
+  (select public.offline_pack('[[78.3489, 17.4401], [78.60, 16.50], [78.8687, 16.0733]]'::jsonb)
+     -> 'landmarks' -> 0 ->> 0) = 'Sri Bhramaramba temple',
+  'offline pack lists the best-known landmark first');
+select pg_temp.check(
+  not (public.offline_pack('[[78.3489, 17.4401], [78.60, 16.50], [78.8687, 16.0733]]'::jsonb)
+       -> 'landmarks')::text like '%Dornala%',
+  'far-off places stay out of the pack');
+select pg_temp.check(
+  (select bool_and(true) from jsonb_array_elements(public.offline_pack(
+     '[[78.3489, 17.4401], [78.8687, 16.0733]]'::jsonb) -> 'reports')) is not false,
+  'reports come as a list');
 reset role;
 delete from public.pois where id in ('t_temple', 't_shop', 't_village');
 
