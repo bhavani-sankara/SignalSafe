@@ -228,6 +228,66 @@ select pg_temp.expect_error(
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Signal coverage v1 (one candidate approach)
+-- ---------------------------------------------------------------------------
+
+select pg_temp.check(public.network_family('405-857') = 'jio', 'Jio code maps to jio');
+select pg_temp.check(public.network_family('404-45') = 'airtel', 'Airtel code maps to airtel');
+select pg_temp.check(public.network_family('234-15') = '234-15', 'unknown codes are their own family');
+select pg_temp.check(public.score_level(public.dbm_score(-80, '4G')) = 'good', '-80 dBm 4G is good');
+select pg_temp.check(public.score_level(public.dbm_score(-118, '4G')) = 'none', '-118 dBm 4G is none');
+
+-- A Jio tower in the middle of nowhere (imports run as the service role).
+insert into public.towers (radio, operator, area, cell, location, range_m)
+values ('LTE', '405-857', 1, 1,
+  extensions.st_setsrid(extensions.st_makepoint(78.30, 15.20), 4326)::extensions.geography, 3000);
+
+set role anon;
+select pg_temp.expect_error($$insert into public.towers (radio, operator, area, cell, location)
+  values ('LTE', '405-857', 1, 2, extensions.st_makepoint(78, 15)::extensions.geography)$$, '42501');
+select pg_temp.expect_error($$select public.rebuild_coverage(78.2, 15.1, 78.4, 15.3)$$, '42501');
+select pg_temp.expect_error($$insert into public.signal_samples (location, operator, tech, dbm)
+  values (extensions.st_makepoint(78.3, 15.2)::extensions.geography, '405-857', '4G', -90)$$, '42501');
+select pg_temp.check((select count(*) from public.towers) = 1, 'towers are public');
+reset role;
+
+select pg_temp.check(public.rebuild_coverage(78.25, 15.15, 78.35, 15.25) > 0, 'rebuild writes squares');
+
+set role anon;
+select pg_temp.check(
+  (select level from public.coverage_along('[[15.20, 78.30], [15.40, 78.30]]'::jsonb)
+   where idx = 0 and family = 'jio') = 'good',
+  'right by the tower: good Jio');
+select pg_temp.check(
+  not exists (select 1 from public.coverage_along('[[15.20, 78.30], [15.40, 78.30]]'::jsonb) where idx = 1),
+  'no data is unknown, not "none"');
+reset role;
+
+-- Alice's phone keeps reading almost nothing by that tower (a hill?).
+set role authenticated;
+select pg_temp.as_user('aaaaaaaa-0000-4000-8000-000000000001');
+insert into public.signal_samples (location, operator, tech, dbm)
+select extensions.st_setsrid(extensions.st_makepoint(78.30, 15.20), 4326)::extensions.geography,
+  '405-857', '4G', -120
+from generate_series(1, 12);
+select pg_temp.check((select count(*) from public.signal_samples) = 0, 'readings can''t be read back');
+select pg_temp.expect_error($$insert into public.signal_samples (location, operator, tech, dbm, user_id)
+  values (extensions.st_makepoint(78.3, 15.2)::extensions.geography, '405-857', '4G', -90,
+  'bbbbbbbb-0000-4000-8000-000000000002')$$, '42501');
+reset role;
+
+select public.rebuild_coverage(78.25, 15.15, 78.35, 15.25);
+select pg_temp.check(
+  (select level from public.coverage_along('[[15.20, 78.30]]'::jsonb) where family = 'jio') in ('none', 'weak'),
+  'real readings outweigh the tower guess');
+select pg_temp.check(
+  (select confidence from public.coverage_cells
+   where cell = extensions.st_geohash(extensions.st_setsrid(extensions.st_makepoint(78.30, 15.20), 4326), 6)
+     and family = 'jio') > 0.8,
+  'many readings mean high confidence');
+select pg_temp.expect_error($$select public.rebuild_coverage(70, 10, 80, 20)$$, 'P0001');
+
+-- ---------------------------------------------------------------------------
 -- Help points
 -- ---------------------------------------------------------------------------
 
