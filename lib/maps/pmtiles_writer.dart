@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 /// Writes a PMTiles v3 file: many map tiles packed into one file with an
 /// index at the front, so any single tile can be found without unpacking the
 /// rest. It's the same format as the world map on the server, which means the
@@ -28,6 +30,7 @@ class PmTilesWriter {
   final _tiles = <int, _Stored>{};
   final _byHash = <(int, int), _Stored>{};
   int _end = 0;
+  int _contents = 0;
   bool _done = false;
 
   /// How many distinct tile ids have been added.
@@ -38,15 +41,32 @@ class PmTilesWriter {
   Future<void> add(int tileId, List<int> bytes) async {
     if (_done) throw StateError('PmTilesWriter is already finished');
     if (_tiles.containsKey(tileId) || bytes.isEmpty) return;
-    final key = (_fnv1a(bytes), bytes.length);
+    final key = (fnv1a32(bytes), bytes.length);
     var stored = _byHash[key];
+    // A 32-bit hash can collide, so a match only counts if the bytes match.
+    if (stored != null && !await _sameBytes(stored, bytes)) {
+      stored = null;
+    }
     if (stored == null) {
+      await _raf.setPosition(_end);
       await _raf.writeFrom(bytes);
-      stored = _Stored(_end, bytes.length, _byHash.length);
+      stored = _Stored(_end, bytes.length, _contents++);
       _end += bytes.length;
-      _byHash[key] = stored;
+      _byHash.putIfAbsent(key, () => stored!);
     }
     _tiles[tileId] = stored;
+  }
+
+  /// Whether [stored] holds exactly [bytes]. Reads it back from scratch;
+  /// only called on a hash match, which is almost always a real duplicate.
+  Future<bool> _sameBytes(_Stored stored, List<int> bytes) async {
+    await _raf.setPosition(stored.offset);
+    final had = await _raf.read(stored.length);
+    if (had.length != bytes.length) return false;
+    for (var i = 0; i < had.length; i++) {
+      if (had[i] != (bytes[i] & 0xff)) return false;
+    }
+    return true;
   }
 
   /// Writes the finished archive to [out] and deletes the scratch file.
@@ -257,12 +277,18 @@ List<int> _serialize(List<_Entry> entries) {
   return out.takeBytes();
 }
 
-/// 64-bit FNV-1a, enough to spot identical tiles cheaply.
-int _fnv1a(List<int> bytes) {
-  var h = 0xcbf29ce484222325;
+/// 32-bit FNV-1a, to spot identical tiles cheaply.
+///
+/// 32-bit on purpose: the app also compiles for the web, where ints are
+/// JavaScript numbers. A 64-bit constant doesn't compile there and 64-bit
+/// multiplication loses bits. The prime is split as 2^24 + 0x193 so every
+/// step stays well under 2^53 and gives the same result on every platform.
+@visibleForTesting
+int fnv1a32(List<int> bytes) {
+  var h = 0x811c9dc5;
   for (final b in bytes) {
-    h ^= b;
-    h *= 0x100000001b3;
+    h ^= b & 0xff;
+    h = (h * 0x193 + ((h << 24) & 0xffffffff)) & 0xffffffff;
   }
   return h;
 }
