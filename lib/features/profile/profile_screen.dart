@@ -13,6 +13,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/text_prompt.dart';
 import '../../widgets/staged_sheet.dart';
 
 /// Keep in step with `version:` in pubspec.yaml.
@@ -335,32 +336,16 @@ class ProfileScreen extends ConsumerWidget {
         !context.mounted) {
       return;
     }
-    final controller = TextEditingController(text: current);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Your name'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'Enter your name'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final name = await showTextPrompt(
+      context,
+      title: 'Your name',
+      initial: current,
+      hint: 'Enter your name',
     );
-    if (ok != true || controller.text.trim().isEmpty) return;
+    if (name == null) return;
     ref
         .read(sessionProvider.notifier)
-        .update((s) => s.copyWith(userName: controller.text.trim()));
+        .update((s) => s.copyWith(userName: name));
   }
 }
 
