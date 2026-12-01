@@ -16,8 +16,9 @@ Sources (downloaded each run, their sha256 recorded in the output):
   * tool/regions/overrides.json: small hand-checked corrections, each with a
     source.
 
---towers takes a CSV of `mcc,mnc,towers` (for example counted from an
-OpenCellID export) and ranks each country's networks by real towers. Without
+--towers takes tool/regions/towers.csv (tool/count_towers.py counts it from
+an OpenCellID export, CC BY-SA 4.0) and ranks each country's networks by
+their 4G/5G towers. Without
 it, networks are ranked by how many 4G/5G codes they hold, which is a rough
 stand-in.
 """
@@ -64,6 +65,15 @@ def fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={'User-Agent': 'build-regions'})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read()
+
+
+def _num_code(mcc: str, mnc: str) -> tuple[int, int]:
+    """OpenCellID writes MNC 02 as 2; the MCC-MNC list writes 02. A code
+    that isn't numeric (a few list entries are '?') matches nothing."""
+    try:
+        return int(mcc), int(mnc)
+    except ValueError:
+        return -1, -1
 
 
 def sha(b: bytes) -> str:
@@ -128,7 +138,7 @@ def build_networks(rows, towers, overrides):
             bands = max(len([x for x in b.split('/') if x.strip()]) for _, _, b in codes)
             has5g = any(re.search(r'5G|\bNR\b', b) for _, _, b in codes)
             score = (
-                sum(towers.get(c, 0) for c, _, _ in codes)
+                sum(towers.get(_num_code(*c.split('-')), 0) for c, _, _ in codes)
                 if towers
                 else (100 if has5g else 0) + bands
             )
@@ -241,7 +251,7 @@ def main() -> int:
     if args.towers:
         with open(args.towers, newline='') as f:
             for row in csv.DictReader(f):
-                towers[f"{row['mcc']}-{row['mnc'].zfill(2)}"] = int(row['towers'])
+                towers[_num_code(row['mcc'], row['mnc'])] = int(row['towers'])
 
     nets = build_networks(json.loads(mccmnc), towers, overrides)
     emergency = build_emergency(short, sos, overrides)
@@ -262,6 +272,11 @@ def main() -> int:
             'networks': {'url': MCCMNC_URL, 'sha256': sha(mccmnc), 'license': 'MIT'},
             'emergency': {'url': SHORT_URL, 'sha256': sha(short), 'license': 'Apache-2.0'},
             'emergency_labels': {'url': SOS_URL, 'sha256': sha(sos_tgz), 'license': 'MIT'},
+            **(
+                {'ranking': {'url': 'https://opencellid.org', 'license': 'CC-BY-SA-4.0'}}
+                if towers
+                else {}
+            ),
         },
         'countries': countries,
     }
