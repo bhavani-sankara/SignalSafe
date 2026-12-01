@@ -100,7 +100,11 @@ void main() {
     tester,
   ) async {
     final container = await _pumpMap(tester);
-    // Open the sheet, then ask Signal Check for the trip.
+    // Pick a destination (as search would), then ask Signal Check about it.
+    container
+        .read(sessionProvider.notifier)
+        .update((s) => s.copyWith(destinationId: 'srisailam'));
+    await tester.pump();
     await tester.fling(
       find.text('Check a route before you go'),
       const Offset(0, -300),
@@ -108,7 +112,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
-    await tester.tap(find.textContaining('to Srisailam?'));
+    await tester.tap(find.textContaining('way to Srisailam?'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pump(const Duration(milliseconds: 800));
@@ -154,11 +158,13 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 700));
-    expect(find.text('Gachibowli to Srisailam?'), findsOneWidget);
-    expect(find.text('Signal right here'), findsNothing);
+    // First run: no trip yet, so the ideas are about where you are and
+    // never the bundled demo trip.
+    expect(find.text('How\'s my signal right here?'), findsOneWidget);
+    expect(find.textContaining('Srisailam'), findsNothing);
     expect(find.text('Your trip'), findsNothing);
     await tester.fling(
-      find.text('Gachibowli to Srisailam?'),
+      find.text('How\'s my signal right here?'),
       const Offset(0, -300),
       1500,
     );

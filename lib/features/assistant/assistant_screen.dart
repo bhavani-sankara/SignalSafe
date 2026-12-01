@@ -162,6 +162,27 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 }
 
+/// Suggested questions, most useful first. With no trip planned (a
+/// first-time user) they're about where you are; once you've picked a
+/// destination they're about that trip.
+List<String> signalCheckIdeas(Session s) {
+  final op = operatorLabel(s.preferredOperator);
+  if (!s.hasTrip) {
+    return [
+      'How\'s my signal right here?',
+      'Where does $op drop near me?',
+      'Which network is best around here?',
+      'Nearest hospital',
+    ];
+  }
+  return [
+    'Signal on the way to ${s.destination.name}?',
+    'Where does $op drop on the way?',
+    'Which network is best for this trip?',
+    'Nearest hospital',
+  ];
+}
+
 // ---------------------------------------------------------------------------
 // Demo brain: plain keyword matching over the session's data.
 // ---------------------------------------------------------------------------
@@ -184,8 +205,40 @@ _Message _answer(Session s, String question) {
 
   bool has(List<String> words) => words.any(q.contains);
 
+  final noTrip = _Message.bot(
+    'You haven\'t picked a trip yet. Search for where you\'re going and '
+    'I\'ll tell you where $opName drops on the way and which network '
+    'holds up best.',
+  );
+
   // Where does a network drop?
   if (has(['drop', 'dead', 'weak', 'lose', 'no signal', 'blackspot'])) {
+    if (!s.hasTrip) {
+      final zones =
+          s.catalog.places.where((p) => p.category == 'blackspot').toList()
+            ..sort(
+              (a, b) => distance(s.here, a.point)
+                  .compareTo(distance(s.here, b.point)),
+            );
+      final close = zones
+          .where((p) => distance(s.here, p.point) < 50000)
+          .take(3)
+          .toList();
+      if (close.isEmpty) {
+        return _Message.bot(
+          'I don\'t know of any dead zones near you. Search for a place to '
+          'see where $opName drops on the way there.',
+        );
+      }
+      final lines = [
+        for (final p in close)
+          '• ${p.name}, ${(distance(s.here, p.point) / 1000).round()} km away',
+      ];
+      return _Message.bot(
+        'Known weak or no-signal areas closest to you:\n${lines.join('\n')}'
+        '\n\nSearch for a place to check $opName along a route.',
+      );
+    }
     final bad = route.segments
         .where((x) => x.levelFor(op) == 'weak' || x.levelFor(op) == 'none')
         .toList();
@@ -216,6 +269,29 @@ _Message _answer(Session s, String question) {
 
   // Which network is best?
   if (has(['best', 'which network', 'which sim', 'compare'])) {
+    if (!s.hasTrip) {
+      final counts = {
+        for (final o in currentRegion().operatorIds)
+          o: s.catalog.towers
+              .where(
+                (t) => t.operator == o && distance(s.here, t.point) < 10000,
+              )
+              .length,
+      };
+      final ranked = counts.keys.toList()
+        ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+      if (counts[ranked.first] == 0) return noTrip;
+      final lines = [
+        for (final o in ranked)
+          '• ${operatorLabel(o)}: ${counts[o]} '
+              '${counts[o] == 1 ? 'tower' : 'towers'} within 10 km',
+      ];
+      return _Message.bot(
+        'Around you, ${operatorLabel(ranked.first)} has the most towers '
+        'close by:\n${lines.join('\n')}\n\nFor a trip, search for where '
+        'you\'re going and I\'ll compare networks along the road.',
+      );
+    }
     final ranked = [...currentRegion().operatorIds]
       ..sort(
         (a, b) => (route.stats[b]?['good'] ?? 0).compareTo(
@@ -274,14 +350,15 @@ _Message _answer(Session s, String question) {
     return _Message.bot('Nearest towers:\n${lines.join('\n')}');
   }
 
-  // A trip question ("Gachibowli to Srisailam?", "how long", "route").
-  if (has([' to ', 'route', 'trip', 'drive', 'how long', 'srisailam'])) {
+  // A trip question ("Signal on the way to X?", "how long", "route").
+  if (has([' to ', 'route', 'trip', 'drive', 'how long', 'way'])) {
+    if (!s.hasTrip) return noTrip;
     final low = lowSignalMinutes(route, op);
     return _Message.bot(
       '$from to $to is ${formatDuration(route.durationMin)} '
       '(${route.distanceKm.round()} km) on the best-signal route. '
       '$opName is ${route.stats[op]?['good'] ?? 0}% strong along it'
-      '${low > 0 ? ', with about $low min of weak or no signal in the forest stretch' : ''}.',
+      '${low > 0 ? ', with about $low min of weak or no signal' : ''}.',
       action: ('Show the route', assistantShowRoute),
     );
   }
@@ -293,7 +370,7 @@ _Message _answer(Session s, String question) {
       for (final o in currentRegion().operatorIds)
         '• ${operatorLabel(o)}: ${word(here.levelFor(o))}',
     ];
-    return _Message.bot('Around $from right now:\n${lines.join('\n')}');
+    return _Message.bot('Around you right now:\n${lines.join('\n')}');
   }
 
   return _Message.bot(
@@ -315,21 +392,13 @@ class _Welcome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final name = session.userName.split(' ').first;
-    final from = session.origin.name.split(',').first;
-    final op = operatorLabel(session.preferredOperator);
-    final ideas = [
-      '$from to ${session.destination.name}?',
-      'Where does $op drop?',
-      'Which network is best for this trip?',
-      'Nearest hospital',
-      'Signal right here',
-    ];
+    final name = session.userName.trim().split(' ').first;
+    final ideas = signalCheckIdeas(session);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
       children: [
         Text(
-          'Hi $name 👋',
+          name.isEmpty ? 'Hi there 👋' : 'Hi $name 👋',
           style: TextStyle(
             fontSize: 26,
             fontWeight: FontWeight.w600,
@@ -339,7 +408,10 @@ class _Welcome extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          'Ask me anything about signal on your trip or around you.',
+          session.hasTrip
+              ? 'Ask me anything about signal on your trip or around you.'
+              : 'Ask me anything about signal around you, or on a trip '
+                    'you\'re planning.',
           style: TextStyle(fontSize: 16, height: 1.35, color: pal.muted),
         ),
         const SizedBox(height: 24),
@@ -362,7 +434,8 @@ class _Welcome extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'Demo answers from sample data. The full assistant is coming.',
+                'Early preview. Answers come from the signal data in the '
+                'app, so they\'re simple for now.',
                 style: TextStyle(fontSize: 12.5, color: pal.muted),
               ),
             ),

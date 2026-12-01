@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../backend/backend.dart';
+import '../../core/local_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 
@@ -48,7 +49,9 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
   }
 
   Future<void> _done() async {
-    // Remember on the account; if it fails we just show it again next time.
+    // Remember on the phone (so a first launch shows it once) and on the
+    // account; if the account call fails we just show it again next time.
+    ref.read(localStoreProvider).markTourSeen();
     ref.read(authRepositoryProvider)?.markOnboarded().catchError((_) {});
     if (!mounted) return;
     if (context.canPop()) {

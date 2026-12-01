@@ -144,11 +144,20 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             return false;
           }
           if (place.category == 'origin') return false;
-          if (q.isEmpty) return true;
+          // Before you type, only what's actually around you: a first-time
+          // user shouldn't see a list of far-off towns they never picked.
+          if (q.isEmpty) return distance(session.here, place.point) < 25000;
           return place.name.toLowerCase().contains(q) ||
               place.subtitle.toLowerCase().contains(q) ||
               place.category.contains(q);
-        }).toList();
+        }).toList()
+          ..sort(
+            (a, b) => distance(session.here, a.point)
+                .compareTo(distance(session.here, b.point)),
+          );
+        if (q.isEmpty && results.length > 6) {
+          results.removeRange(6, results.length);
+        }
         final showRecents = q.isEmpty;
         final hits = [
           for (final h
@@ -159,7 +168,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         final local = results
             .where((p) => !hitNames.contains(p.name.toLowerCase()))
             .toList();
-        final nothing = hits.isEmpty && local.isEmpty && !_searching;
+        final nothing =
+            q.isNotEmpty && hits.isEmpty && local.isEmpty && !_searching;
         final origin = session.catalog.places
             .where((p) => p.category == 'origin')
             .firstOrNull;
@@ -273,8 +283,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     ),
                                   ),
                                 const SizedBox(height: 8),
-                                _label(context, 'Places'),
                               ],
+                              if (q.isEmpty && local.isNotEmpty)
+                                _label(context, 'Nearby'),
+                              if (q.isEmpty &&
+                                  local.isEmpty &&
+                                  session.recents.isEmpty)
+                                _hint(context),
                               if (_searching && hits.isEmpty)
                                 _row(
                                   context,
@@ -421,6 +436,31 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       onTap: () {
         if (_planning == null) _choose(place, origin);
       },
+    );
+  }
+
+  /// Shown before typing when there's nothing recent or nearby yet.
+  Widget _hint(BuildContext context) {
+    final pal = context.palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 32, 24, 0),
+      child: Column(
+        children: [
+          Icon(PhosphorIconsRegular.mapTrifold, size: 32, color: pal.muted),
+          const SizedBox(height: 12),
+          Text(
+            'Where are you headed?',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Search any town, address or landmark to see where your '
+            'signal drops on the way.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: pal.muted),
+          ),
+        ],
+      ),
     );
   }
 

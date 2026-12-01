@@ -53,7 +53,11 @@ class ProfileScreen extends ConsumerWidget {
                   initials: initials,
                   name: displayName,
                   handle: handle,
-                  onEdit: () => _rename(context, ref, session.userName),
+                  // Signed out there's no name to edit yet: the Sign in row
+                  // right below is the next step, not a pencil.
+                  onEdit: online && account == null
+                      ? null
+                      : () => _rename(context, ref, session.userName),
                 ).animate().fadeIn(duration: 300.ms),
 
                 if (online && account == null) ...[
@@ -380,7 +384,7 @@ class _ProfileHeader extends StatelessWidget {
   final String initials;
   final String name;
   final String handle;
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -429,11 +433,12 @@ class _ProfileHeader extends StatelessWidget {
               ],
             ),
           ),
-          CircleAction(
-            icon: PhosphorIconsRegular.pencilSimple,
-            tooltip: 'Edit name',
-            onTap: onEdit,
-          ),
+          if (onEdit != null)
+            CircleAction(
+              icon: PhosphorIconsRegular.pencilSimple,
+              tooltip: 'Edit name',
+              onTap: onEdit!,
+            ),
         ],
       ),
     );

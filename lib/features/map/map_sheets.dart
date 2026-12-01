@@ -11,6 +11,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/pills.dart';
+import '../assistant/assistant_screen.dart' show signalCheckIdeas;
 import 'map_widgets.dart';
 import 'route_details.dart';
 
@@ -314,11 +315,8 @@ class _PlanCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final from = session.origin.name.split(',').first;
-    final ideas = [
-      '$from to ${session.destination.name}?',
-      'Where does ${operatorLabel(session.preferredOperator)} drop?',
-    ];
+    // A first-time user has no trip, so the ideas are about where they are.
+    final ideas = signalCheckIdeas(session).take(2).toList();
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
       decoration: BoxDecoration(

@@ -18,6 +18,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/map_motion.dart';
 import '../../widgets/session_gate.dart';
+import '../map/route_details.dart' show routeSteps;
 
 /// Turn-by-turn driving in a night-navy theme. On entry the camera tilts
 /// into a 3D-style view and dives to your position. Coverage warnings sit
@@ -52,7 +53,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   static const _driveZoom = 13.6;
   static const _tiltRadians = 0.82; // ~47°
 
-  static const _turns = [
+  // The hand-written turn list for the bundled NH 765 route. Every other
+  // route gets its lines from its own road stretches (see [_turnsFor]).
+  static const _nh765Turns = [
     'Head south on the Outer Ring Road',
     'Continue toward Kalwakurthy',
     'Stay on NH 765 through Achampet',
@@ -62,7 +65,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     'Arrive in Srisailam',
   ];
 
-  static const _turnIcons = [
+  static const _nh765Icons = [
     PhosphorIconsBold.arrowUp,
     PhosphorIconsBold.arrowUpRight,
     PhosphorIconsBold.arrowUp,
@@ -98,13 +101,32 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     });
   }
 
+  /// (instruction, icon) for each stretch of the route being driven.
+  List<(String, IconData)> _turnsFor(Session s) {
+    if (s.route.id == 'nh765') {
+      return [
+        for (var i = 0; i < _nh765Turns.length; i++)
+          (_nh765Turns[i], _nh765Icons[i]),
+      ];
+    }
+    return [
+      for (final step in routeSteps(
+        s.route,
+        s.operatorFilter,
+        s.destination.name,
+      ))
+        (step.text, step.icon),
+    ];
+  }
+
   Future<void> _maybeSpeak() async {
     final session = ref.read(sessionProvider);
     if (session == null || !session.voiceOn) return;
-    final line = _turns[segmentIndex(
+    final turns = _turnsFor(session);
+    final line = turns[segmentIndex(
       session.route,
       session.navProgress,
-    ).clamp(0, _turns.length - 1)];
+    ).clamp(0, turns.length - 1)].$1;
     if (line == _spoken) return;
     _spoken = line;
     try {
@@ -202,12 +224,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           final eta = TimeOfDay.fromDateTime(
             DateTime.now().add(Duration(minutes: remainingMin)),
           );
+          final turns = _turnsFor(session);
           final turnIndex = segmentIndex(
             session.route,
             session.navProgress,
-          ).clamp(0, _turns.length - 1);
-          final nextTurn = turnIndex + 1 < _turns.length
-              ? _turns[turnIndex + 1]
+          ).clamp(0, turns.length - 1);
+          final nextTurn = turnIndex + 1 < turns.length
+              ? turns[turnIndex + 1].$1
               : 'Arrive in ${session.destination.name}';
           final speed = session.simulateLoss
               ? 0
@@ -264,8 +287,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                               children: [
                                 _instructionCard(
                                   session,
-                                  _turns[turnIndex],
-                                  _turnIcons[turnIndex],
+                                  turns[turnIndex].$1,
+                                  turns[turnIndex].$2,
                                   nextTurn,
                                   compact: compact,
                                 ),

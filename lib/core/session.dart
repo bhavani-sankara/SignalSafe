@@ -42,6 +42,7 @@ class Session {
     required this.userName,
     required this.queuedSos,
     required this.deviated,
+    this.hasTrip = false,
   });
 
   final Catalog catalog;
@@ -71,6 +72,12 @@ class Session {
   final String userName;
   final bool queuedSos;
   final bool deviated;
+
+  /// False until the person picks somewhere to go (search, a saved trip or
+  /// a place's Directions). Until then [origin], [destination] and [route]
+  /// still hold the catalog's placeholder trip, so screens must not show
+  /// them: a first-time user has no trip.
+  final bool hasTrip;
 
   LatLng get here => catalog.currentLocation;
   Place get origin => catalog.place(originId);
@@ -131,6 +138,7 @@ class Session {
     String? userName,
     bool? queuedSos,
     bool? deviated,
+    bool? hasTrip,
   }) {
     return Session(
       catalog: catalog ?? this.catalog,
@@ -160,6 +168,8 @@ class Session {
       userName: userName ?? this.userName,
       queuedSos: queuedSos ?? this.queuedSos,
       deviated: deviated ?? this.deviated,
+      // Choosing a destination is what makes a trip.
+      hasTrip: hasTrip ?? (destinationId != null || this.hasTrip),
     );
   }
 }

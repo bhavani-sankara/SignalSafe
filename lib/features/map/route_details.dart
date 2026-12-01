@@ -554,8 +554,8 @@ class RouteStep {
   final double? km;
 }
 
-/// Dummy turn list. NH 765 has a hand-written one; other routes get steps
-/// built from their segments.
+/// The step list. NH 765 has a hand-written one; other routes get one step
+/// per road stretch until real turn-by-turn directions are wired in.
 List<RouteStep> routeSteps(JourneyRoute route, String op, String destination) {
   if (route.id == 'nh765') {
     return [
@@ -614,21 +614,19 @@ List<RouteStep> routeSteps(JourneyRoute route, String op, String destination) {
       RouteStep(PhosphorIconsFill.mapPin, 'Arrive at $destination'),
     ];
   }
-  final steps = <RouteStep>[
-    const RouteStep(PhosphorIconsBold.arrowUp, 'Head south', km: 0.4),
-    const RouteStep(
-      PhosphorIconsBold.arrowBendUpLeft,
-      'Turn left onto Outer Ring Rd',
-      km: 12,
-    ),
-  ];
+  // No made-up turns ("Head south", "Outer Ring Rd"): those were only true
+  // for the demo trip. Each stretch of the route is one step.
+  final steps = <RouteStep>[];
   for (final s in route.segments) {
     final level = s.levelFor(op);
     final low = level == 'none' || level == 'weak';
     steps.add(
       RouteStep(
         PhosphorIconsBold.arrowUp,
-        'Continue ${_near(s.label).replaceFirst('between', 'from').replaceFirst(' and ', ' to ')}',
+        // Live routes label stretches "km 12–30"; catalog ones by place.
+        s.label.startsWith('km ')
+            ? 'Drive ${s.label.replaceFirst('km ', 'from km ').replaceFirst('–', ' to ')}'
+            : 'Continue ${_near(s.label).replaceFirst('between', 'from').replaceFirst(' and ', ' to ')}',
         note: low
             ? '${level == 'none' ? 'No' : 'Weak'} ${operatorLabel(op)} signal '
                   'for about ${formatDuration(s.min)}'
