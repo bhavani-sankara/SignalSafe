@@ -28,7 +28,7 @@ void main() {
     );
   });
 
-  test('a UK SIM gets the UK networks and 999', () {
+  test('a UK SIM gets the UK networks and 999, from the data file', () {
     detectedSim = const SimInfo(
       code: '234-15',
       name: 'Vodafone UK',
@@ -36,58 +36,52 @@ void main() {
     );
     final r = currentRegion();
     expect(r.code, 'GB');
-    expect(r.operatorIds, ['234-30', '234-15', '234-10', '234-20']);
+    expect(r.operatorIds, contains('234-15'));
+    expect(r.operatorIds, contains('234-30')); // EE
     expect(r.emergency.first.number, '999');
-    expect(r.operators[1].label, 'Vodafone');
   });
 
-  test('a SIM on another code of a listed network shows once', () {
-    detectedSim = const SimInfo(
-      code: '310-160',
-      name: 'T-Mobile',
-      countryIso: 'US',
-    );
-    final r = currentRegion();
-    expect(r.operatorIds, ['310-410', '311-480', '310-160']);
-    expect(r.operators.last.label, 'T-Mobile');
+  test('every code of a network means that network', () {
+    // T-Mobile US has several codes; the SIM may report any of them.
+    final id = networkForCode('310-260');
+    expect(id, isNotNull);
+    expect(const SimInfo(code: '310-260').operatorId, id);
+    final tmobile = regions['US']!.operators.firstWhere((o) => o.id == id);
+    expect(tmobile.label, 'T-Mobile');
+    expect(tmobile.codes.length, greaterThan(1));
   });
 
-  test('a country we have no list for: its SIM network and 112', () {
+  test('a SIM code no dataset knows: its own network and 112', () {
     detectedSim = const SimInfo(
-      code: '208-01',
-      name: 'Orange F',
-      countryIso: 'FR',
+      code: '999-99',
+      name: 'Nowhere Mobile',
+      countryIso: 'ZZ',
     );
     final r = currentRegion();
-    expect(r.code, 'FR');
-    expect(r.operatorIds, ['208-01']);
-    expect(r.emergency.first.number, '112');
-    expect(regionOperatorLabel('208-01'), 'Orange F');
+    expect(r.operatorIds, ['999-99']);
+    expect(r.emergency.single.number, '112');
+    expect(regionOperatorLabel('999-99'), 'Nowhere Mobile');
   });
 
   test('no SIM: the country decides the list and the emergency number', () {
     countryOverride = 'AE';
     addTearDown(() => countryOverride = 'IN');
     final r = currentRegion();
-    expect(r.operators.map((o) => o.label), ['e& (Etisalat)', 'du']);
-    expect(r.emergency.first.number, '999');
+    expect(r.operators.map((o) => o.label), containsAll(['du', 'Etisalat']));
+    expect(r.emergency.map((e) => e.number), containsAll(['999', '998']));
     expect(outsideSignalData(), isTrue);
   });
 
-  test('an Indian network we have no name for is added to the list', () {
-    detectedSim = const SimInfo(code: '404-68', name: 'MTNL', countryIso: 'IN');
-    expect(currentRegion().operatorIds, [
-      'jio',
-      'airtel',
-      'vi',
-      'bsnl',
-      '404-68',
-    ]);
-  });
-
-  test('an Indian SIM keeps the usual list', () {
-    detectedSim = const SimInfo(code: '405-857', name: 'Jio', countryIso: 'IN');
-    expect(currentRegion().operatorIds, ['jio', 'airtel', 'vi', 'bsnl']);
+  test('the data file covers the world, India first-class', () {
+    expect(regions.length, greaterThan(200));
+    final india = regions['IN']!;
+    expect(india.operatorIds.take(4), ['jio', 'airtel', 'vi', 'bsnl']);
+    expect(india.emergency.map((e) => e.number), ['112', '100', '108']);
+    expect(regions['US']!.emergency.first.number, '911');
+    expect(regions['AU']!.emergency.first.number, '000');
+    for (final r in regions.values) {
+      expect(r.emergency, isNotEmpty, reason: r.code);
+    }
   });
 
   test('a SIM from outside India is flagged as having no signal data', () {

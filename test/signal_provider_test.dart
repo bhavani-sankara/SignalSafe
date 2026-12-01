@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:signalsafe/core/region.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/signal/signal_provider.dart';
 
@@ -13,7 +14,8 @@ void main() {
     final signal = container.read(signalProvider)!;
 
     final levels = signal.levelsAt(session.here);
-    expect(levels.keys, ['jio', 'airtel', 'vi', 'bsnl']);
+    expect(levels.keys, currentRegion().operatorIds);
+    expect(levels.keys.take(4), ['jio', 'airtel', 'vi', 'bsnl']);
     expect(levels['jio'], session.route.segments.first.levelFor('jio'));
 
     final along = signal.alongRoute(session.route, 'jio');

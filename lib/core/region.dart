@@ -1,16 +1,21 @@
 // Country-specific data: which mobile networks exist and which numbers to
-// call in an emergency. Screens read these from here instead of hard-coding
-// Indian carriers or 112, so adding a country is a data change.
+// call in an emergency. None of it is written here: it comes from
+// assets/regions.json, which tool/build_regions.py generates from public
+// datasets (network codes, emergency numbers) for every country.
 
+import 'dart:convert';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'sim.dart';
 
 class NetworkOperator {
-  const NetworkOperator(this.id, this.label);
+  const NetworkOperator(this.id, this.label, {this.codes = const []});
 
   final String id;
   final String label;
+
+  /// Every MCC-MNC code this network's SIMs can report.
+  final List<String> codes;
 }
 
 class EmergencyNumber {
@@ -33,180 +38,89 @@ class Region {
   final String name;
   final List<NetworkOperator> operators;
 
-  /// First entry is the general emergency number (112 in India).
+  /// First entry is the number to call first in an emergency.
   final List<EmergencyNumber> emergency;
 
   List<String> get operatorIds => [for (final o in operators) o.id];
 }
 
-const india = Region(
-  code: 'IN',
-  name: 'India',
-  operators: [
-    NetworkOperator('jio', 'Jio'),
-    NetworkOperator('airtel', 'Airtel'),
-    NetworkOperator('vi', 'Vi'),
-    NetworkOperator('bsnl', 'BSNL'),
-  ],
-  emergency: [
-    EmergencyNumber('112', 'Emergency'),
-    EmergencyNumber('108', 'Ambulance'),
-    EmergencyNumber('100', 'Police'),
-  ],
-);
+/// Every country we have data for, keyed by ISO code. Filled by
+/// [loadRegions] at startup.
+Map<String, Region> regions = const {};
 
-// Other countries: the main networks, so the picker makes sense when we
-// can't read the SIM (iPhones, the web). Ids are each network's main
-// MCC-MNC code, which is how the database keys networks outside India.
-// A SIM on another code of the same network is matched by name.
+/// MCC-MNC code -> network id, across every country.
+Map<String, String> _networkForCode = const {};
 
-const _us = Region(
-  code: 'US',
-  name: 'United States',
-  operators: [
-    NetworkOperator('310-410', 'AT&T'),
-    NetworkOperator('311-480', 'Verizon'),
-    NetworkOperator('310-260', 'T-Mobile'),
-  ],
-  emergency: [EmergencyNumber('911', 'Emergency')],
-);
+/// Reads assets/regions.json (see tool/build_regions.py).
+void loadRegions(String json) {
+  final doc = jsonDecode(json) as Map<String, dynamic>;
+  final countries = doc['countries'] as Map<String, dynamic>;
+  final out = <String, Region>{};
+  final byCode = <String, String>{};
+  for (final MapEntry(key: cc, value: raw) in countries.entries) {
+    final c = raw as Map<String, dynamic>;
+    final ops = [
+      for (final n in c['networks'] as List)
+        NetworkOperator(
+          n['id'] as String,
+          n['name'] as String,
+          codes: [for (final code in n['codes'] as List) code as String],
+        ),
+    ];
+    for (final o in ops) {
+      for (final code in o.codes) {
+        byCode[code] = o.id;
+      }
+    }
+    out[cc] = Region(
+      code: cc,
+      name: c['name'] as String,
+      operators: ops,
+      emergency: [
+        for (final e in c['emergency'] as List)
+          EmergencyNumber(e['number'] as String, e['label'] as String),
+      ],
+    );
+  }
+  regions = out;
+  _networkForCode = byCode;
+}
 
-const _gb = Region(
-  code: 'GB',
-  name: 'United Kingdom',
-  operators: [
-    NetworkOperator('234-30', 'EE'),
-    NetworkOperator('234-15', 'Vodafone'),
-    NetworkOperator('234-10', 'O2'),
-    NetworkOperator('234-20', 'Three'),
-  ],
-  emergency: [EmergencyNumber('999', 'Emergency')],
-);
+/// The network a SIM code belongs to (T-Mobile has several codes; they all
+/// mean one network). Null for a code no dataset knows.
+String? networkForCode(String code) => _networkForCode[code];
 
-const _ae = Region(
-  code: 'AE',
-  name: 'United Arab Emirates',
-  operators: [
-    NetworkOperator('424-02', 'e& (Etisalat)'),
-    NetworkOperator('424-03', 'du'),
-  ],
-  emergency: [
-    EmergencyNumber('999', 'Police'),
-    EmergencyNumber('998', 'Ambulance'),
-  ],
-);
+/// For a country we know nothing about: the SIM's network if we can read
+/// it, and 112, which GSM phones accept almost everywhere.
+Region _unknown(String? code) {
+  final sim = detectedSim;
+  final op = sim?.operatorId;
+  return Region(
+    code: code ?? '',
+    name: code ?? '',
+    operators: [if (op != null) NetworkOperator(op, sim!.label ?? op)],
+    emergency: const [EmergencyNumber('112', 'Emergency')],
+  );
+}
 
-const _sg = Region(
-  code: 'SG',
-  name: 'Singapore',
-  operators: [
-    NetworkOperator('525-01', 'Singtel'),
-    NetworkOperator('525-05', 'StarHub'),
-    NetworkOperator('525-03', 'M1'),
-  ],
-  emergency: [
-    EmergencyNumber('999', 'Police'),
-    EmergencyNumber('995', 'Ambulance'),
-  ],
-);
-
-const _au = Region(
-  code: 'AU',
-  name: 'Australia',
-  operators: [
-    NetworkOperator('505-01', 'Telstra'),
-    NetworkOperator('505-02', 'Optus'),
-    NetworkOperator('505-03', 'Vodafone'),
-  ],
-  emergency: [EmergencyNumber('000', 'Emergency')],
-);
-
-const _ca = Region(
-  code: 'CA',
-  name: 'Canada',
-  operators: [
-    NetworkOperator('302-720', 'Rogers'),
-    NetworkOperator('302-610', 'Bell'),
-    NetworkOperator('302-220', 'Telus'),
-  ],
-  emergency: [EmergencyNumber('911', 'Emergency')],
-);
-
-const _de = Region(
-  code: 'DE',
-  name: 'Germany',
-  operators: [
-    NetworkOperator('262-01', 'Telekom'),
-    NetworkOperator('262-02', 'Vodafone'),
-    NetworkOperator('262-03', 'O2'),
-  ],
-  emergency: [
-    EmergencyNumber('112', 'Emergency'),
-    EmergencyNumber('110', 'Police'),
-  ],
-);
-
-/// Countries the app has a network list for. Only India has signal data.
-const regions = {
-  'IN': india,
-  'US': _us,
-  'GB': _gb,
-  'AE': _ae,
-  'SG': _sg,
-  'AU': _au,
-  'CA': _ca,
-  'DE': _de,
-};
-
-/// The region for this phone. The SIM's country wins (a traveller's phone
-/// may be set to English (US) but carry an Indian SIM); then our best guess
-/// at the country ([phoneCountry]); then India.
-///
-/// A country we have no list for still works: its networks are just the
-/// one on the SIM, and 112 (which GSM phones accept almost everywhere).
+/// The region for this phone, from [phoneCountry]. A SIM network missing
+/// from the country's list (a small regional one) is added to it.
 Region currentRegion() {
   final sim = detectedSim;
   final code = phoneCountry();
   final known = regions[code];
   final simOp = sim?.operatorId;
-  if (known != null) {
-    if (simOp == null || known.operatorIds.contains(simOp)) return known;
-    final label = sim!.label ?? simOp;
-    // The same network on another code (T-Mobile has dozens): use the
-    // SIM's code under the name we already list, so it shows once.
-    final same = known.operators.indexWhere((o) => _sameName(o.label, label));
-    return Region(
-      code: known.code,
-      name: known.name,
-      operators: [
-        for (var i = 0; i < known.operators.length; i++)
-          i == same
-              ? NetworkOperator(simOp, known.operators[i].label)
-              : known.operators[i],
-        // A network our list doesn't have (say MTNL): add it.
-        if (same < 0) NetworkOperator(simOp, label),
-      ],
-      emergency: known.emergency,
-    );
-  }
-  if (sim != null && simOp != null && code != null) {
-    return Region(
-      code: code,
-      name: code,
-      operators: [NetworkOperator(simOp, sim.label ?? simOp)],
-      emergency: const [EmergencyNumber('112', 'Emergency')],
-    );
-  }
-  return india;
-}
-
-/// 'Vodafone UK' and 'Vodafone' are the same network; so are 'O2 - UK'
-/// and 'O2'.
-bool _sameName(String listed, String sim) {
-  String norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
-  final a = norm(listed.split(' (').first);
-  final b = norm(sim);
-  return a.isNotEmpty && b.isNotEmpty && (b.startsWith(a) || a.startsWith(b));
+  if (known == null) return _unknown(code);
+  if (simOp == null || known.operatorIds.contains(simOp)) return known;
+  return Region(
+    code: known.code,
+    name: known.name,
+    operators: [
+      ...known.operators,
+      NetworkOperator(simOp, sim!.label ?? simOp),
+    ],
+    emergency: known.emergency,
+  );
 }
 
 /// Pins the country for tests and previews:
@@ -240,9 +154,11 @@ bool outsideSignalData() {
   return c != null && !signalDataCountries.contains(c);
 }
 
-/// Display name for an operator id from any region.
+/// Display name for an operator id: this country's list first (Vodafone
+/// is a different network in each country), then anywhere, then the SIM.
 String? regionOperatorLabel(String id) {
-  for (final r in regions.values) {
+  final here = regions[phoneCountry()];
+  for (final r in [?here, ...regions.values]) {
     for (final o in r.operators) {
       if (o.id == id) return o.label;
     }

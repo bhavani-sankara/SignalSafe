@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'local_store.dart';
+import 'region.dart';
 import 'session.dart';
 
 class SimInfo {
@@ -25,9 +26,12 @@ class SimInfo {
   /// Two-letter country code in upper case, e.g. 'IN'.
   final String? countryIso;
 
-  /// The id the app and database use for this network: one of the Indian
-  /// names when we know the code, otherwise the code itself.
-  String? get operatorId => code == null ? null : (indianFamily(code!) ?? code);
+  /// The id the app and database use for this network: the Indian names
+  /// the database uses, else the network the code belongs to in
+  /// assets/regions.json, else the code itself.
+  String? get operatorId => code == null
+      ? null
+      : (indianFamily(code!) ?? networkForCode(code!) ?? code);
 
   /// A short, readable name: 'Jio' rather than 'Jio 4G', or the SIM's own
   /// name for networks we don't have a label for.
