@@ -6,8 +6,8 @@
 // server for just those bytes, and packs them into a small PMTiles file of its
 // own. With no signal, the map reads that file instead of the server.
 //
-// Rendering the tiles on screen (vector_map_tiles) lands with the map screen
-// work; this file is only about getting the right tiles onto the phone.
+// The map widget (lib/maps/app_map.dart) draws these files with MapLibre;
+// this file is only about getting the right tiles onto the phone.
 // Setup and hosting: docs/offline-maps.md
 
 import 'dart:io';
@@ -75,6 +75,7 @@ class SavedMap {
     required this.sizeBytes,
     required this.savedAt,
     required this.tileCount,
+    this.bounds,
   });
 
   final String id;
@@ -83,7 +84,23 @@ class SavedMap {
   final int sizeBytes;
   final DateTime? savedAt;
   final int tileCount;
+
+  /// The area the map covers (west, south, east, north), or null if unknown.
+  final MapBounds? bounds;
+
+  /// Whether [point] is inside this map's area.
+  bool covers(LatLng point) {
+    final b = bounds;
+    return b != null &&
+        point.latitude >= b.south &&
+        point.latitude <= b.north &&
+        point.longitude >= b.west &&
+        point.longitude <= b.east;
+  }
 }
+
+/// A west/south/east/north box in degrees.
+typedef MapBounds = ({double west, double south, double east, double north});
 
 /// Thrown by [OfflineMaps.download] when [isCancelled] said stop.
 class MapDownloadCancelled implements Exception {
@@ -232,6 +249,12 @@ class OfflineMaps {
         sizeBytes: await file.length(),
         savedAt: savedAt,
         tileCount: writer.tileCount,
+        bounds: (
+          west: plan.west,
+          south: plan.south,
+          east: plan.east,
+          north: plan.north,
+        ),
       );
     } catch (_) {
       await writer.abandon();
@@ -260,6 +283,12 @@ class OfflineMaps {
               sizeBytes: await f.length(),
               savedAt: DateTime.tryParse('${m['signalsafe:savedAt']}'),
               tileCount: a.header.numberOfAddressedTiles,
+              bounds: (
+                west: a.header.minPosition.longitude,
+                south: a.header.minPosition.latitude,
+                east: a.header.maxPosition.longitude,
+                north: a.header.maxPosition.latitude,
+              ),
             ),
           );
         } finally {

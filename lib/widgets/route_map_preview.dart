@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../core/geo.dart';
 import '../core/models.dart';
+import '../maps/app_map.dart';
+import '../maps/map_style.dart' show MapLook;
 import '../theme/app_theme.dart';
 
 /// A small, still piece of the real map fitted to [route], with the route
 /// drawn on top and its weak/no-signal stretches in amber. Not interactive,
 /// so it only loads a handful of tiles once and taps fall through to the
 /// card underneath.
-class RouteMapPreview extends StatelessWidget {
+class RouteMapPreview extends StatefulWidget {
   const RouteMapPreview({
     super.key,
     required this.route,
@@ -23,8 +25,20 @@ class RouteMapPreview extends StatelessWidget {
   final double height;
 
   @override
+  State<RouteMapPreview> createState() => _RouteMapPreviewState();
+}
+
+class _RouteMapPreviewState extends State<RouteMapPreview> {
+  final _map = AppMapController();
+
+  @override
   Widget build(BuildContext context) {
+    final route = widget.route;
+    final op = widget.op;
+    final height = widget.height;
     final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final pts = route.points;
     final slices = splitByWeight(
       route.points,
       route.segments.map((s) => s.km).toList(),
@@ -38,60 +52,45 @@ class RouteMapPreview extends StatelessWidget {
       height: height,
       child: IgnorePointer(
         child: ExcludeSemantics(
-          child: FlutterMap(
-            options: MapOptions(
-              initialCameraFit: CameraFit.coordinates(
-                coordinates: route.points,
-                padding: const EdgeInsets.fromLTRB(28, 48, 28, 20),
-              ),
-              backgroundColor: const Color(0xFFF2EFE9),
-              interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.none,
-              ),
+          child: AppMap(
+            controller: _map,
+            interactive: false,
+            look: dark ? MapLook.dark : MapLook.light,
+            initialCenter: LatLng(
+              (pts.first.latitude + pts.last.latitude) / 2,
+              (pts.first.longitude + pts.last.longitude) / 2,
             ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.signalsafe.app',
-                keepBuffer: 0,
-                panBuffer: 0,
+            initialZoom: 8,
+            onReady: () => _map.fitPoints(
+              pts,
+              padding: const EdgeInsets.fromLTRB(28, 48, 28, 20),
+              duration: Duration.zero,
+            ),
+            lines: [
+              MapLine(points: pts, color: Colors.white, width: 8),
+              for (var i = 0; i < slices.length; i++)
+                if (slices[i].length > 1)
+                  MapLine(
+                    points: slices[i],
+                    color: low(i) ? pal.moderate : pal.route,
+                    width: 4.5,
+                  ),
+            ],
+            markers: [
+              MapMarker(
+                point: pts.first,
+                size: const Size(16, 16),
+                child: _dot(pal.beacon),
               ),
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: route.points,
-                    color: Colors.white,
-                    strokeWidth: 8,
-                  ),
-                  for (var i = 0; i < slices.length; i++)
-                    if (slices[i].length > 1)
-                      Polyline(
-                        points: slices[i],
-                        color: low(i) ? pal.moderate : pal.route,
-                        strokeWidth: 4.5,
-                      ),
-                ],
-              ),
-              MarkerLayer(
-                markers: [
-                  Marker(
-                    point: route.points.first,
-                    width: 16,
-                    height: 16,
-                    child: _dot(pal.beacon),
-                  ),
-                  Marker(
-                    point: route.points.last,
-                    width: 28,
-                    height: 32,
-                    alignment: Alignment.topCenter,
-                    child: Icon(
-                      PhosphorIconsFill.mapPin,
-                      size: 28,
-                      color: pal.destination,
-                    ),
-                  ),
-                ],
+              MapMarker(
+                point: pts.last,
+                size: const Size(28, 32),
+                alignment: Alignment.bottomCenter,
+                child: Icon(
+                  PhosphorIconsFill.mapPin,
+                  size: 28,
+                  color: pal.destination,
+                ),
               ),
             ],
           ),

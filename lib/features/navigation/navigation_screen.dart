@@ -1,8 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:go_router/go_router.dart';
@@ -15,8 +15,9 @@ import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
+import '../../maps/app_map.dart';
+import '../../maps/map_style.dart' show MapLook;
 import '../../widgets/hud.dart';
-import '../../widgets/map_motion.dart';
 import '../../widgets/session_gate.dart';
 import '../map/route_details.dart' show routeSteps;
 
@@ -34,14 +35,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     with TickerProviderStateMixin {
   Timer? _timer;
   final _tts = FlutterTts();
-  final _map = MapController();
-  late final _camera = MapCameraAnimator(map: _map, vsync: this);
+  final _map = AppMapController();
 
-  /// 0 = flat overview, 1 = tilted driving view.
-  late final AnimationController _tilt = AnimationController(
-    vsync: this,
-    duration: Motion.cinematic,
-  );
+  /// True while the opening dive runs, so following doesn't cut it short.
+  bool _diving = false;
 
   String? _spoken;
   bool _playing = false;
@@ -50,8 +47,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   bool _introDone = false;
   double _cameraProgress = -1;
 
-  static const _driveZoom = 13.6;
-  static const _tiltRadians = 0.82; // ~47°
+  static const _driveZoom = 15.2;
+
+  /// The driving view's 3D tilt, in degrees (MapLibre allows up to 60).
+  static const _drivePitch = 52.0;
 
   // The hand-written turn list for the bundled NH 765 route. Every other
   // route gets its lines from its own road stretches (see [_turnsFor]).
@@ -78,8 +77,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   @override
   void dispose() {
     _timer?.cancel();
-    _camera.dispose();
-    _tilt.dispose();
     super.dispose();
   }
 
@@ -137,61 +134,97 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   // ── Camera ────────────────────────────────────────────────────────────────
 
+  /// Keeps your position in the lower third while driving, so you see more
+  /// of the road ahead.
+  EdgeInsets _drivePadding() =>
+      EdgeInsets.only(top: MediaQuery.sizeOf(context).height * 0.36);
+
+  /// Which way the road ahead points, so the map turns with you.
+  double _heading(Session session) {
+    final pts = session.route.points;
+    final a = pointAlong(pts, session.navProgress);
+    final b = pointAlong(pts, (session.navProgress + 0.006).clamp(0.0, 1.0));
+    if (a == b) return _map.bearing;
+    final lat1 = a.latitudeInRad, lat2 = b.latitudeInRad;
+    final dLng = b.longitudeInRad - a.longitudeInRad;
+    final y = math.sin(dLng) * math.cos(lat2);
+    final x =
+        math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
+    return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
+  }
+
   /// Cinematic entry: start on the whole route, then tilt and dive to you.
   void _intro(Session session, LatLng here) {
     if (_introDone) return;
     _introDone = true;
     final reduced = Motion.reduced(context);
-    try {
-      _map.fitCamera(
-        CameraFit.bounds(
-          bounds: LatLngBounds.fromPoints(session.route.points),
-          padding: const EdgeInsets.all(60),
-        ),
-      );
-    } catch (_) {}
+    _map.fitPoints(
+      session.route.points,
+      padding: const EdgeInsets.all(60),
+      duration: Duration.zero,
+    );
     if (reduced) {
-      _tilt.value = 1;
-      _camera.moveTo(here, _driveZoom, duration: Duration.zero);
+      _map.moveTo(
+        here,
+        _driveZoom,
+        duration: Duration.zero,
+        pitch: _drivePitch,
+        bearing: _heading(session),
+        padding: _drivePadding(),
+      );
       return;
     }
-    Future.delayed(const Duration(milliseconds: 260), () {
+    _diving = true;
+    Future.delayed(const Duration(milliseconds: 260), () async {
       if (!mounted) return;
-      _tilt.animateTo(1, curve: Motion.travel);
-      _camera.moveTo(here, _driveZoom, duration: Motion.cinematic);
+      await _map.moveTo(
+        here,
+        _driveZoom,
+        duration: Motion.cinematic,
+        curve: Motion.travel,
+        pitch: _drivePitch,
+        bearing: _heading(session),
+        padding: _drivePadding(),
+      );
+      _diving = false;
     });
   }
 
-  void _follow(LatLng here, double progress) {
+  void _follow(Session session, LatLng here, double progress) {
     if (!_following || !_introDone) return;
     if ((_cameraProgress - progress).abs() < 0.012) return;
     _cameraProgress = progress;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _tilt.isAnimating) return;
-      _camera.moveTo(
+      if (!mounted || _diving) return;
+      _map.moveTo(
         here,
-        _map.camera.zoom,
+        _map.zoom ?? _driveZoom,
         duration: Motion.of(context, const Duration(milliseconds: 650)),
         curve: Curves.easeInOut,
+        bearing: _heading(session),
+        pitch: _drivePitch,
+        padding: _drivePadding(),
       );
     });
   }
 
-  void _recenter(LatLng here) {
+  void _recenter(Session session, LatLng here) {
     setState(() => _following = true);
-    if (_tilt.value < 1) _tilt.animateTo(1, curve: Motion.travel);
-    _camera.moveTo(
+    _map.moveTo(
       here,
       _driveZoom,
       duration: Motion.of(context, Motion.recenter),
+      pitch: _drivePitch,
+      bearing: _heading(session),
+      padding: _drivePadding(),
     );
   }
 
   void _overview(Session session) {
     setState(() => _following = false);
-    _tilt.animateBack(0, curve: Motion.travel);
-    _camera.fitBounds(
-      LatLngBounds.fromPoints(session.route.points),
+    _map.fitPoints(
+      session.route.points,
       padding: const EdgeInsets.fromLTRB(48, 220, 48, 200),
       duration: Motion.of(context, Motion.recenter),
     );
@@ -236,7 +269,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               ? 0
               : 42 + (session.navProgress * 28).round();
           final kmToGap = gap == null ? null : _kmToGap(session, gap);
-          _follow(here, session.navProgress);
+          _follow(session, here, session.navProgress);
 
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: const SystemUiOverlayStyle(
@@ -249,13 +282,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               backgroundColor: NavPalette.night,
               body: Stack(
                 children: [
-                  Positioned.fill(
-                    child: _TiltedMap(
-                      tilt: _tilt,
-                      maxTilt: _tiltRadians,
-                      child: _navMap(session, here),
-                    ),
-                  ),
+                  Positioned.fill(child: _navMap(session, here)),
                   // Soft fade so the horizon melts into the night sky.
                   const Positioned(
                     left: 0,
@@ -675,7 +702,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                     ? const SizedBox.shrink()
                     : Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: _RecenterPill(onTap: () => _recenter(here)),
+                        child: _RecenterPill(
+                          onTap: () => _recenter(session, here),
+                        ),
                       ),
               ),
               _SpeedBubble(speed: speed),
@@ -709,10 +738,14 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 tooltip: 'Zoom in',
                 onTap: () {
                   setState(() => _following = false);
-                  _camera.moveTo(
-                    _map.camera.center,
-                    (_map.camera.zoom + 1).clamp(2, 18).toDouble(),
+                  final center = _map.center;
+                  if (center == null) return;
+                  _map.moveTo(
+                    center,
+                    ((_map.zoom ?? _driveZoom) + 1).clamp(2, 18).toDouble(),
                     duration: Motion.of(context, Motion.standard),
+                    pitch: _map.pitch,
+                    bearing: _map.bearing,
                   );
                 },
               ),
@@ -996,166 +1029,53 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       session.route.points,
       session.route.segments.map((s) => s.km).toList(),
     );
-    return FlutterMap(
-      mapController: _map,
-      options: MapOptions(
-        initialCenter: here,
-        initialZoom: 9,
-        backgroundColor: NavPalette.night,
-        onMapReady: () => _intro(session, here),
-        onPositionChanged: (_, hasGesture) {
-          if (hasGesture) {
-            _camera.stop();
-            if (_following) setState(() => _following = false);
-          }
-        },
-      ),
-      children: [
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.signalsafe.app',
-          keepBuffer: 5,
-          panBuffer: 2,
-          tileDisplay: const TileDisplay.fadeIn(
-            duration: Duration(milliseconds: 220),
+    bool low(int i) =>
+        _isLow(session.route.segments[i].levelFor(session.operatorFilter));
+    return AppMap(
+      controller: _map,
+      onReady: () => _intro(session, here),
+      initialCenter: here,
+      initialZoom: 9,
+      // The night map: deep navy, like Maps once you press Start.
+      look: MapLook.dark,
+      attributionPadding: const EdgeInsets.fromLTRB(8, 0, 0, 92),
+      onUserMove: () {
+        _map.stop();
+        if (_following) setState(() => _following = false);
+      },
+      lines: [
+        for (final pts in slices)
+          MapLine(points: pts, color: NavPalette.routeCasing, width: 13),
+        for (var i = 0; i < slices.length; i++)
+          MapLine(
+            points: slices[i],
+            color: low(i) ? NavPalette.warning : NavPalette.route,
+            width: 7,
+            dashed: low(i),
           ),
-          tileBuilder: _nightTile,
+      ],
+      markers: [
+        MapMarker(
+          point: session.destination.point,
+          size: const Size(36, 36),
+          alignment: Alignment.bottomCenter,
+          child: Icon(
+            PhosphorIconsFill.mapPin,
+            color: pal.destination,
+            size: 34,
+          ),
         ),
-        PolylineLayer(
-          polylines: [
-            for (var i = 0; i < slices.length; i++) ...[
-              Polyline(
-                points: slices[i],
-                strokeWidth: 13,
-                color: NavPalette.routeCasing,
-              ),
-              Polyline(
-                points: slices[i],
-                strokeWidth: 7,
-                color: _isLow(
-                      session.route.segments[i].levelFor(
-                        session.operatorFilter,
-                      ),
-                    )
-                    ? NavPalette.warning
-                    : NavPalette.route,
-                pattern: _isLow(
-                      session.route.segments[i].levelFor(
-                        session.operatorFilter,
-                      ),
-                    )
-                    ? const StrokePattern.dotted(spacingFactor: 1.6)
-                    : const StrokePattern.solid(),
-              ),
-            ],
-          ],
-        ),
-        MarkerLayer(
-          markers: [
-            Marker(
-              point: session.destination.point,
-              width: 36,
-              height: 36,
-              child: Icon(
-                PhosphorIconsFill.mapPin,
-                color: pal.destination,
-                size: 34,
-              ),
-            ),
-            Marker(
-              point: here,
-              width: 52,
-              height: 52,
-              child: Semantics(
-                label: 'Your position',
-                child: const _NavPuck(),
-              ),
-            ),
-          ],
+        MapMarker(
+          point: here,
+          size: const Size(52, 52),
+          child: Semantics(label: 'Your position', child: const _NavPuck()),
         ),
       ],
     );
   }
 
-  /// Turns the light OSM tiles into a night-navy map. Brightness is inverted
-  /// (so labels turn light) and the result is pulled toward navy: pale land
-  /// lands around #0E1A2C, dark text becomes soft blue-white.
-  static Widget _nightTile(BuildContext context, Widget tile, TileImage _) {
-    const k = -0.267;
-    return ColorFiltered(
-      colorFilter: const ColorFilter.matrix(<double>[
-        k, k, k, 0, 204, //
-        k, k, k, 0, 216, //
-        k, k, k, 0, 234, //
-        0, 0, 0, 1, 0,
-      ]),
-      child: tile,
-    );
-  }
-
   bool _isLow(String level) => level == 'none' || level == 'weak';
 
-}
-
-// ---------------------------------------------------------------------------
-// The fake-3D tilt. flutter_map draws a flat map, so the whole map is laid
-// out larger than the screen and rotated back in perspective. The puck sits
-// in the lower third and the road ahead recedes toward the horizon.
-// ---------------------------------------------------------------------------
-
-class _TiltedMap extends StatelessWidget {
-  const _TiltedMap({
-    required this.tilt,
-    required this.maxTilt,
-    required this.child,
-  });
-
-  final Animation<double> tilt;
-  final double maxTilt;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, c) {
-        final w = c.maxWidth;
-        final h = c.maxHeight;
-        return ClipRect(
-          child: AnimatedBuilder(
-            animation: tilt,
-            builder: (context, child) {
-              final t = tilt.value;
-              // Oversize grows with the tilt so the corners never show.
-              final scaleW = 1 + 0.7 * t;
-              final scaleH = 1 + 0.9 * t;
-              final mapW = w * scaleW;
-              final mapH = h * scaleH;
-              // Keep the map's centre (your position) at ~62% of the height.
-              final centreY = h * (0.5 + 0.12 * t);
-              return OverflowBox(
-                maxWidth: mapW,
-                maxHeight: mapH,
-                minWidth: mapW,
-                minHeight: mapH,
-                alignment: Alignment.topLeft,
-                child: Transform.translate(
-                  offset: Offset((w - mapW) / 2, centreY - mapH / 2),
-                  child: Transform(
-                    alignment: Alignment.center,
-                    transform: Matrix4.identity()
-                      ..setEntry(3, 2, 0.0011)
-                      ..rotateX(-maxTilt * t),
-                    child: child,
-                  ),
-                ),
-              );
-            },
-            child: child,
-          ),
-        );
-      },
-    );
-  }
 }
 
 class _NavPuck extends StatelessWidget {
