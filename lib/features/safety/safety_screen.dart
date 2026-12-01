@@ -408,81 +408,25 @@ class SafetyScreen extends ConsumerWidget {
     WidgetRef ref,
     EmergencyContact? existing,
   ) async {
-    final name = TextEditingController(text: existing?.name ?? '');
-    final phone = TextEditingController(text: existing?.phone ?? '');
-    final formKey = GlobalKey<FormState>();
-    final ok = await showDialog<bool>(
+    // The dialog owns its text fields, so they live exactly as long as it
+    // does. Disposing them here, while the dialog was still animating out,
+    // crashed the app right after Save.
+    final result = await showDialog<({String name, String phone})>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title:
-            Text(existing == null ? 'Add contact' : 'Edit contact'),
-        content: Form(
-          key: formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (existing == null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () async {
-                      final picked =
-                          await ref.read(contactPickerProvider).pick();
-                      if (picked == null) return;
-                      name.text = picked.name;
-                      phone.text = picked.phone;
-                    },
-                    icon: const Icon(PhosphorIconsRegular.addressBook,
-                        size: 16),
-                    label: const Text('Choose from contacts'),
-                  ),
-                ),
-              TextFormField(
-                controller: name,
-                autofocus: existing != null,
-                decoration: const InputDecoration(labelText: 'Name'),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Enter a name.' : null,
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: phone,
-                decoration: const InputDecoration(labelText: 'Phone'),
-                keyboardType: TextInputType.phone,
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Enter a number.' : null,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () {
-              if (formKey.currentState!.validate()) {
-                Navigator.pop(ctx, true);
-              }
-            },
-            child: const Text('Save'),
-          ),
-        ],
+      builder: (_) => _ContactDialog(
+        existing: existing,
+        picker: ref.read(contactPickerProvider),
       ),
     );
-    if (ok != true) {
-      name.dispose();
-      phone.dispose();
-      return;
-    }
+    if (result == null) return;
     ref.read(sessionProvider.notifier).update((s) {
       if (existing == null) {
         return s.copyWith(contacts: [
           ...s.contacts,
           EmergencyContact(
             id: 'c${DateTime.now().millisecondsSinceEpoch}',
-            name: name.text.trim(),
-            phone: phone.text.trim(),
+            name: result.name,
+            phone: result.phone,
             preferred: s.contacts.isEmpty,
           ),
         ]);
@@ -490,13 +434,99 @@ class SafetyScreen extends ConsumerWidget {
       return s.copyWith(contacts: [
         for (final c in s.contacts)
           if (c.id == existing.id)
-            c.copyWith(name: name.text.trim(), phone: phone.text.trim())
+            c.copyWith(name: result.name, phone: result.phone)
           else
             c,
       ]);
     });
-    name.dispose();
-    phone.dispose();
+  }
+}
+
+/// Add or edit one emergency contact. Pops with the name and number, or
+/// with null on Cancel.
+class _ContactDialog extends StatefulWidget {
+  const _ContactDialog({required this.existing, required this.picker});
+
+  final EmergencyContact? existing;
+  final ContactPicker picker;
+
+  @override
+  State<_ContactDialog> createState() => _ContactDialogState();
+}
+
+class _ContactDialogState extends State<_ContactDialog> {
+  late final _name = TextEditingController(text: widget.existing?.name ?? '');
+  late final _phone =
+      TextEditingController(text: widget.existing?.phone ?? '');
+  final _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final existing = widget.existing;
+    return AlertDialog(
+      title: Text(existing == null ? 'Add contact' : 'Edit contact'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (existing == null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () async {
+                    final picked = await widget.picker.pick();
+                    if (picked == null || !mounted) return;
+                    _name.text = picked.name;
+                    _phone.text = picked.phone;
+                  },
+                  icon: const Icon(PhosphorIconsRegular.addressBook, size: 16),
+                  label: const Text('Choose from contacts'),
+                ),
+              ),
+            TextFormField(
+              controller: _name,
+              autofocus: existing != null,
+              decoration: const InputDecoration(labelText: 'Name'),
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Enter a name.' : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _phone,
+              decoration: const InputDecoration(labelText: 'Phone'),
+              keyboardType: TextInputType.phone,
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Enter a number.' : null,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_formKey.currentState!.validate()) {
+              Navigator.pop(
+                context,
+                (name: _name.text.trim(), phone: _phone.text.trim()),
+              );
+            }
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
   }
 }
 

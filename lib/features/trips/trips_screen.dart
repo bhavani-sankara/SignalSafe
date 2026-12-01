@@ -11,6 +11,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/route_map_preview.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/text_prompt.dart';
 import '../map/map_screen.dart' show directionsRequestProvider;
 import '../map/map_widgets.dart';
 
@@ -390,27 +391,12 @@ class TripsScreen extends ConsumerWidget {
     WidgetRef ref,
     SavedTrip trip,
   ) async {
-    final controller = TextEditingController(text: trip.name);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename trip'),
-        content: TextField(controller: controller, autofocus: true),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final name = await promptText(
+      context,
+      title: 'Rename trip',
+      initial: trip.name,
     );
-    final name = controller.text.trim();
-    controller.dispose();
-    if (ok != true || name.isEmpty) return;
+    if (name == null) return;
     ref
         .read(sessionProvider.notifier)
         .update(

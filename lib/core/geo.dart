@@ -81,6 +81,8 @@ String nearLabel(List<Place> places, LatLng p) {
   Place best = places.first;
   var bestM = double.infinity;
   for (final place in places) {
+    // "Near Your location" says nothing: name a real place.
+    if (place.category == 'origin' && place.name == 'Your location') continue;
     final m = distance(place.point, p);
     if (m < bestM) {
       bestM = m;
