@@ -10,7 +10,11 @@
 import { json, cors, tooMany } from "../_shared/http.ts";
 import { isPoint, routesFromOrs } from "../_shared/shape.ts";
 
-const ORS = Deno.env.get("ORS_URL") ?? "https://api.openrouteservice.org";
+// HeiGIT moved openrouteservice from api.openrouteservice.org to
+// api.heigit.org/openrouteservice (the old host answers 410 Gone since
+// 2026-11). Same API key. ORS_URL overrides it, e.g. for self-hosting.
+const ORS = Deno.env.get("ORS_URL") ??
+  "https://api.heigit.org/openrouteservice";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
