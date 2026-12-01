@@ -281,7 +281,13 @@ class ProfileScreen extends ConsumerWidget {
   String _networkValue(String op, bool chosen) {
     final name = operatorLabel(op);
     if (op == detectedSim?.operatorId) return '$name · from your SIM';
-    if (detectedSim == null && !chosen) return 'Not picked yet · showing $name';
+    if (detectedSim == null && !chosen) {
+      // Our starting guess may not even be from this country (Jio on a US
+      // iPhone), so only name it when it's one of the country's networks.
+      return currentRegion().operatorIds.contains(op)
+          ? 'Not picked yet · showing $name'
+          : 'Not picked yet';
+    }
     return name;
   }
 

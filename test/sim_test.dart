@@ -28,7 +28,7 @@ void main() {
     );
   });
 
-  test('a foreign SIM gives that country, its network and 112', () {
+  test('a UK SIM gets the UK networks and 999', () {
     detectedSim = const SimInfo(
       code: '234-15',
       name: 'Vodafone UK',
@@ -36,9 +36,42 @@ void main() {
     );
     final r = currentRegion();
     expect(r.code, 'GB');
-    expect(r.operatorIds, ['234-15']);
+    expect(r.operatorIds, ['234-30', '234-15', '234-10', '234-20']);
+    expect(r.emergency.first.number, '999');
+    expect(r.operators[1].label, 'Vodafone');
+  });
+
+  test('a SIM on another code of a listed network shows once', () {
+    detectedSim = const SimInfo(
+      code: '310-160',
+      name: 'T-Mobile',
+      countryIso: 'US',
+    );
+    final r = currentRegion();
+    expect(r.operatorIds, ['310-410', '311-480', '310-160']);
+    expect(r.operators.last.label, 'T-Mobile');
+  });
+
+  test('a country we have no list for: its SIM network and 112', () {
+    detectedSim = const SimInfo(
+      code: '208-01',
+      name: 'Orange F',
+      countryIso: 'FR',
+    );
+    final r = currentRegion();
+    expect(r.code, 'FR');
+    expect(r.operatorIds, ['208-01']);
     expect(r.emergency.first.number, '112');
-    expect(regionOperatorLabel('234-15'), 'Vodafone UK');
+    expect(regionOperatorLabel('208-01'), 'Orange F');
+  });
+
+  test('no SIM: the country decides the list and the emergency number', () {
+    countryOverride = 'AE';
+    addTearDown(() => countryOverride = 'IN');
+    final r = currentRegion();
+    expect(r.operators.map((o) => o.label), ['e& (Etisalat)', 'du']);
+    expect(r.emergency.first.number, '999');
+    expect(outsideSignalData(), isTrue);
   });
 
   test('an Indian network we have no name for is added to the list', () {
