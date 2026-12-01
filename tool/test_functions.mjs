@@ -1,7 +1,13 @@
 // Tests the Edge Functions' pure helpers with plain Node (22.6+):
 //   node --experimental-strip-types tool/test_functions.mjs
 import assert from "node:assert/strict";
-import { isPoint, placesFromPhoton, routesFromOrs, thin } from
+import {
+  isPoint,
+  placesFromPelias,
+  placesFromPhoton,
+  routesFromOrs,
+  thin,
+} from
   "../supabase/functions/_shared/shape.ts";
 
 assert.equal(isPoint({ lat: 17.4, lng: 78.3 }), true);
@@ -79,3 +85,35 @@ const plain = rankByRoad(pts, null);
 assert.deepEqual(plain.map((p) => p.id), ["a", "b", "c"]);
 assert.equal(plain[0].driveMin, null);
 console.log("Nearest-help tests passed.");
+
+// OpenRouteService geocoding, the backup when Photon is down.
+const ors = placesFromPelias({
+  features: [
+    {
+      geometry: { coordinates: [76.6552, 12.3052] },
+      properties: {
+        gid: "openstreetmap:venue:way/123", layer: "venue",
+        name: "Mysore Palace", locality: "Mysuru", county: "Mysuru",
+        region: "Karnataka", country: "India",
+      },
+    },
+    // Same place twice: kept once.
+    {
+      geometry: { coordinates: [76.6552, 12.3052] },
+      properties: { gid: "openstreetmap:venue:way/123", name: "Mysore Palace" },
+    },
+    { geometry: { coordinates: [1, 2] }, properties: {} }, // no name: dropped
+    { geometry: {}, properties: { name: "Nowhere" } }, // no point: dropped
+  ],
+});
+assert.equal(ors.length, 1);
+assert.deepEqual(ors[0], {
+  id: "ors:openstreetmap:venue:way/123",
+  name: "Mysore Palace",
+  subtitle: "Mysuru, Karnataka, India",
+  category: "venue",
+  lat: 12.3052,
+  lng: 76.6552,
+});
+assert.deepEqual(placesFromPelias(null), []);
+console.log("pelias ok");

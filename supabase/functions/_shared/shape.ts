@@ -107,6 +107,39 @@ export function placesFromPhoton(geojson: any): PlaceHit[] {
   return out;
 }
 
+// ── OpenRouteService geocoding (Pelias) → our place shape ──────────────────
+
+// The backup when Photon is down: same GeoJSON idea, different field names.
+// deno-lint-ignore no-explicit-any
+export function placesFromPelias(geojson: any): PlaceHit[] {
+  const features = Array.isArray(geojson?.features) ? geojson.features : [];
+  const seen = new Set<string>();
+  const out: PlaceHit[] = [];
+  for (const f of features) {
+    const p = f?.properties ?? {};
+    const [lng, lat] = f?.geometry?.coordinates ?? [];
+    if (typeof lat !== "number" || typeof lng !== "number") continue;
+    const name = String(p.name ?? p.label ?? "").trim();
+    if (!name) continue;
+    const subtitle = [p.locality, p.county, p.region, p.country]
+      .filter((x) => typeof x === "string" && x && x !== name)
+      .filter((x, i, all) => all.indexOf(x) === i)
+      .join(", ");
+    const id = `ors:${p.gid ?? p.id ?? `${lat},${lng}`}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      subtitle,
+      category: String(p.layer ?? "place"),
+      lat: round5(lat),
+      lng: round5(lng),
+    });
+  }
+  return out;
+}
+
 // ── Nearest help by road ────────────────────────────────────────────────────
 
 export type HelpPoint = {
