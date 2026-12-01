@@ -1,0 +1,35 @@
+{
+  "_about": "Hand-checked corrections on top of the public datasets. Keep each one small and give a source. Everything else comes from the datasets.",
+  "networks": {
+    "IN": {
+      "_source": "The database keys Indian networks as jio/airtel/vi/bsnl (network_family in supabase/migrations). 'Reliance' is Reliance Communications, which shut its mobile service in 2019 (https://en.wikipedia.org/wiki/Reliance_Communications). Order: wireless subscribers in TRAI's monthly Telecom Subscription Reports (https://www.trai.gov.in), Jio > Airtel > Vi > BSNL > MTNL. Delete 'order' once ranking uses tower counts.",
+      "ids": {
+        "Jio": "jio",
+        "Airtel": "airtel",
+        "Vi India": "vi",
+        "BSNL Mobile": "bsnl"
+      },
+      "names": {
+        "Airtel": "Airtel",
+        "Vi India": "Vi",
+        "BSNL Mobile": "BSNL"
+      },
+      "drop": [
+        "Reliance"
+      ],
+      "order": [
+        "jio",
+        "airtel",
+        "vi",
+        "bsnl"
+      ]
+    }
+  },
+  "emergency": {
+    "IN": {
+      "_source": "https://en.wikipedia.org/wiki/List_of_emergency_telephone_numbers (India: 100 police, 108 ambulance). The sos dataset lists 101 for police, which is the fire service.",
+      "Police": "100",
+      "Ambulance": "108"
+    }
+  }
+}

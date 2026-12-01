@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'backend/sync.dart';
 import 'core/session.dart';
+import 'core/sim.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
 
@@ -13,6 +14,8 @@ class SignalSafeApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Keeps the Session and the database in step (no-op in demo mode).
     ref.watch(sessionSyncProvider);
+    // Follows the SIM's network until the person picks one in Profile.
+    ref.watch(simNetworkProvider);
     final session = ref.watch(sessionProvider);
     final dark = session?.darkMode ?? false;
     return MaterialApp.router(

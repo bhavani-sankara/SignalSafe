@@ -7,7 +7,9 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
 import '../../core/region.dart';
+import '../../core/local_store.dart';
 import '../../core/session.dart';
+import '../../core/sim.dart';
 import '../auth/require_account.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
@@ -88,26 +90,17 @@ class ProfileScreen extends ConsumerWidget {
                     _Row(
                       icon: PhosphorIconsRegular.simCard,
                       title: 'Your network',
-                      subtitle: 'Maps and trips show signal for this network',
+                      // The value itself, like a settings row: a long
+                      // name ("Vodafone UK") gets the full width.
+                      subtitle: _networkValue(
+                        session.preferredOperator,
+                        ref.watch(localStoreProvider).networkChosen(),
+                      ),
                       onTap: () => _pickNetwork(context, ref),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            operatorLabel(session.preferredOperator),
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: context.palette.beacon,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            PhosphorIconsRegular.caretRight,
-                            size: 16,
-                            color: context.palette.muted,
-                          ),
-                        ],
+                      trailing: Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: context.palette.muted,
                       ),
                     ),
                   ],
@@ -288,37 +281,203 @@ class ProfileScreen extends ConsumerWidget {
     }
   }
 
+  /// The Profile row's value: where the network came from, so nobody
+  /// mistakes our starting guess for a choice.
+  String _networkValue(String op, bool chosen) {
+    final name = operatorLabel(op);
+    if (op == detectedSim?.operatorId) return '$name · from your SIM';
+    if (detectedSim == null && !chosen) {
+      // Our starting guess may not even be from this country (Jio on a US
+      // iPhone), so only name it when it's one of the country's networks.
+      return currentRegion().operatorIds.contains(op)
+          ? 'Not picked yet · showing $name'
+          : 'Not picked yet';
+    }
+    return name;
+  }
+
   void _pickNetwork(BuildContext context, WidgetRef ref) {
+    var showOthers = false;
+    void choose(BuildContext sheet, String op) {
+      ref.read(localStoreProvider).markNetworkChosen();
+      ref
+          .read(sessionProvider.notifier)
+          .update((s) => s.copyWith(preferredOperator: op, operatorFilter: op));
+      Navigator.of(sheet).pop();
+    }
+
     showStagedSheet<void>(
       context: context,
       title: 'Your network',
-      subtitle:
-          'The map, Drive and Community show signal for this network.',
-      builder: (context) => Consumer(
-        builder: (context, ref, _) {
-          final current = ref.watch(sessionProvider)?.preferredOperator;
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-            child: Wrap(
-              spacing: PillMetrics.gap,
-              runSpacing: PillMetrics.gap,
-              children: [
-                for (final op in currentRegion().operatorIds)
-                  FilterChipPill(
-                    label: operatorLabel(op),
-                    selected: op == current,
-                    onTap: () {
-                      ref
-                          .read(sessionProvider.notifier)
-                          .update(
-                            (s) => s.copyWith(
-                              preferredOperator: op,
-                              operatorFilter: op,
-                            ),
-                          );
-                      Navigator.of(context).pop();
-                    },
+      subtitle: detectedSim?.label == null
+          // iPhone, web, no SIM, or a phone that won't say: ask plainly.
+          ? "We can't read your SIM on this phone. Pick the network your "
+                'mobile data uses, and the map, Drive and Community will '
+                'show its signal.'
+          : 'Your mobile data runs on ${detectedSim!.label}, so we picked '
+                'it for you. The map, Drive and Community show its signal.',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) => Consumer(
+          builder: (context, ref, _) {
+            final current = ref.watch(sessionProvider)?.preferredOperator;
+            final simOp = detectedSim?.operatorId;
+            final region = currentRegion();
+            // We know the SIM and it's the one in use: that's the answer, so
+            // the rest of the country's networks stay out of the way until
+            // someone asks (a second SIM, a hotspot from a friend's phone).
+            final onlySim = simOp != null && current == simOp && !showOthers;
+            final ops = onlySim
+                ? [simOp]
+                : [
+                    ?simOp,
+                    for (final op in region.operatorIds)
+                      if (op != simOp) op,
+                    // Picked from "Other network" earlier: keep it visible.
+                    if (current != null &&
+                        current != simOp &&
+                        !region.operatorIds.contains(current) &&
+                        region.more.any((o) => o.id == current))
+                      current,
+                  ];
+            final others = onlySim
+                ? const <NetworkOperator>[]
+                : [
+                    for (final o in region.more)
+                      if (!ops.contains(o.id)) o,
+                  ];
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _ChoiceList(
+                    children: [
+                      for (final op in ops)
+                        _ChoiceRow(
+                          label: operatorLabel(op),
+                          detail: op == simOp ? 'Your SIM' : null,
+                          selected: op == current,
+                          onTap: () => choose(context, op),
+                        ),
+                      if (others.isNotEmpty)
+                        _ChoiceRow(
+                          label: 'Other network',
+                          detail: '${others.length} more in ${region.name}',
+                          more: true,
+                          onTap: () async {
+                            final picked = await _pickOtherNetwork(
+                              context,
+                              others,
+                            );
+                            if (picked != null && context.mounted) {
+                              choose(context, picked);
+                            }
+                          },
+                        ),
+                    ],
                   ),
+                  if (onlySim && region.operatorIds.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, left: 4),
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () => setSheet(() => showOthers = true),
+                        child: const Text('Using a different SIM for data?'),
+                      ),
+                    ),
+                  if (outsideSignalData()) ...[
+                    const SizedBox(height: 16),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text(
+                        'Signal maps only cover India so far, so the map and '
+                        'Drive have no signal to show for this network yet.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// The rest of the country's networks, smallest first out of the way:
+  /// a searchable list, A to Z.
+  Future<String?> _pickOtherNetwork(
+    BuildContext context,
+    List<NetworkOperator> others,
+  ) {
+    final sorted = [...others]
+      ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+    var query = '';
+    return showStagedSheet<String>(
+      context: context,
+      title: 'Other network',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) {
+          final q = query.trim().toLowerCase();
+          final shown = [
+            for (final o in sorted)
+              if (q.isEmpty || o.label.toLowerCase().contains(q)) o,
+          ];
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  autofocus: false,
+                  decoration: InputDecoration(
+                    hintText: 'Search networks',
+                    prefixIcon: const Icon(
+                      PhosphorIconsRegular.magnifyingGlass,
+                      size: 18,
+                    ),
+                    filled: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                    isDense: true,
+                  ),
+                  onChanged: (v) => setSheet(() => query = v),
+                ),
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+                  ),
+                  child: shown.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            'No network called "$query" here.',
+                            style: TextStyle(color: context.palette.muted),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          child: _ChoiceList(
+                            children: [
+                              for (final o in shown)
+                                _ChoiceRow(
+                                  label: o.label,
+                                  selected: false,
+                                  onTap: () => Navigator.of(context).pop(o.id),
+                                ),
+                            ],
+                          ),
+                        ),
+                ),
               ],
             ),
           );
@@ -587,6 +746,109 @@ class _ToggleRow extends StatelessWidget {
         subtitle: subtitle,
         onTap: () => onChanged(!value),
         trailing: Switch(value: value, onChanged: onChanged),
+      ),
+    );
+  }
+}
+
+/// A card of single-choice rows, like a settings list.
+class _ChoiceList extends StatelessWidget {
+  const _ChoiceList({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: dark ? pal.elevated : const Color(0xFFF3F5F8),
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                color: pal.border.withValues(alpha: 0.6),
+              ),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One network: its name, an optional grey note, and a check when chosen.
+class _ChoiceRow extends StatelessWidget {
+  const _ChoiceRow({
+    required this.label,
+    required this.onTap,
+    this.detail,
+    this.selected = false,
+    this.more = false,
+  });
+
+  final String label;
+  final String? detail;
+  final bool selected;
+
+  /// Leads to another list (shows a chevron instead of a check).
+  final bool more;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 52),
+          padding: const EdgeInsets.fromLTRB(16, 8, 14, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected ? pal.beacon : pal.text,
+                      ),
+                    ),
+                    if (detail != null)
+                      Text(
+                        detail!,
+                        style: TextStyle(fontSize: 13, color: pal.muted),
+                      ),
+                  ],
+                ),
+              ),
+              if (more)
+                Icon(
+                  PhosphorIconsRegular.caretRight,
+                  size: 16,
+                  color: pal.muted,
+                )
+              else if (selected)
+                Icon(PhosphorIconsBold.check, size: 18, color: pal.beacon),
+            ],
+          ),
+        ),
       ),
     );
   }
