@@ -318,6 +318,65 @@ select pg_temp.check(
 reset role;
 
 -- ---------------------------------------------------------------------------
+-- Push: devices and who to alert
+-- ---------------------------------------------------------------------------
+
+set role authenticated;
+select pg_temp.as_user('aaaaaaaa-0000-4000-8000-000000000001');
+select public.register_device('alice-phone-token-0123456789', 'android');
+select public.register_device('alice-phone-token-0123456789', 'android'); -- twice is fine
+select pg_temp.check((select count(*) from public.device_tokens) = 1, 'Alice sees her phone');
+select pg_temp.expect_error(
+  $$insert into public.device_tokens (token, platform) values ('sneaky-token-0123456789', 'ios')$$, '42501');
+
+-- Bob reports no signal halfway along Alice's saved Srisailam trip.
+select pg_temp.as_user('bbbbbbbb-0000-4000-8000-000000000002');
+select pg_temp.check((select count(*) from public.device_tokens) = 0, 'Bob can''t see Alice''s phone');
+insert into public.reports (location, level, operator, tech, comment)
+values ('SRID=4326;POINT(78.6114 16.75)', 'none', 'jio', '4G', 'push test near');
+insert into public.reports (location, level, operator, tech, comment)
+values ('SRID=4326;POINT(77.0 13.0)', 'none', 'jio', '4G', 'push test far');
+insert into public.reports (location, level, operator, tech, comment)
+values ('SRID=4326;POINT(78.6114 16.75)', 'good', 'jio', '4G', 'push test good');
+select pg_temp.expect_error(
+  $$select * from public.who_to_alert_for_report(gen_random_uuid())$$, '42501');
+reset role;
+
+select pg_temp.check(
+  (select token from public.who_to_alert_for_report(
+     (select id from public.reports where comment = 'push test near')))
+    = 'alice-phone-token-0123456789',
+  'Alice hears about a dead zone on her saved route');
+select pg_temp.check(
+  not exists (select 1 from public.who_to_alert_for_report(
+     (select id from public.reports where comment = 'push test far'))),
+  'nobody hears about a report far from their trips');
+select pg_temp.check(
+  not exists (select 1 from public.who_to_alert_for_report(
+     (select id from public.reports where comment = 'push test good'))),
+  'good signal is not news');
+update public.profiles set notify_prefs = notify_prefs || '{"blackspots": false}'
+  where id = 'aaaaaaaa-0000-4000-8000-000000000001';
+select pg_temp.check(
+  not exists (select 1 from public.who_to_alert_for_report(
+     (select id from public.reports where comment = 'push test near'))),
+  'blackspot alerts switched off → no push');
+update public.profiles set notify_prefs = notify_prefs || '{"blackspots": true}'
+  where id = 'aaaaaaaa-0000-4000-8000-000000000001';
+
+-- The phone changes hands: Bob signs in on it, so it's his now.
+set role authenticated;
+select pg_temp.as_user('bbbbbbbb-0000-4000-8000-000000000002');
+select public.register_device('alice-phone-token-0123456789', 'android');
+select pg_temp.as_user('aaaaaaaa-0000-4000-8000-000000000001');
+select pg_temp.check((select count(*) from public.device_tokens) = 0, 'Alice no longer owns it');
+select pg_temp.as_user('bbbbbbbb-0000-4000-8000-000000000002');
+select public.unregister_device('alice-phone-token-0123456789');
+select pg_temp.check((select count(*) from public.device_tokens) = 0, 'Bob signed out → gone');
+reset role;
+delete from public.reports where comment like 'push test%';
+
+-- ---------------------------------------------------------------------------
 -- Delete my account
 -- ---------------------------------------------------------------------------
 
