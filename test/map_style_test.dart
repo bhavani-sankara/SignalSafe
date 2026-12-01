@@ -20,8 +20,8 @@ void main() {
   final trip = _saved('trip', (west: 78, south: 16, east: 79, north: 17.5));
 
   group('pickTiles', () {
-    test('uses the trip map on the phone when it covers the view', () {
-      final tiles = pickTiles(
+    test('uses the trip map on the phone when it covers the view', () async {
+      final tiles = await pickTiles(
         center: const LatLng(16.8, 78.5),
         saved: [trip],
         worldUrl: 'https://maps.example.com/world.pmtiles',
@@ -32,8 +32,8 @@ void main() {
       expect(tiles.pmtilesUrl, 'file:///maps/trip.pmtiles');
     });
 
-    test('uses the world map online outside saved trips', () {
-      final tiles = pickTiles(
+    test('uses the world map online outside saved trips', () async {
+      final tiles = await pickTiles(
         center: const LatLng(28.6, 77.2),
         saved: [trip],
         worldUrl: 'https://maps.example.com/world.pmtiles',
@@ -44,20 +44,53 @@ void main() {
       );
     });
 
-    test('falls back to development tiles only when no world map is set', () {
-      expect(
-        pickTiles(center: const LatLng(28.6, 77.2), saved: [], worldUrl: ''),
-        isA<DevelopmentTiles>(),
+    test(
+      'falls back to development tiles only when no world map is set',
+      () async {
+        expect(
+          await pickTiles(
+            center: const LatLng(28.6, 77.2),
+            saved: [],
+            worldUrl: '',
+          ),
+          isA<DevelopmentTiles>(),
+        );
+        // A saved trip still wins where it covers the view.
+        expect(
+          await pickTiles(
+            center: const LatLng(16.8, 78.5),
+            saved: [trip],
+            worldUrl: '',
+          ),
+          isA<VectorTiles>(),
+        );
+      },
+    );
+
+    test('skips a trip map with nothing at the view, inside its box', () async {
+      // The box round a diagonal trip is mostly empty: only the strip along
+      // the road is saved. Drawing the trip file there would be blank.
+      final tiles = await pickTiles(
+        center: const LatLng(16.8, 78.5),
+        saved: [trip],
+        worldUrl: 'https://maps.example.com/world.pmtiles',
+        hasDetail: (_, _) async => false,
       );
-      // A saved trip still wins where it covers the view.
       expect(
-        pickTiles(
-          center: const LatLng(16.8, 78.5),
-          saved: [trip],
-          worldUrl: '',
-        ),
-        isA<VectorTiles>(),
+        tiles,
+        const MapTiles.vector('https://maps.example.com/world.pmtiles'),
       );
+    });
+
+    test('takes the next saved trip that has map at the view', () async {
+      final other = _saved('other', (west: 78, south: 16, east: 79, north: 18));
+      final tiles = await pickTiles(
+        center: const LatLng(16.8, 78.5),
+        saved: [trip, other],
+        worldUrl: 'https://maps.example.com/world.pmtiles',
+        hasDetail: (m, _) async => m.id == 'other',
+      );
+      expect((tiles as VectorTiles).pmtilesUrl, 'file:///maps/other.pmtiles');
     });
   });
 

@@ -62,22 +62,27 @@ final class DevelopmentTiles extends MapTiles {
 
 /// Picks the tiles for a map looking at [center].
 ///
-/// A trip map on the phone wins whenever it covers [center]: it needs no
+/// A trip map on the phone wins wherever it has map at [center]: it needs no
 /// signal and holds the same data as the world file. Elsewhere the world file
 /// online is used (MapLibre keeps recently seen tiles in its own cache).
-MapTiles pickTiles({
+///
+/// [hasDetail] says whether a trip map really has map at a point, not just
+/// inside the box round the trip (see [OfflineMaps.hasDetailAt]). Without it
+/// the box decides.
+Future<MapTiles> pickTiles({
   required LatLng? center,
   required List<SavedMap> saved,
   String worldUrl = mapTilesUrl,
-}) {
+  Future<bool> Function(SavedMap map, LatLng point)? hasDetail,
+}) async {
   if (center != null && !kIsWeb) {
     for (final m in saved) {
-      if (m.covers(center)) {
-        return MapTiles.vector(
-          Uri.file(m.file.path).toString(),
-          onDevice: true,
-        );
-      }
+      if (!m.covers(center)) continue;
+      if (hasDetail != null && !await hasDetail(m, center)) continue;
+      return MapTiles.vector(
+        Uri.file(m.file.path).toString(),
+        onDevice: true,
+      );
     }
   }
   if (worldUrl.isNotEmpty) return MapTiles.vector(worldUrl);

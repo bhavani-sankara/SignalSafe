@@ -294,6 +294,41 @@ void main() {
       expect(await maps.saved(), isEmpty);
     });
 
+    test('a trip map only counts where it has map, not its whole box', () async {
+      final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
+      final saved = await maps.download(plan, id: 'trip', name: 'trip');
+      expect(saved.maxZoom, plan.maxZoom);
+
+      // On the route: the trip map has it.
+      expect(await maps.hasDetailAt(saved, hyderabad), isTrue);
+      expect(await maps.hasDetailAt(saved, srisailam), isTrue);
+      // Inside the box round the diagonal route but far from the road: the
+      // file has nothing there, so the world map should draw it instead.
+      const offRoute = LatLng(17.3, 78.9);
+      expect(saved.covers(offRoute), isTrue);
+      expect(await maps.hasDetailAt(saved, offRoute), isFalse);
+      // Outside the box altogether.
+      expect(await maps.hasDetailAt(saved, const LatLng(28.6, 77.2)), isFalse);
+
+      // The same answers after reading the map back from the folder.
+      final listed = (await maps.saved()).single;
+      expect(listed.maxZoom, plan.maxZoom);
+      expect(await maps.hasDetailAt(listed, offRoute), isFalse);
+      expect(await maps.hasDetailAt(listed, hyderabad), isTrue);
+    });
+
+    test('tells listeners when a trip map is saved or deleted', () async {
+      var changes = 0;
+      final sub = maps.changes.listen((_) => changes++);
+      final plan = await maps.plan([hyderabad]);
+      await maps.download(plan, id: 'a', name: 'a');
+      await maps.delete('a');
+      await maps.delete('a'); // nothing left to delete: no change
+      await pumpEventQueue();
+      expect(changes, 2);
+      await sub.cancel();
+    });
+
     test('a cancelled download leaves nothing behind', () async {
       final plan = await maps.plan([hyderabad, srisailam]);
       await expectLater(

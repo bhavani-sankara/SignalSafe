@@ -234,8 +234,19 @@ class _AppMapState extends ConsumerState<AppMap> {
   void initState() {
     super.initState();
     if (!AppMap.debugUseStandIn) {
-      _loadSaved();
-      _pick(widget.initialCenter);
+      // Start on the world map straight away; a trip map on the phone takes
+      // over once the saved maps are read, and whenever one is saved.
+      _restyle(
+        mapTilesUrl.isEmpty
+            ? const MapTiles.developmentOnly()
+            : const MapTiles.vector(mapTilesUrl),
+      );
+      ref.listenManual(savedMapsProvider, (_, next) {
+        final saved = next.value;
+        if (saved == null) return; // still reading, or the folder failed
+        _saved = saved;
+        unawaited(_pick(widget.controller.center ?? widget.initialCenter));
+      }, fireImmediately: true);
     }
   }
 
@@ -252,23 +263,18 @@ class _AppMapState extends ConsumerState<AppMap> {
     super.dispose();
   }
 
-  Future<void> _loadSaved() async {
-    // Trip maps are files on a phone; the web build only reads online.
-    if (kIsWeb) return;
-    final maps = ref.read(offlineMapsProvider);
-    if (maps == null) return;
-    try {
-      final saved = await maps.saved();
-      if (!mounted) return;
-      _saved = saved;
-      _pick(widget.controller.center ?? widget.initialCenter);
-    } on Exception {
-      // Can't read the maps folder: the world map online still works.
-    }
-  }
+  /// Bumped on every pick, so a slow check can't undo a newer one.
+  int _pickRun = 0;
 
-  void _pick(LatLng center) {
-    final tiles = pickTiles(center: center, saved: _saved);
+  Future<void> _pick(LatLng center) async {
+    final run = ++_pickRun;
+    final maps = ref.read(offlineMapsProvider);
+    final tiles = await pickTiles(
+      center: center,
+      saved: _saved,
+      hasDetail: maps?.hasDetailAt,
+    );
+    if (!mounted || run != _pickRun) return;
     if (tiles == _tiles && _styleLook == widget.look) return;
     _restyle(tiles);
   }
@@ -415,7 +421,7 @@ class _AppMapState extends ConsumerState<AppMap> {
       },
       onIdle: (_) {
         final center = c.center;
-        if (center != null) _pick(center);
+        if (center != null) unawaited(_pick(center));
       },
       layers: [
         for (final a in widget.areas) ...[

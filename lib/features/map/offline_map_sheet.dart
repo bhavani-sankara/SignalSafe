@@ -300,7 +300,5 @@ class _Line extends StatelessWidget {
 
 /// The map file for a route, if saved; for the map screen.
 final savedTripMapsProvider = FutureProvider<Set<String>>((ref) async {
-  final maps = ref.watch(offlineMapsProvider);
-  if (maps == null) return const {};
-  return {for (final m in await maps.saved()) m.id};
+  return {for (final m in await ref.watch(savedMapsProvider.future)) m.id};
 });
