@@ -116,7 +116,7 @@ Two Edge Functions live in `supabase/functions/`. The app calls them through
 
 | Function | What it does | Needs |
 | --- | --- | --- |
-| `search` | Type-as-you-go place suggestions from Photon (OpenStreetMap). Works in any country; results near you rank first. | Nothing. Optional `PHOTON_URL` for a self-hosted Photon later. |
+| `search` | Type-as-you-go place suggestions from Geoapify (OpenStreetMap data), falling back to openrouteservice when Geoapify is down or out of quota. Works in any country; results near you rank first. | `GEOAPIFY_API_KEY` (free plan). Uses `ORS_API_KEY` for the fallback. |
 | `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [openrouteservice.org](https://openrouteservice.org/dev/#/signup) |
 | `nearest-help` | Hospitals, police, fuel… nearest **by road** (one ORS matrix call), fastest first. Falls back to straight-line order without a key. | The same ORS key |
 
@@ -127,6 +127,7 @@ Keys stay on the server, never in the app. To deploy (from the repo folder):
 
 ```sh
 npx supabase secrets set ORS_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
+npx supabase secrets set GEOAPIFY_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
 npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha
 ```
 

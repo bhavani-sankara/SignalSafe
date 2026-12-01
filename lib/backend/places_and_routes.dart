@@ -1,7 +1,7 @@
 // Place search and real road routes, through our own server functions
 // (supabase/functions/search and supabase/functions/route).
 //
-// Why not call Photon / OpenRouteService straight from the phone? The
+// Why not call Geoapify / OpenRouteService straight from the phone? The
 // routing key would have to ship inside the app, where anyone can pull it
 // out. Going through our functions keeps keys on the server, and lets us
 // swap in self-hosted versions later without an app update.
@@ -23,21 +23,31 @@ class PlaceHit {
     required this.subtitle,
     required this.category,
     required this.point,
+    this.source,
   });
 
-  factory PlaceHit.fromJson(Map<String, dynamic> j) => PlaceHit(
-    id: j['id'] as String,
-    name: j['name'] as String,
-    subtitle: j['subtitle'] as String? ?? '',
-    category: j['category'] as String? ?? 'place',
-    point: LatLng((j['lat'] as num).toDouble(), (j['lng'] as num).toDouble()),
-  );
+  factory PlaceHit.fromJson(Map<String, dynamic> j, {String? source}) =>
+      PlaceHit(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        subtitle: j['subtitle'] as String? ?? '',
+        category: j['category'] as String? ?? 'place',
+        point: LatLng(
+          (j['lat'] as num).toDouble(),
+          (j['lng'] as num).toDouble(),
+        ),
+        source: source,
+      );
 
   final String id;
   final String name;
   final String subtitle;
   final String category;
   final LatLng point;
+
+  /// Which search service found it ('Geoapify', 'openrouteservice'). The
+  /// search screen credits it, as their free plans require.
+  final String? source;
 }
 
 /// One turn-by-turn instruction.
@@ -151,7 +161,11 @@ class PlacesAndRoutes {
       'lang': ?lang,
     });
     final list = (data as Map)['places'] as List? ?? const [];
-    return [for (final p in list) PlaceHit.fromJson(p as Map<String, dynamic>)];
+    final source = data['source'] as String?;
+    return [
+      for (final p in list)
+        PlaceHit.fromJson(p as Map<String, dynamic>, source: source),
+    ];
   }
 
   /// Up to three road routes from [from] to [to], best first.

@@ -65,7 +65,7 @@ export function routesFromOrs(geojson: any, maxPoints = 400): Route[] {
   });
 }
 
-// ── Photon → our place shape ────────────────────────────────────────────────
+// ── Geoapify autocomplete (format=json) → our place shape ──────────────────
 
 export type PlaceHit = {
   id: string;
@@ -77,7 +77,49 @@ export type PlaceHit = {
 };
 
 // deno-lint-ignore no-explicit-any
-export function placesFromPhoton(geojson: any): PlaceHit[] {
+export function placesFromGeoapify(reply: any): PlaceHit[] {
+  // format=json gives { results: [...] }; accept GeoJSON features too, in
+  // case the format parameter is ever dropped.
+  // deno-lint-ignore no-explicit-any
+  const rows: any[] = Array.isArray(reply?.results)
+    ? reply.results
+    : Array.isArray(reply?.features)
+    // deno-lint-ignore no-explicit-any
+    ? reply.features.map((f: any) => f?.properties ?? {})
+    : [];
+  const seen = new Set<string>();
+  const out: PlaceHit[] = [];
+  for (const p of rows) {
+    const lat = p?.lat, lng = p?.lon;
+    if (typeof lat !== "number" || typeof lng !== "number") continue;
+    const name = String(
+      p.name ?? p.address_line1 ?? p.street ?? p.city ?? p.formatted ?? "",
+    ).trim();
+    if (!name) continue;
+    const subtitle = [p.city, p.county, p.state, p.country]
+      .filter((x) => typeof x === "string" && x && x !== name)
+      .filter((x, i, all) => all.indexOf(x) === i)
+      .join(", ");
+    const id = `geoapify:${p.place_id ?? `${round5(lat)},${round5(lng)}`}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      subtitle,
+      category: String(p.result_type ?? "place"),
+      lat: round5(lat),
+      lng: round5(lng),
+    });
+  }
+  return out;
+}
+
+// ── OpenRouteService geocoding (Pelias) → our place shape ──────────────────
+
+// The backup when Geoapify is down or out of quota.
+// deno-lint-ignore no-explicit-any
+export function placesFromPelias(geojson: any): PlaceHit[] {
   const features = Array.isArray(geojson?.features) ? geojson.features : [];
   const seen = new Set<string>();
   const out: PlaceHit[] = [];
@@ -85,21 +127,20 @@ export function placesFromPhoton(geojson: any): PlaceHit[] {
     const p = f?.properties ?? {};
     const [lng, lat] = f?.geometry?.coordinates ?? [];
     if (typeof lat !== "number" || typeof lng !== "number") continue;
-    const name = String(p.name ?? p.street ?? p.city ?? "").trim();
+    const name = String(p.name ?? p.label ?? "").trim();
     if (!name) continue;
-    // "Srisailam, Nandyal, Andhra Pradesh, India", without repeating the name.
-    const subtitle = [p.city, p.county, p.state, p.country]
+    const subtitle = [p.locality, p.county, p.region, p.country]
       .filter((x) => typeof x === "string" && x && x !== name)
       .filter((x, i, all) => all.indexOf(x) === i)
       .join(", ");
-    const id = `${p.osm_type ?? "x"}${p.osm_id ?? `${lat},${lng}`}`;
+    const id = `ors:${p.gid ?? p.id ?? `${lat},${lng}`}`;
     if (seen.has(id)) continue;
     seen.add(id);
     out.push({
       id,
       name,
       subtitle,
-      category: String(p.osm_value ?? p.type ?? "place"),
+      category: String(p.layer ?? "place"),
       lat: round5(lat),
       lng: round5(lng),
     });
