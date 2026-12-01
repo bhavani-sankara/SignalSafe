@@ -46,6 +46,17 @@ const _channel = MethodChannel('signalsafe/sim');
 
 /// Asks Android for the SIM's network. Never throws.
 Future<SimInfo?> readSim() async {
+  // Previews and screenshots on the web, where there's no SIM to read:
+  // --dart-define=FAKE_SIM=234-15|Vodafone UK|GB
+  const fake = String.fromEnvironment('FAKE_SIM');
+  if (fake.isNotEmpty) {
+    final p = fake.split('|');
+    return SimInfo(
+      code: p[0],
+      name: p.length > 1 ? p[1] : null,
+      countryIso: p.length > 2 ? p[2] : null,
+    );
+  }
   try {
     final m = await _channel.invokeMapMethod<String, Object?>('info');
     if (m == null) return null;

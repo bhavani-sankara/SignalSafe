@@ -85,26 +85,18 @@ class ProfileScreen extends ConsumerWidget {
                     _Row(
                       icon: PhosphorIconsRegular.simCard,
                       title: 'Your network',
-                      subtitle: 'Maps and trips show signal for this network',
+                      // The value itself, like a settings row: a long
+                      // name ("Vodafone UK") gets the full width.
+                      subtitle:
+                          session.preferredOperator == detectedSim?.operatorId
+                          ? '${operatorLabel(session.preferredOperator)}'
+                                ' · from your SIM'
+                          : operatorLabel(session.preferredOperator),
                       onTap: () => _pickNetwork(context, ref),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            operatorLabel(session.preferredOperator),
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: context.palette.beacon,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            PhosphorIconsRegular.caretRight,
-                            size: 16,
-                            color: context.palette.muted,
-                          ),
-                        ],
+                      trailing: Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: context.palette.muted,
                       ),
                     ),
                   ],
@@ -291,37 +283,59 @@ class ProfileScreen extends ConsumerWidget {
       title: 'Your network',
       subtitle: detectedSim?.label == null
           ? 'The map, Drive and Community show signal for this network.'
-          : 'Your SIM is on ${detectedSim!.label}, so we picked it for you. '
-                'Using another SIM for mobile data? Pick that one.',
+          : 'Your mobile data runs on ${detectedSim!.label}, so we picked '
+                'it for you. The map, Drive and Community show its signal.',
       builder: (context) => Consumer(
         builder: (context, ref, _) {
           final current = ref.watch(sessionProvider)?.preferredOperator;
           final simOp = detectedSim?.operatorId;
+          // The SIM's network first, then the rest of the country's list.
+          final ops = [
+            ?simOp,
+            for (final op in currentRegion().operatorIds)
+              if (op != simOp) op,
+          ];
           return Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-            child: Wrap(
-              spacing: PillMetrics.gap,
-              runSpacing: PillMetrics.gap,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                for (final op in currentRegion().operatorIds)
-                  FilterChipPill(
-                    label: op == simOp
-                        ? '${operatorLabel(op)} · your SIM'
-                        : operatorLabel(op),
-                    selected: op == current,
-                    onTap: () {
-                      ref.read(localStoreProvider).markNetworkChosen();
-                      ref
-                          .read(sessionProvider.notifier)
-                          .update(
-                            (s) => s.copyWith(
-                              preferredOperator: op,
-                              operatorFilter: op,
-                            ),
-                          );
-                      Navigator.of(context).pop();
-                    },
+                Wrap(
+                  spacing: PillMetrics.gap,
+                  runSpacing: PillMetrics.gap,
+                  children: [
+                    for (final op in ops)
+                      FilterChipPill(
+                        label: op == simOp
+                            ? '${operatorLabel(op)} · your SIM'
+                            : operatorLabel(op),
+                        selected: op == current,
+                        onTap: () {
+                          ref.read(localStoreProvider).markNetworkChosen();
+                          ref
+                              .read(sessionProvider.notifier)
+                              .update(
+                                (s) => s.copyWith(
+                                  preferredOperator: op,
+                                  operatorFilter: op,
+                                ),
+                              );
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                  ],
+                ),
+                if (outsideSignalData()) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Signal maps only cover India so far, so the map and '
+                    'Drive have no signal to show for this network yet.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
+                ],
               ],
             ),
           );

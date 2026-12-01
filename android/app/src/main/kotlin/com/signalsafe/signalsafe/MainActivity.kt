@@ -1,6 +1,8 @@
 package com.signalsafe.signalsafe
 
 import android.content.Context
+import android.os.Build
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,7 +20,16 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 try {
-                    val tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+                    var tm = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+                    // On a dual-SIM phone, read the SIM that carries mobile
+                    // data: that's the network whose signal matters on the
+                    // road. Still no permission needed.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        val dataSub = SubscriptionManager.getDefaultDataSubscriptionId()
+                        if (dataSub != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                            tm = tm.createForSubscriptionId(dataSub)
+                        }
+                    }
                     val ready = tm.simState == TelephonyManager.SIM_STATE_READY
                     result.success(
                         mapOf(

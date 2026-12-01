@@ -66,8 +66,7 @@ const regions = {'IN': india};
 /// one on the SIM, and 112 (which GSM phones accept almost everywhere).
 Region currentRegion() {
   final sim = detectedSim;
-  final code =
-      sim?.countryIso ?? PlatformDispatcher.instance.locale.countryCode;
+  final code = phoneCountry();
   final known = regions[code];
   final simOp = sim?.operatorId;
   if (known != null) {
@@ -92,6 +91,22 @@ Region currentRegion() {
     );
   }
   return india;
+}
+
+/// The country this phone is in, as far as we can tell: the SIM's, then the
+/// phone's country setting. Null when neither says.
+String? phoneCountry() =>
+    detectedSim?.countryIso ?? PlatformDispatcher.instance.locale.countryCode;
+
+/// Countries with signal data behind the map. Elsewhere the picker still
+/// works, but the map has nothing to show for it yet.
+const signalDataCountries = {'IN'};
+
+/// True when the phone looks to be outside every country we have signal
+/// data for. Unknown country counts as covered (we don't nag on a guess).
+bool outsideSignalData() {
+  final c = phoneCountry();
+  return c != null && !signalDataCountries.contains(c);
 }
 
 /// Display name for an operator id from any region.

@@ -56,4 +56,12 @@ void main() {
     detectedSim = const SimInfo(code: '405-857', name: 'Jio', countryIso: 'IN');
     expect(currentRegion().operatorIds, ['jio', 'airtel', 'vi', 'bsnl']);
   });
+
+  test('a SIM from outside India is flagged as having no signal data', () {
+    detectedSim = const SimInfo(code: '234-15', countryIso: 'GB');
+    expect(phoneCountry(), 'GB');
+    expect(outsideSignalData(), isTrue);
+    detectedSim = const SimInfo(code: '405-857', countryIso: 'IN');
+    expect(outsideSignalData(), isFalse);
+  });
 }
