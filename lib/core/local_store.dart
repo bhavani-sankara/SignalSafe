@@ -98,6 +98,16 @@ class LocalStore {
   Future<void> saveOutbox(List<Map<String, dynamic>> ops) =>
       _kv.write(_outboxKey, ops.isEmpty ? null : jsonEncode(ops));
 
+  // ── Network choice ────────────────────────────────────────────────────────
+
+  static const _networkChosenKey = 'network_chosen.v1';
+
+  /// True once the person picked a network by hand. Until then the app
+  /// follows the SIM.
+  bool networkChosen() => _kv.read(_networkChosenKey) == 'yes';
+
+  Future<void> markNetworkChosen() => _kv.write(_networkChosenKey, 'yes');
+
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   List<Map<String, dynamic>>? _list(String key) {

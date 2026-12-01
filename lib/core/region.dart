@@ -4,6 +4,8 @@
 
 import 'dart:ui' show PlatformDispatcher;
 
+import 'sim.dart';
+
 class NetworkOperator {
   const NetworkOperator(this.id, this.label);
 
@@ -56,11 +58,40 @@ const india = Region(
 /// Countries the app has data for. Only India has signal data today.
 const regions = {'IN': india};
 
-/// The region for this phone: from the device's country setting, falling
-/// back to India (the only country with signal data so far).
+/// The region for this phone. The SIM's country wins (a traveller's phone
+/// may be set to English (US) but carry an Indian SIM); then the phone's
+/// country setting; then India, the only country with signal data so far.
+///
+/// A country we have no list for still works: its networks are just the
+/// one on the SIM, and 112 (which GSM phones accept almost everywhere).
 Region currentRegion() {
-  final code = PlatformDispatcher.instance.locale.countryCode;
-  return regions[code] ?? india;
+  final sim = detectedSim;
+  final code =
+      sim?.countryIso ?? PlatformDispatcher.instance.locale.countryCode;
+  final known = regions[code];
+  final simOp = sim?.operatorId;
+  if (known != null) {
+    if (simOp == null || known.operatorIds.contains(simOp)) return known;
+    // A network on the SIM that our list doesn't have (say MTNL): add it.
+    return Region(
+      code: known.code,
+      name: known.name,
+      operators: [
+        ...known.operators,
+        NetworkOperator(simOp, sim!.label ?? simOp),
+      ],
+      emergency: known.emergency,
+    );
+  }
+  if (sim != null && simOp != null && code != null) {
+    return Region(
+      code: code,
+      name: code,
+      operators: [NetworkOperator(simOp, sim.label ?? simOp)],
+      emergency: const [EmergencyNumber('112', 'Emergency')],
+    );
+  }
+  return india;
 }
 
 /// Display name for an operator id from any region.
@@ -70,5 +101,7 @@ String? regionOperatorLabel(String id) {
       if (o.id == id) return o.label;
     }
   }
+  final sim = detectedSim;
+  if (sim != null && sim.operatorId == id) return sim.label;
   return null;
 }

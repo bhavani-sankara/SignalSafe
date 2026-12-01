@@ -7,7 +7,9 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
 import '../../core/region.dart';
+import '../../core/local_store.dart';
 import '../../core/session.dart';
+import '../../core/sim.dart';
 import '../auth/require_account.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
@@ -287,11 +289,14 @@ class ProfileScreen extends ConsumerWidget {
     showStagedSheet<void>(
       context: context,
       title: 'Your network',
-      subtitle:
-          'The map, Drive and Community show signal for this network.',
+      subtitle: detectedSim?.label == null
+          ? 'The map, Drive and Community show signal for this network.'
+          : 'Your SIM is on ${detectedSim!.label}, so we picked it for you. '
+                'Using another SIM for mobile data? Pick that one.',
       builder: (context) => Consumer(
         builder: (context, ref, _) {
           final current = ref.watch(sessionProvider)?.preferredOperator;
+          final simOp = detectedSim?.operatorId;
           return Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
             child: Wrap(
@@ -300,9 +305,12 @@ class ProfileScreen extends ConsumerWidget {
               children: [
                 for (final op in currentRegion().operatorIds)
                   FilterChipPill(
-                    label: operatorLabel(op),
+                    label: op == simOp
+                        ? '${operatorLabel(op)} · your SIM'
+                        : operatorLabel(op),
                     selected: op == current,
                     onTap: () {
+                      ref.read(localStoreProvider).markNetworkChosen();
                       ref
                           .read(sessionProvider.notifier)
                           .update(
