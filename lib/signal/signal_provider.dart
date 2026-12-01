@@ -8,12 +8,15 @@
 // Rule for new code: never read signal levels straight from the catalog in
 // a widget; add a method here instead.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../core/models.dart';
 import '../core/region.dart';
 import '../core/session.dart';
+import 'coverage_signal_provider.dart';
 
 /// Strength words used everywhere: 'good', 'moderate', 'weak', 'none'.
 typedef SignalLevel = String;
@@ -85,5 +88,17 @@ class MockSignalProvider implements SignalProvider {
 /// Null until the session (mock catalog) has loaded.
 final signalProvider = Provider<SignalProvider?>((ref) {
   final session = ref.watch(sessionProvider);
-  return session == null ? null : MockSignalProvider(session);
+  if (session == null) return null;
+  final mock = MockSignalProvider(session);
+  // Candidate approach, only with --dart-define=SIGNAL_SOURCE=coverage.
+  final fetcher = ref.watch(coverageFetcherProvider);
+  if (fetcher == null) return mock;
+  ref.watch(coverageVersionProvider);
+  final bump = ref.read(coverageVersionProvider.notifier).bump;
+  unawaited(
+    prefetchCoverage(fetcher, [
+      for (final r in session.catalog.routes) r.points,
+    ], bump),
+  );
+  return CoverageSignalProvider(ref.read(coverageCacheProvider), mock);
 });
