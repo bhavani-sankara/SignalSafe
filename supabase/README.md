@@ -117,7 +117,7 @@ Two Edge Functions live in `supabase/functions/`. The app calls them through
 | Function | What it does | Needs |
 | --- | --- | --- |
 | `search` | Type-as-you-go place suggestions from Geoapify (OpenStreetMap data), falling back to openrouteservice when Geoapify is down or out of quota. Works in any country; results near you rank first. | `GEOAPIFY_API_KEY` (free plan). Uses `ORS_API_KEY` for the fallback. |
-| `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [openrouteservice.org](https://openrouteservice.org/dev/#/signup) |
+| `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [account.heigit.org](https://account.heigit.org) (openrouteservice now lives at `api.heigit.org`) |
 | `nearest-help` | Hospitals, police, fuel… nearest **by road** (one ORS matrix call), fastest first. Falls back to straight-line order without a key. | The same ORS key |
 
 The database function `describe_location(lat, lng)` turns a spot into "400 m NE of Sri

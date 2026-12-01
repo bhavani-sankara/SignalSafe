@@ -23,7 +23,10 @@ import { type PlaceHit, placesFromGeoapify, placesFromPelias } from
   "../_shared/shape.ts";
 
 const GEOAPIFY = Deno.env.get("GEOAPIFY_URL") ?? "https://api.geoapify.com";
-const ORS = Deno.env.get("ORS_URL") ?? "https://api.openrouteservice.org";
+// openrouteservice's geocoder (Pelias) moved from
+// api.openrouteservice.org/geocode to api.heigit.org/pelias/v1 (the old
+// host answers 410 Gone since 2026-11). Same API key as routing.
+const PELIAS = Deno.env.get("PELIAS_URL") ?? "https://api.heigit.org/pelias";
 
 type Ask = {
   q: string;
@@ -56,7 +59,7 @@ async function geoapify(a: Ask): Promise<PlaceHit[]> {
 async function openRouteService(a: Ask): Promise<PlaceHit[]> {
   const key = Deno.env.get("ORS_API_KEY");
   if (!key) throw new Error("ORS_API_KEY not set");
-  const url = new URL(`${ORS}/geocode/autocomplete`);
+  const url = new URL(`${PELIAS}/v1/autocomplete`);
   url.searchParams.set("text", a.q);
   url.searchParams.set("size", String(a.limit));
   if (a.lat !== undefined && a.lng !== undefined) {
