@@ -31,12 +31,23 @@ class Region {
     required this.name,
     required this.operators,
     required this.emergency,
+    this.more = const [],
   });
+
+  /// How many networks a country shows up front; the rest wait under
+  /// "Other network".
+  static const mainCount = 4;
 
   /// ISO 3166 country code, e.g. 'IN'.
   final String code;
   final String name;
+
+  /// The country's main networks, biggest first. Every screen that lists
+  /// networks (signal levels, the assistant) uses these.
   final List<NetworkOperator> operators;
+
+  /// The country's smaller networks, for the picker's "Other network".
+  final List<NetworkOperator> more;
 
   /// First entry is the number to call first in an emergency.
   final List<EmergencyNumber> emergency;
@@ -75,7 +86,8 @@ void loadRegions(String json) {
     out[cc] = Region(
       code: cc,
       name: c['name'] as String,
-      operators: ops,
+      operators: ops.take(Region.mainCount).toList(),
+      more: ops.skip(Region.mainCount).toList(),
       emergency: [
         for (final e in c['emergency'] as List)
           EmergencyNumber(e['number'] as String, e['label'] as String),
@@ -112,12 +124,19 @@ Region currentRegion() {
   final simOp = sim?.operatorId;
   if (known == null) return _unknown(code);
   if (simOp == null || known.operatorIds.contains(simOp)) return known;
+  // The SIM's network is one of the smaller ones, or not in the data at
+  // all: it still belongs up front for this phone.
+  final listed = known.more.where((o) => o.id == simOp).firstOrNull;
   return Region(
     code: known.code,
     name: known.name,
     operators: [
       ...known.operators,
-      NetworkOperator(simOp, sim!.label ?? simOp),
+      listed ?? NetworkOperator(simOp, sim!.label ?? simOp),
+    ],
+    more: [
+      for (final o in known.more)
+        if (o.id != simOp) o,
     ],
     emergency: known.emergency,
   );
@@ -159,7 +178,7 @@ bool outsideSignalData() {
 String? regionOperatorLabel(String id) {
   final here = regions[phoneCountry()];
   for (final r in [?here, ...regions.values]) {
-    for (final o in r.operators) {
+    for (final o in [...r.operators, ...r.more]) {
       if (o.id == id) return o.label;
     }
   }

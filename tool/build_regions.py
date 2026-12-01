@@ -57,7 +57,7 @@ NOT_CONSUMER = re.compile(
     r'police|military|defen[cs]e|trunk|TETRA|PMR|LMR|emergency services)\b',
     re.I,
 )
-MAX_NETWORKS = 6
+MAX_NETWORKS = 40  # the app shows 4; the rest go under "Other network"
 
 
 def fetch(url: str) -> bytes:
