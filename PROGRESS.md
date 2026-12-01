@@ -1,6 +1,6 @@
 # SignalSafe Progress
 
-**Last updated:** 2026-12-01 (covers everything merged up to PR #38, plus the open work)
+**Last updated:** 2026-12-01 (covers everything merged up to PR #42, plus the open work)
 
 SignalSafe helps drivers see where mobile signal drops along a route before they go, and keeps them safe when it does. It started as a Flutter demo on mock data. It is now a real app: there's a Supabase backend, real search and routes, phone-stored emergency contacts, an SOS that calls 112 and texts your location, offline map downloads, and a network picker that reads your SIM in any country.
 
@@ -31,7 +31,7 @@ All screenshots below are the latest version of each screen, taken from web buil
 | Location permission sheet + routes from real GPS | ✅ Merged (#37) |
 | First-run cleanup (no demo Gachibowli/Srisailam) | ✅ Merged (#38) |
 | "My network" wording when network is unknown | 🟡 Open PR #40 |
-| openrouteservice moved to api.heigit.org | 🟡 Open PR #41 (fixes the live route 502) |
+| openrouteservice moved to api.heigit.org | ✅ Merged (#41), functions need redeploying |
 | Rank networks by real tower counts (OpenCellID) | 🟡 Open PR #39, waiting on a tower count from Rehaan's laptop |
 | Draw maps with MapLibre (online + offline) | 🔨 In progress |
 | Where online map tiles come from | ❓ Decision pending (Rehaan) |
@@ -82,7 +82,7 @@ Picking a place fetches up to 3 real road routes from openrouteservice, and the 
 
 <img src="docs/progress/09-routes-from-gps.jpg" width="200" alt="Route starting from your location"> <img src="docs/progress/10-real-routes.jpg" width="420" alt="Real road routes drawn on the map">
 
-> ⚠️ openrouteservice shut down its old URL on 2026-11-24, so live routes return 502 until **PR #41** (move to `api.heigit.org`) is merged and the functions are redeployed. The existing API key works with the new URL.
+> ⚠️ openrouteservice shut down its old URL on 2026-11-24. **PR #41** moved the functions to `api.heigit.org` (the existing API key works there). Live routes work again once `route`, `nearest-help` and `search` are redeployed.
 
 ### Drive sheet
 
@@ -172,7 +172,7 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 ## In progress and waiting
 
 - **PR #40, "my network" wording:** ready for review.
-- **PR #41, openrouteservice URL:** ready for review. Live routes are broken until it's merged and the `route` / `nearest-help` / `search` functions are redeployed.
+- **Redeploy functions after #41:** `npx supabase functions deploy route search nearest-help`, so live routes use `api.heigit.org`.
 - **PR #39, network ranking by OpenCellID:** built and tested with a fake export. The cloud can't reach opencellid.org, so the tower count has to run on Rehaan's laptop. Then the network order gets regenerated (e.g. the US comes out Verizon, T-Mobile, AT&T).
 - **MapLibre switch:** replacing `flutter_map` with `maplibre_gl` so one map source draws both online and downloaded maps (style, route lines, markers, camera). It's being built on a branch and tested with a small local map file.
 - **Map tile hosting (decision for Rehaan):** today the map loads from `tile.openstreetmap.org`, whose rules forbid heavy app use, so it can't ship. The recommended option is our own world map on Cloudflare R2 for online *and* offline (about $2–5/month to start, one ~15-minute setup). The alternatives are Protomaps' hosted API (non-commercial and bans navigation use), MapTiler ($30/month+, different look offline), or keeping OSM temporarily.
