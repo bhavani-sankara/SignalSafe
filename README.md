@@ -6,8 +6,6 @@ SignalSafe is a Flutter app for drivers on remote roads. You pick a destination 
 
 📈 **What's done so far, with screenshots of every screen:** [PROGRESS.md](PROGRESS.md)
 
-<img src="docs/progress/05-map-home.jpg" width="420" alt="Map home"> <img src="docs/progress/18-sos.jpg" width="420" alt="SOS screen">
-
 ## Features
 
 - **Map home and Signal Check.** A Maps-style map with a draggable sheet, plus help-point chips (Hospitals, Police, Fuel) and layers for dead zones, help points and signal reports. Signal Check answers questions like "Where does my network drop near me?"
