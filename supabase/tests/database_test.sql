@@ -234,6 +234,9 @@ reset role;
 select pg_temp.check(public.network_family('405-857') = 'jio', 'Jio code maps to jio');
 select pg_temp.check(public.network_family('404-45') = 'airtel', 'Airtel code maps to airtel');
 select pg_temp.check(public.network_family('234-15') = '234-15', 'unknown codes are their own family');
+select pg_temp.check(public.network_family('404-78') = 'vi', '404-78 is Vi (Madhya Pradesh), not BSNL');
+select pg_temp.check(public.network_family('405-908') = 'vi', 'newer Vi codes map to vi');
+select pg_temp.check(public.network_family('404-91') = '404-91', 'Aircel (shut 2018) is not Airtel');
 select pg_temp.check(public.score_level(public.dbm_score(-80, '4G')) = 'good', '-80 dBm 4G is good');
 select pg_temp.check(public.score_level(public.dbm_score(-118, '4G')) = 'none', '-118 dBm 4G is none');
 

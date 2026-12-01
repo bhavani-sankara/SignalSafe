@@ -200,7 +200,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
     return SessionGate(
       builder: (context, session) {
         final pal = context.palette;
-        final emergency = currentRegion().emergency.first;
+        final emergency = emergencyRegion().emergency.first;
         final recipients = sosRecipients(session.contacts);
         final message = _message(session);
         final before = ref.watch(lastDescriptionProvider);
