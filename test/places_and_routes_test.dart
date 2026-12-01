@@ -76,6 +76,42 @@ void main() {
     expect(routes.single.steps.single.text, 'Head south');
   });
 
+  test('nearest help by road, fastest first', () async {
+    reply = {
+      'byRoad': true,
+      'help': [
+        {
+          'id': 'b',
+          'kind': 'hospital',
+          'name': 'Area Hospital',
+          'subtitle': '',
+          'lat': 16.388,
+          'lng': 78.761,
+          'distance_m': 6000,
+          'roadKm': 6.4,
+          'driveMin': 8,
+        },
+        {
+          'id': 'c',
+          'kind': 'police',
+          'name': 'Outpost',
+          'subtitle': '',
+          'lat': 16.4,
+          'lng': 78.7,
+          'distance_m': 1000,
+        },
+      ],
+    };
+    final help = await api.nearestHelp(
+      const LatLng(16.39, 78.76),
+      kinds: ['hospital', 'police'],
+    );
+    expect(calls.single.$1, 'nearest-help');
+    expect(help.first.driveMin, 8);
+    expect(help.last.driveMin, isNull);
+    expect(help.last.straightKm, 1.0);
+  });
+
   test('distance labels', () {
     const a = LatLng(17.44, 78.35);
     expect(distanceLabel(a, const LatLng(17.4445, 78.35)), '500 m');

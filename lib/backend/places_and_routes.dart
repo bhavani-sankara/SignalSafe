@@ -75,6 +75,42 @@ class PlannedRoute {
   final List<RouteStep> steps;
 }
 
+/// A hospital, police station, fuel pump… and how far it is by road.
+class HelpNearby {
+  const HelpNearby({
+    required this.id,
+    required this.kind,
+    required this.name,
+    required this.subtitle,
+    required this.point,
+    required this.straightKm,
+    this.roadKm,
+    this.driveMin,
+  });
+
+  factory HelpNearby.fromJson(Map<String, dynamic> j) => HelpNearby(
+    id: j['id'] as String,
+    kind: j['kind'] as String,
+    name: j['name'] as String,
+    subtitle: j['subtitle'] as String? ?? '',
+    point: LatLng((j['lat'] as num).toDouble(), (j['lng'] as num).toDouble()),
+    straightKm: (j['distance_m'] as num).toDouble() / 1000,
+    roadKm: (j['roadKm'] as num?)?.toDouble(),
+    driveMin: (j['driveMin'] as num?)?.toInt(),
+  );
+
+  final String id;
+  final String kind;
+  final String name;
+  final String subtitle;
+  final LatLng point;
+  final double straightKm;
+
+  /// Null when routing was unavailable or the road can't reach it.
+  final double? roadKm;
+  final int? driveMin;
+}
+
 /// "Srisailam · 182 km", worked out on the phone so it costs no extra call.
 String distanceLabel(LatLng from, LatLng to) {
   final m = const Distance()(from, to);
@@ -134,6 +170,27 @@ class PlacesAndRoutes {
     final list = (data as Map)['routes'] as List? ?? const [];
     return [
       for (final r in list) PlannedRoute.fromJson(r as Map<String, dynamic>),
+    ];
+  }
+}
+
+extension NearestHelp on PlacesAndRoutes {
+  /// The quickest help points to reach by road from [here], fastest first.
+  /// Falls back to straight-line order when routing is unavailable.
+  Future<List<HelpNearby>> nearestHelp(
+    LatLng here, {
+    List<String>? kinds,
+    int max = 5,
+  }) async {
+    final data = await _call('nearest-help', {
+      'lat': here.latitude,
+      'lng': here.longitude,
+      'kinds': ?kinds,
+      'max': max,
+    });
+    final list = (data as Map)['help'] as List? ?? const [];
+    return [
+      for (final h in list) HelpNearby.fromJson(h as Map<String, dynamic>),
     ];
   }
 }

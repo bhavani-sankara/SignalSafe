@@ -57,3 +57,25 @@ assert.equal(places[0].category, "town");
 assert.equal(places[1].subtitle, "United Kingdom"); // city == name, not repeated
 
 console.log("All function helper tests passed.");
+
+// ── Nearest help by road ────────────────────────────────────────────────────
+import { rankByRoad } from "../supabase/functions/_shared/shape.ts";
+
+const pts = [
+  { id: "a", kind: "hospital", name: "Across the river", subtitle: "", lat: 0, lng: 0, distance_m: 3000 },
+  { id: "b", kind: "hospital", name: "Down the road", subtitle: "", lat: 0, lng: 0, distance_m: 6000 },
+  { id: "c", kind: "hospital", name: "Unreachable", subtitle: "", lat: 0, lng: 0, distance_m: 1000 },
+];
+const byRoad = rankByRoad(pts, {
+  durations: [[1500, 480, null]],
+  distances: [[21000, 6400, null]],
+});
+assert.deepEqual(byRoad.map((p) => p.id), ["b", "a", "c"]);
+assert.equal(byRoad[0].driveMin, 8);
+assert.equal(byRoad[0].roadKm, 6.4);
+assert.equal(byRoad[2].driveMin, null);
+// No matrix: straight-line order kept, no drive times.
+const plain = rankByRoad(pts, null);
+assert.deepEqual(plain.map((p) => p.id), ["a", "b", "c"]);
+assert.equal(plain[0].driveMin, null);
+console.log("Nearest-help tests passed.");

@@ -118,12 +118,16 @@ Two Edge Functions live in `supabase/functions/`. The app calls them through
 | --- | --- | --- |
 | `search` | Type-as-you-go place suggestions from Photon (OpenStreetMap). Works in any country; results near you rank first. | Nothing. Optional `PHOTON_URL` for a self-hosted Photon later. |
 | `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [openrouteservice.org](https://openrouteservice.org/dev/#/signup) |
+| `nearest-help` | Hospitals, police, fuel… nearest **by road** (one ORS matrix call), fastest first. Falls back to straight-line order without a key. | The same ORS key |
+
+The database function `describe_location(lat, lng)` turns a spot into "400 m NE of Sri
+Bhramaramba temple" for SOS messages, using landmarks in `pois` (imported from OSM).
 
 Keys stay on the server, never in the app. To deploy (from the repo folder):
 
 ```sh
 npx supabase secrets set ORS_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
-npx supabase functions deploy route search --project-ref qklgdscmtmfbgcfstyha
+npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha
 ```
 
 Both functions take signed-out calls too (`verify_jwt = false` in `config.toml`) and limit how

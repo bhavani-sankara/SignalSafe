@@ -106,3 +106,49 @@ export function placesFromPhoton(geojson: any): PlaceHit[] {
   }
   return out;
 }
+
+// ── Nearest help by road ────────────────────────────────────────────────────
+
+export type HelpPoint = {
+  id: string;
+  kind: string;
+  name: string;
+  subtitle: string;
+  lat: number;
+  lng: number;
+  distance_m: number; // as the crow flies
+};
+
+export type RankedHelp = HelpPoint & {
+  roadKm: number | null;
+  driveMin: number | null;
+};
+
+/**
+ * Orders help points by drive time, using an OpenRouteService matrix reply
+ * (one source, one destination per point). A point the matrix can't reach
+ * (null) goes after the reachable ones. Without a matrix, keeps the
+ * straight-line order.
+ */
+export function rankByRoad(
+  points: HelpPoint[],
+  // deno-lint-ignore no-explicit-any
+  matrix: any | null,
+): RankedHelp[] {
+  const durations: (number | null)[] = matrix?.durations?.[0] ?? [];
+  const distances: (number | null)[] = matrix?.distances?.[0] ?? [];
+  const ranked = points.map((p, i): RankedHelp => {
+    const s = durations[i];
+    const m = distances[i];
+    return {
+      ...p,
+      driveMin: typeof s === "number" ? Math.max(1, Math.round(s / 60)) : null,
+      roadKm: typeof m === "number" ? Math.round(m / 100) / 10 : null,
+    };
+  });
+  if (!matrix) return ranked;
+  return ranked.sort((a, b) =>
+    (a.driveMin ?? Infinity) - (b.driveMin ?? Infinity) ||
+    a.distance_m - b.distance_m
+  );
+}
