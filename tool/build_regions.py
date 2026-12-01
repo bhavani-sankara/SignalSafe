@@ -162,8 +162,9 @@ def build_networks(rows, towers, overrides):
                 }
             )
         nets.sort(key=lambda n: -n['_score'])
-        # A sourced order from overrides.json wins (ids listed first, in order).
-        order = ov.get('order', [])
+        # Without tower counts, a sourced order from overrides.json wins (ids
+        # listed first, in order). Real tower counts make it unnecessary.
+        order = [] if towers else ov.get('order', [])
         nets.sort(key=lambda n: order.index(n['id']) if n['id'] in order else len(order))
         nets = nets[:MAX_NETWORKS]
         for n in nets:
