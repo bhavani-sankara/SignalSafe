@@ -123,13 +123,16 @@ Two Edge Functions live in `supabase/functions/`. The app calls them through
 The database function `describe_location(lat, lng)` turns a spot into "400 m NE of Sri
 Bhramaramba temple" for SOS messages, using landmarks in `pois` (imported from OSM).
 
-Keys stay on the server, never in the app. To deploy (from the repo folder):
+Keys stay on the server, never in the app. Setting a key is a one-time step (from the repo folder):
 
 ```sh
 npx supabase secrets set ORS_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
 npx supabase secrets set GEOAPIFY_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
-npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha
 ```
+
+Deploying the functions themselves happens automatically after a merge (see
+[Automatic deploys](#automatic-deploys)). By hand, if you ever need it:
+`npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha`.
 
 Both functions take signed-out calls too (`verify_jwt = false` in `config.toml`) and limit how
 often one address can call them. Test the pure helpers with
@@ -176,3 +179,32 @@ passes within 3 km (if their blackspot alerts are on). To switch it on:
 
 Seeded reports start with pretend vote counts (from the mock "agreement"). The first real vote
 on one recounts it from real votes only.
+
+## Automatic deploys
+
+`.github/workflows/deploy-supabase.yml` ships the backend after every merge to `main`, once
+the **Checks** workflow has passed. It compares the merged code with the last successful
+deploy and:
+
+- runs `supabase db push` if anything in `migrations/` is new (it prints the list first, never
+  sends `seed.sql`, and stops with an error if the live database has a migration this repo
+  doesn't know about);
+- deploys only the Edge Functions whose folder changed (all of them if `functions/_shared/` or
+  `config.toml` changed);
+- does nothing if `supabase/` didn't change.
+
+If the tests fail, nothing is deployed. Actions tab → **Deploy Supabase** → **Run workflow**
+deploys every function and any pending migration by hand.
+
+One-time setup: two repository secrets in GitHub (Settings → Secrets and variables →
+Actions → New repository secret):
+
+| Secret | Where to get it |
+| --- | --- |
+| `SUPABASE_ACCESS_TOKEN` | supabase.com → avatar → Account preferences → Access Tokens → Generate new token |
+| `SUPABASE_DB_PASSWORD` | the database password set when the project was created (Project Settings → Database → Reset database password if it's lost) |
+
+Still by hand: adding or changing **function secrets** (`supabase secrets set ...`, such as a new
+API key), **deleting** a function, and dashboard-only settings (auth providers, webhooks).
+Migrations must stay backwards compatible: the app people already have installed keeps calling
+the old tables and RPCs after the deploy.
