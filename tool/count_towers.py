@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Counts cell towers per mobile network in an OpenCellID export, so
+r"""Counts cell towers per mobile network in an OpenCellID export, so
 tool/build_regions.py can rank each country's networks by real coverage.
 
     python3 tool/count_towers.py cell_towers.csv.gz -o towers.csv
