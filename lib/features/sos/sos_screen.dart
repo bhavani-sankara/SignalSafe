@@ -177,8 +177,23 @@ class _SosScreenState extends ConsumerState<SosScreen> {
   Future<void> _addContact() async {
     final picked = await ref.read(contactPickerProvider).pick();
     if (picked == null) return;
+    final phone = cleanPhone(picked.phone);
+    if (phone == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "${picked.name}'s number (${picked.phone}) doesn't look like "
+              'a phone number. Pick another, or add them in Safety.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    final name = cleanContactName(picked.name, phone: phone);
     ref.read(sessionProvider.notifier).update((s) {
-      if (s.contacts.any((c) => phoneKey(c.phone) == phoneKey(picked.phone))) {
+      if (s.contacts.any((c) => phoneKey(c.phone) == phoneKey(phone))) {
         return s;
       }
       return s.copyWith(
@@ -186,8 +201,8 @@ class _SosScreenState extends ConsumerState<SosScreen> {
           ...s.contacts,
           EmergencyContact(
             id: 'c${DateTime.now().millisecondsSinceEpoch}',
-            name: picked.name,
-            phone: picked.phone,
+            name: name,
+            phone: phone,
             preferred: s.contacts.isEmpty,
           ),
         ],
