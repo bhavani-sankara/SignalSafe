@@ -401,28 +401,42 @@ class SafetyScreen extends ConsumerWidget {
   Future<void> _pickContact(BuildContext context, WidgetRef ref) async {
     final picked = await ref.read(contactPickerProvider).pick();
     if (picked == null) return;
+    final phone = cleanPhone(picked.phone);
+    if (phone == null) {
+      // Not something we could dial or back up. Let them fix it by hand.
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "${picked.name}'s number (${picked.phone}) doesn't look like "
+              'a phone number. Add them with Add contact instead.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    final name = cleanContactName(picked.name, phone: phone);
     var duplicate = false;
     ref.read(sessionProvider.notifier).update((s) {
-      duplicate = s.contacts.any(
-        (c) => phoneKey(c.phone) == phoneKey(picked.phone),
-      );
+      duplicate = s.contacts.any((c) => phoneKey(c.phone) == phoneKey(phone));
       if (duplicate) return s;
       return s.copyWith(
         contacts: [
           ...s.contacts,
           EmergencyContact(
             id: 'c${DateTime.now().millisecondsSinceEpoch}',
-            name: picked.name,
-            phone: picked.phone,
+            name: name,
+            phone: phone,
             preferred: s.contacts.isEmpty,
           ),
         ],
       );
     });
     if (duplicate && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${picked.name} is already on your list.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$name is already on your list.')));
     }
   }
 
@@ -755,15 +769,19 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
   Future<void> _fromContacts() async {
     final picked = await ref.read(contactPickerProvider).pick();
     if (picked == null || !mounted) return;
-    _name.text = picked.name;
-    _phone.text = picked.phone;
+    final phone = cleanPhone(picked.phone);
+    _name.text = cleanContactName(picked.name, phone: phone ?? picked.phone);
+    // A messy number goes in as it is, and the form says what's wrong.
+    _phone.text = phone ?? picked.phone;
+    _formKey.currentState?.validate();
   }
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
+    final phone = cleanPhone(_phone.text)!;
     Navigator.pop(context, (
-      name: _name.text.trim(),
-      phone: _phone.text.trim(),
+      name: cleanContactName(_name.text, phone: phone),
+      phone: phone,
     ));
   }
 
@@ -790,16 +808,18 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
               controller: _name,
               autofocus: !adding,
               decoration: const InputDecoration(labelText: 'Name'),
-              validator: (v) =>
-                  v == null || v.trim().isEmpty ? 'Enter a name.' : null,
+              textCapitalization: TextCapitalization.words,
+              validator: nameProblem,
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: _phone,
-              decoration: const InputDecoration(labelText: 'Phone'),
+              decoration: const InputDecoration(
+                labelText: 'Phone',
+                errorMaxLines: 2,
+              ),
               keyboardType: TextInputType.phone,
-              validator: (v) =>
-                  v == null || v.trim().isEmpty ? 'Enter a number.' : null,
+              validator: phoneProblem,
             ),
           ],
         ),
