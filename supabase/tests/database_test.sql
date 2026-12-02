@@ -477,5 +477,34 @@ set role anon;
 select pg_temp.expect_error($$select public.delete_my_account()$$, '42501');
 reset role;
 
+-- ---------------------------------------------------------------------------
+-- Shared rate limits for the Edge Functions (take_api_calls).
+-- ---------------------------------------------------------------------------
+reset role;
+set role service_role;
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:a","seconds":60,"limit":2},{"bucket":"t:b","seconds":86400,"limit":5}]') is null,
+  'first call is within limits');
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:a","seconds":60,"limit":2},{"bucket":"t:b","seconds":86400,"limit":5}]') is null,
+  'second call is within limits');
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:a","seconds":60,"limit":2},{"bucket":"t:b","seconds":86400,"limit":5}]') = 0,
+  'third call breaks the minute limit (position 0)');
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:c","seconds":60,"limit":9},{"bucket":"t:b","seconds":86400,"limit":3}]') = 1,
+  'reports the limit that broke (position 1)');
+reset role;
+select pg_temp.check(
+  (select calls from public.api_usage where bucket = 't:b') = 4,
+  'every bucket is counted, even when another one is over');
+set role anon;
+select pg_temp.expect_error($$select public.take_api_calls('[]')$$, '42501');
+select pg_temp.expect_error($$select * from public.api_usage$$, '42501');
+reset role;
+set role authenticated;
+select pg_temp.expect_error($$select public.take_api_calls('[]')$$, '42501');
+reset role;
+
 \o
 \echo 'All database tests passed.'
