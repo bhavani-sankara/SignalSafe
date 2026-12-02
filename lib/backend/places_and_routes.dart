@@ -9,6 +9,8 @@
 // Routes come back as plain lines. Colouring them by signal is the signal
 // provider's job (lib/signal/signal_provider.dart), not this file's.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -127,6 +129,28 @@ String distanceLabel(LatLng from, LatLng to) {
   if (m < 1000) return '${(m / 10).round() * 10} m';
   if (m < 10000) return '${(m / 1000).toStringAsFixed(1)} km';
   return '${(m / 1000).round()} km';
+}
+
+/// Why a call to our server functions failed, so screens can say what's
+/// actually wrong instead of always blaming the person's internet.
+enum CallFailure {
+  /// The request never reached the server: no connection, DNS failure.
+  offline,
+
+  /// No answer in time: a weak connection or a slow server.
+  slow,
+
+  /// The server answered with an error: our side or a provider is down.
+  server,
+}
+
+CallFailure callFailure(Object error) {
+  if (error is TimeoutException) return CallFailure.slow;
+  if (error is FunctionsFetchException) return CallFailure.offline;
+  if (error is FunctionException) return CallFailure.server;
+  // Anything else thrown on the way (a socket error from another client in
+  // tests or future code) most likely means no connection.
+  return CallFailure.offline;
 }
 
 /// Talks to the two functions. Throws when they can't be reached, so the

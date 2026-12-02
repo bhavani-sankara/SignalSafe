@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show FunctionsFetchException, FunctionsHttpException;
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/backend/places_and_routes.dart';
@@ -99,7 +101,7 @@ void main() {
   group('search screen online', () {
     late List<String> calls;
     late Completer<void> routeGate;
-    var failRoutes = false;
+    Object? routeError;
 
     Future<ProviderContainer> open(WidgetTester tester) async {
       calls = [];
@@ -122,7 +124,7 @@ void main() {
           };
         }
         await routeGate.future;
-        if (failRoutes) throw Exception('SocketException');
+        if (routeError != null) throw routeError!;
         return {
           'routes': [
             {
@@ -172,7 +174,7 @@ void main() {
     testWidgets('finds places anywhere and opens real roads to them', (
       tester,
     ) async {
-      failRoutes = false;
+      routeError = null;
       final container = await open(tester);
       await tester.enterText(find.byType(TextField), 'mallela');
       await tester.pump();
@@ -200,29 +202,39 @@ void main() {
       expect(s.recents.first, 'Mallela Theertham');
     });
 
-    testWidgets('no internet for routes: stays on search and says so', (
-      tester,
-    ) async {
-      failRoutes = true;
-      final container = await open(tester);
-      final before = container.read(sessionProvider)!;
-      await tester.enterText(find.byType(TextField), 'mallela');
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Mallela Theertham'));
-      await tester.pumpAndSettle();
-      expect(
-        find.textContaining('Couldn\'t get routes to Mallela Theertham'),
-        findsOneWidget,
-      );
-      expect(find.byType(SearchScreen), findsOneWidget);
-      final s = container.read(sessionProvider)!;
-      expect(s.destinationId, before.destinationId);
-      expect(
-        s.catalog.routes.map((r) => r.id),
-        before.catalog.routes.map((r) => r.id),
-      );
-    });
+    for (final (why, error, says) in [
+      (
+        'no internet',
+        const FunctionsFetchException() as Object,
+        'You\'re offline. Connect to the internet to get routes to Mallela Theertham.',
+      ),
+      (
+        'server error',
+        const FunctionsHttpException(status: 502) as Object,
+        'Couldn\'t load routes to Mallela Theertham right now. Try again in a moment.',
+      ),
+    ]) {
+      testWidgets('$why for routes: stays on search and says so', (
+        tester,
+      ) async {
+        routeError = error;
+        final container = await open(tester);
+        final before = container.read(sessionProvider)!;
+        await tester.enterText(find.byType(TextField), 'mallela');
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Mallela Theertham'));
+        await tester.pumpAndSettle();
+        expect(find.text(says), findsOneWidget);
+        expect(find.byType(SearchScreen), findsOneWidget);
+        final s = container.read(sessionProvider)!;
+        expect(s.destinationId, before.destinationId);
+        expect(
+          s.catalog.routes.map((r) => r.id),
+          before.catalog.routes.map((r) => r.id),
+        );
+      });
+    }
   });
 }
 
