@@ -27,7 +27,16 @@ enable_signup = true
 
 [auth.email]
 enabled = true
-enable_confirmations = false
+# New accounts confirm their email first, so nobody signs up with someone
+# else's address. On the hosted project, emails go out through Brevo's free
+# SMTP (300 a day), set in the dashboard (Authentication -> Emails -> SMTP
+# Settings) so the key never touches this repo. Locally, `supabase start`
+# catches them in its built-in inbox (Inbucket) instead. See supabase/README.md.
+enable_confirmations = true
+
+[auth.email.template.confirmation]
+subject = "Confirm your SignalSafe account"
+content_path = "./supabase/templates/confirmation.html"
 
 [auth.external.google]
 enabled = false

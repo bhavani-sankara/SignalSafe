@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -134,6 +136,16 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     });
   }
 
+  /// Sends the confirmation link again. True if it went out.
+  Future<bool> _resend() async {
+    var sent = false;
+    await _go((auth) async {
+      await auth.resendConfirmation(email: _email.text, redirectTo: _redirect);
+      sent = true;
+    });
+    return sent;
+  }
+
   Future<void> _google() =>
       _go((auth) => auth.signInWithGoogle(redirectTo: _redirect));
 
@@ -218,6 +230,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                                       key: const ValueKey('check'),
                                       email: _email.text.trim(),
                                       onBack: () => _switch(_Mode.signIn),
+                                      onResend: _resend,
                                     )
                                   : _formBody(context, pal),
                             ),
@@ -875,10 +888,61 @@ class _ErrorLine extends StatelessWidget {
   }
 }
 
-class _CheckEmail extends StatelessWidget {
-  const _CheckEmail({super.key, required this.email, required this.onBack});
+class _CheckEmail extends StatefulWidget {
+  const _CheckEmail({
+    super.key,
+    required this.email,
+    required this.onBack,
+    required this.onResend,
+  });
   final String email;
   final VoidCallback onBack;
+
+  /// Sends the link again; true if it went out.
+  final Future<bool> Function() onResend;
+
+  @override
+  State<_CheckEmail> createState() => _CheckEmailState();
+}
+
+class _CheckEmailState extends State<_CheckEmail> {
+  /// Seconds until another resend is allowed (Supabase allows one a minute).
+  int _wait = 0;
+  bool _sending = false;
+  Timer? _tick;
+
+  Future<void> _resend() async {
+    setState(() => _sending = true);
+    final sent = await widget.onResend();
+    if (!mounted) return;
+    setState(() {
+      _sending = false;
+      if (sent) _wait = 60;
+    });
+    if (!sent) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Couldn't send it just now. Try again in a minute."),
+        ),
+      );
+      return;
+    }
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _wait <= 1) {
+        t.cancel();
+        if (mounted) setState(() => _wait = 0);
+        return;
+      }
+      setState(() => _wait--);
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -914,12 +978,27 @@ class _CheckEmail extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'We sent a confirmation link to $email. Tap it, then come back '
-          'and sign in.',
+          'We sent a confirmation link to ${widget.email}. Open it on this '
+          'phone to finish signing up. Not there? Check your spam folder.',
           style: TextStyle(fontSize: 15, height: 1.4, color: pal.muted),
         ),
         const SizedBox(height: 28),
-        _PrimaryButton(label: 'Back to sign in', busy: false, onTap: onBack),
+        _PrimaryButton(
+          label: 'Back to sign in',
+          busy: false,
+          onTap: widget.onBack,
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: _wait > 0 || _sending ? null : _resend,
+          child: Text(
+            _sending
+                ? 'Sending…'
+                : _wait > 0
+                ? 'Sent again. You can resend in $_wait s'
+                : 'Resend email',
+          ),
+        ),
       ],
     );
   }
