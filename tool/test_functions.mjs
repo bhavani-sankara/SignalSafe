@@ -6,6 +6,7 @@ import {
   placesFromGeoapify,
   placesFromPelias,
   routesFromOrs,
+  straightKm,
   thin,
 } from
   "../supabase/functions/_shared/shape.ts";
@@ -135,3 +136,14 @@ assert.deepEqual(ors[0], {
 });
 assert.deepEqual(placesFromPelias(null), []);
 console.log("pelias ok");
+
+// Straight-line distance, as openrouteservice checks it for alternatives.
+const gachibowli = { lat: 17.4401, lng: 78.3489 };
+const srisailam = { lat: 16.0733, lng: 78.8681 };
+// One degree of latitude is 6371 * pi / 180 = 111.19 km.
+assert.equal(straightKm({ lat: 0, lng: 0 }, { lat: 1, lng: 0 }).toFixed(2), "111.19");
+// 152 km south and 55 km east: about 162 km, over the 100 km limit.
+assert.equal(Math.round(straightKm(gachibowli, srisailam)), 162);
+assert.equal(straightKm(gachibowli, gachibowli), 0);
+assert.ok(straightKm({ lat: 0, lng: 179.9 }, { lat: 0, lng: -179.9 }) < 25);
+console.log("straightKm ok");
