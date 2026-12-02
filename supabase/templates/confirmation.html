@@ -1,0 +1,31 @@
+<!--
+  "Confirm your email" message for SignalSafe sign-ups.
+  Hosted project: paste this into Authentication → Emails → Templates →
+  Confirm signup (subject: "Confirm your SignalSafe account").
+  Local `supabase start` uses it automatically (see config.toml).
+  Inline styles only, no images: many mail apps strip <style> and block
+  remote images.
+-->
+<div style="margin:0;padding:24px 12px;background:#F4F6FA;font-family:Arial,Helvetica,sans-serif;color:#0E1726;">
+  <div style="max-width:480px;margin:0 auto;background:#FFFFFF;border-radius:16px;padding:28px 24px;">
+    <p style="margin:0 0 4px;font-size:13px;letter-spacing:0.4px;color:#1D5BD8;font-weight:bold;">SIGNALSAFE</p>
+    <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;">Confirm your email</h1>
+    <p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:#3A4558;">
+      Tap the button on your phone to finish setting up your account. It backs up
+      your emergency contacts and saved trips.
+    </p>
+    <p style="margin:0 0 24px;">
+      <a href="{{ .ConfirmationURL }}"
+         style="display:inline-block;background:#1D5BD8;color:#FFFFFF;text-decoration:none;font-weight:bold;font-size:15px;padding:12px 22px;border-radius:999px;">
+        Confirm email
+      </a>
+    </p>
+    <p style="margin:0 0 6px;font-size:13px;line-height:1.5;color:#5B6678;">
+      Button not working? Copy this link into your browser:
+    </p>
+    <p style="margin:0 0 20px;font-size:12px;line-height:1.4;word-break:break-all;color:#1D5BD8;">{{ .ConfirmationURL }}</p>
+    <p style="margin:0;font-size:12px;line-height:1.5;color:#7A8496;">
+      Didn't sign up for SignalSafe? Ignore this email and no account will be made.
+    </p>
+  </div>
+</div>

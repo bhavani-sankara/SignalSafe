@@ -107,7 +107,28 @@ screens didn't need rewriting:
    from Google Cloud Console (OAuth client, type "Web application", authorised redirect URI
    `https://<ref>.supabase.co/auth/v1/callback`).
 
-Email sign-up works without either step; new accounts get a confirmation email first.
+### Confirmation emails (Brevo, free)
+
+New accounts confirm their email before they can sign in (`enable_confirmations = true`).
+Supabase's built-in mailer only sends a couple of emails an hour, and only to your own team, so
+the hosted project sends through **Brevo**'s free SMTP (300 emails a day, no card):
+
+1. brevo.com → sign up → **Senders, Domains & Dedicated IPs → Senders**: add and verify the
+   address emails come from (name "SignalSafe").
+2. **SMTP & API → SMTP**: note the SMTP login and generate an SMTP key.
+3. Supabase dashboard → **Authentication → Emails → SMTP Settings**: host `smtp-relay.brevo.com`,
+   port `587`, username = the SMTP login, password = the SMTP key, sender = the verified address.
+   The key lives only there, never in this repo.
+4. **Authentication → Emails → Templates → Confirm signup**: subject "Confirm your SignalSafe
+   account", body = `supabase/templates/confirmation.html`.
+5. Redirect URLs must include `signalsafe://login-callback` (step 1 above), so the link opens
+   the app and signs the person in.
+6. **Authentication → Sign In / Providers → Email**: turn on **Confirm email** (last, once a
+   test email arrives).
+
+The app already handles it: after sign-up it shows "check your email", and signing in before
+confirming says so. Sending from a free-mail address (no domain of our own) works, but some
+inboxes may file it under spam; a domain with SPF/DKIM in Brevo fixes that later.
 
 ## Server functions: routes and place search
 
