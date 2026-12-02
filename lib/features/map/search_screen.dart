@@ -5,6 +5,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
@@ -39,6 +40,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   String _hitsFor = '';
   bool _searching = false;
   bool _searchFailed = false;
+  CallFailure _searchFailure = CallFailure.server;
   Timer? _debounce;
   int _searchSeq = 0;
 
@@ -82,12 +84,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           _searching = false;
           _searchFailed = false;
         });
-      } on Object {
+      } on Object catch (e) {
         if (!mounted || seq != _searchSeq) return;
         setState(() {
           _hits = const [];
           _searching = false;
           _searchFailed = true;
+          _searchFailure = callFailure(e);
         });
       }
     });
@@ -107,14 +110,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         if (!mounted) return;
         setState(() => _planning = null);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              e is NoRouteFound
-                  ? 'No road route found to ${place.name}.'
-                  : 'Couldn\'t get routes to ${place.name}. Check your '
-                        'internet and try again.',
-            ),
-          ),
+          SnackBar(content: Text(routeFailureText(e, place.name))),
         );
         return;
       }
@@ -370,11 +366,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               if (_searchFailed)
                                 _row(
                                   context,
-                                  icon: PhosphorIconsRegular.wifiSlash,
+                                  icon: _searchFailure == CallFailure.offline
+                                      ? PhosphorIconsRegular.wifiSlash
+                                      : PhosphorIconsRegular.warningCircle,
                                   tint: pal.elevated,
                                   iconColor: pal.muted,
-                                  title: 'Can\'t search online right now',
-                                  subtitle: 'Showing places saved in the app.',
+                                  title: searchFailureText(_searchFailure),
+                                  subtitle:
+                                      'Tap to try again. Places saved in the app are below.',
                                   onTap: _onQuery,
                                 ),
                               for (final (i, place) in [
@@ -394,6 +393,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                           : (18 * i.clamp(0, 10)).ms,
                                       duration: 200.ms,
                                     ),
+                              if (_hitsFor.toLowerCase() == q &&
+                                  _hits.isNotEmpty)
+                                _SearchCredit(source: _hits.first.source),
                             ],
                           ),
                   ),
@@ -570,3 +572,53 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 }
+
+/// Credits under online results. Geoapify's free plan requires a Geoapify
+/// credit, and every OpenStreetMap-based service requires the OSM one.
+class _SearchCredit extends StatelessWidget {
+  const _SearchCredit({this.source});
+
+  final String? source;
+
+  @override
+  Widget build(BuildContext context) {
+    final by = source == null ? '' : 'Search by $source · ';
+    return Semantics(
+      link: true,
+      child: InkWell(
+        onTap: () => launchUrl(
+          Uri.parse('https://www.openstreetmap.org/copyright'),
+          mode: LaunchMode.externalApplication,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          child: Text(
+            '$by© OpenStreetMap contributors',
+            style: TextStyle(color: context.palette.muted, fontSize: 12),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The snackbar text when routes can't be loaded. Only blames the person's
+/// connection when the request really didn't get through.
+String routeFailureText(Object error, String place) {
+  if (error is NoRouteFound) return 'No road route found to $place.';
+  return switch (callFailure(error)) {
+    CallFailure.offline =>
+      'You\'re offline. Connect to the internet to get routes to $place.',
+    CallFailure.slow =>
+      'Getting routes to $place is taking too long. Try again in a moment.',
+    CallFailure.server =>
+      'Couldn\'t load routes to $place right now. Try again in a moment.',
+  };
+}
+
+/// The row title when online search fails.
+String searchFailureText(CallFailure why) => switch (why) {
+  CallFailure.offline => 'You\'re offline, so search can\'t look online',
+  CallFailure.slow => 'Search is taking too long. Try again in a moment',
+  CallFailure.server => 'Search isn\'t working right now. Try again soon',
+};

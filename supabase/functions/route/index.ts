@@ -8,9 +8,21 @@
 // plain lines: colouring them by signal is the signal provider's job.
 
 import { json, cors, tooMany } from "../_shared/http.ts";
-import { isPoint, routesFromOrs } from "../_shared/shape.ts";
+import { isPoint, routesFromOrs, straightKm } from "../_shared/shape.ts";
 
-const ORS = Deno.env.get("ORS_URL") ?? "https://api.openrouteservice.org";
+// HeiGIT moved openrouteservice from api.openrouteservice.org to
+// api.heigit.org/openrouteservice (the old host answers 410 Gone since
+// 2026-11). Same API key. ORS_URL overrides it, e.g. for self-hosting.
+const ORS = Deno.env.get("ORS_URL") ??
+  "https://api.heigit.org/openrouteservice";
+
+// openrouteservice refuses alternative routes when the straight-line distance
+// between the points is over its limit (100 km on HeiGIT's public server; see
+// checkAlternativeRoutesDistance in ORS's RoutingService.java). Asking anyway
+// costs a wasted call from the daily quota, so we don't. A self-hosted ORS
+// can raise the limit: set ORS_ALTERNATIVES_MAX_KM to match.
+const ALTERNATIVES_MAX_KM = Number(Deno.env.get("ORS_ALTERNATIVES_MAX_KM")) ||
+  100;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -51,13 +63,27 @@ Deno.serve(async (req) => {
       }),
     });
 
+  const wantAlternatives = body.alternatives !== false &&
+    straightKm(from, to) <= ALTERNATIVES_MAX_KM;
+
   try {
-    let res = await ask(body.alternatives !== false);
-    // ORS only offers alternatives for trips under ~100 km. Longer trips get
-    // an error, so ask again for just the one best route.
-    if (!res.ok && body.alternatives !== false) res = await ask(false);
+    let res = await ask(wantAlternatives);
+    // Safety net if the limit changes on their side: a 400 that only came
+    // from the alternatives option gets one retry without it. Other errors
+    // (quota, bad key, server down) would fail the same way again.
+    if (res.status === 400 && wantAlternatives) {
+      console.error("ORS refused alternatives:", (await res.text()).slice(0, 300));
+      res = await ask(false);
+    }
     if (!res.ok) {
-      console.error("ORS", res.status, await res.text());
+      const detail = (await res.text()).slice(0, 300);
+      if (res.status === 429) {
+        // The day's or minute's quota is used up. Say so in the logs plainly,
+        // so it isn't mistaken for an outage.
+        console.error("ORS quota used up (429):", detail);
+        return json({ error: "Routing is busy" }, 503, { "Retry-After": "60" });
+      }
+      console.error("ORS", res.status, detail);
       return json({ error: "No route found" }, res.status === 404 ? 404 : 502);
     }
     const routes = routesFromOrs(await res.json());

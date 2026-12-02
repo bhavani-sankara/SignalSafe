@@ -150,16 +150,30 @@ String? countryOverride = const String.fromEnvironment('COUNTRY').isEmpty
 
 /// Our best guess at the country this phone is in: the SIM's when we can
 /// read it. Otherwise the phone's region setting, except that a UTC+5:30
-/// clock means India: plenty of Indian phones are set to English (US), and
-/// only India and Sri Lanka use that offset.
+/// clock means India: plenty of Indian phones are set to English (US). Sri
+/// Lanka shares the offset, so a phone set to Sri Lanka stays Sri Lankan.
 String? phoneCountry() {
   final sim = detectedSim?.countryIso;
   if (sim != null) return sim;
   if (countryOverride != null) return countryOverride;
-  if (DateTime.now().timeZoneOffset == const Duration(hours: 5, minutes: 30)) {
+  final setting = PlatformDispatcher.instance.locale.countryCode;
+  if (DateTime.now().timeZoneOffset == const Duration(hours: 5, minutes: 30) &&
+      setting != 'LK') {
     return 'IN';
   }
-  return PlatformDispatcher.instance.locale.countryCode;
+  return setting;
+}
+
+/// The region whose emergency numbers work where the phone is right now:
+/// the tower's country when the phone is roaming abroad (an Indian SIM in
+/// Dubai must show 999, not 100), else the same as [currentRegion].
+Region emergencyRegion() {
+  final here = detectedSim?.networkCountryIso;
+  if (here != null && here != phoneCountry()) {
+    final r = regions[here];
+    if (r != null) return r;
+  }
+  return currentRegion();
 }
 
 /// Countries with signal data behind the map. Elsewhere the picker still

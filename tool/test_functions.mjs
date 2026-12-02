@@ -1,7 +1,14 @@
 // Tests the Edge Functions' pure helpers with plain Node (22.6+):
 //   node --experimental-strip-types tool/test_functions.mjs
 import assert from "node:assert/strict";
-import { isPoint, placesFromPhoton, routesFromOrs, thin } from
+import {
+  isPoint,
+  placesFromGeoapify,
+  placesFromPelias,
+  routesFromOrs,
+  straightKm,
+  thin,
+} from
   "../supabase/functions/_shared/shape.ts";
 
 assert.equal(isPoint({ lat: 17.4, lng: 78.3 }), true);
@@ -31,30 +38,48 @@ assert.deepEqual(r.points[0], [17.44008, 78.34891]); // flipped to [lat, lng]
 assert.deepEqual(r.steps, [{ text: "Head south", distanceKm: 1.2 }]);
 assert.deepEqual(routesFromOrs({}), []);
 
-const places = placesFromPhoton({
-  features: [
+// Geoapify autocomplete, format=json.
+const places = placesFromGeoapify({
+  results: [
     {
-      geometry: { coordinates: [78.8687, 16.0733] },
-      properties: {
-        osm_type: "N", osm_id: 1, name: "Srisailam", osm_value: "town",
-        county: "Nandyal", state: "Andhra Pradesh", country: "India",
-      },
+      place_id: "51abc", name: "Srisailam", result_type: "city",
+      county: "Nandyal", state: "Andhra Pradesh", country: "India",
+      lat: 16.0733, lon: 78.8687,
     },
-    { // same place twice → once
-      geometry: { coordinates: [78.8687, 16.0733] },
-      properties: { osm_type: "N", osm_id: 1, name: "Srisailam" },
-    },
-    { geometry: { coordinates: [0, 0] }, properties: {} }, // no name → skipped
+    { place_id: "51abc", name: "Srisailam", lat: 16.0733, lon: 78.8687 }, // twice → once
+    { lat: 0, lon: 0 }, // no name → skipped
+    { name: "No point" }, // no lat/lon → skipped
     {
-      geometry: { coordinates: [-0.1276, 51.5072] },
-      properties: { osm_type: "R", osm_id: 2, name: "London", country: "United Kingdom", city: "London" },
+      place_id: "51def", name: "London", city: "London",
+      country: "United Kingdom", lat: 51.5072, lon: -0.1276,
+    },
+    // A street address has no name: falls back to the first address line.
+    {
+      address_line1: "12 MG Road", city: "Bengaluru", country: "India",
+      lat: 12.97512345, lon: 77.60612345,
     },
   ],
 });
-assert.equal(places.length, 2);
-assert.equal(places[0].subtitle, "Nandyal, Andhra Pradesh, India");
-assert.equal(places[0].category, "town");
+assert.equal(places.length, 3);
+assert.deepEqual(places[0], {
+  id: "geoapify:51abc",
+  name: "Srisailam",
+  subtitle: "Nandyal, Andhra Pradesh, India",
+  category: "city",
+  lat: 16.0733,
+  lng: 78.8687,
+});
 assert.equal(places[1].subtitle, "United Kingdom"); // city == name, not repeated
+assert.equal(places[2].name, "12 MG Road");
+assert.equal(places[2].id, "geoapify:12.97512,77.60612");
+// GeoJSON replies work too.
+assert.equal(
+  placesFromGeoapify({
+    features: [{ properties: { name: "X", lat: 1, lon: 2, place_id: "p" } }],
+  })[0].id,
+  "geoapify:p",
+);
+assert.deepEqual(placesFromGeoapify(null), []);
 
 console.log("All function helper tests passed.");
 
@@ -79,3 +104,46 @@ const plain = rankByRoad(pts, null);
 assert.deepEqual(plain.map((p) => p.id), ["a", "b", "c"]);
 assert.equal(plain[0].driveMin, null);
 console.log("Nearest-help tests passed.");
+
+// OpenRouteService geocoding, the backup when Geoapify is down.
+const ors = placesFromPelias({
+  features: [
+    {
+      geometry: { coordinates: [76.6552, 12.3052] },
+      properties: {
+        gid: "openstreetmap:venue:way/123", layer: "venue",
+        name: "Mysore Palace", locality: "Mysuru", county: "Mysuru",
+        region: "Karnataka", country: "India",
+      },
+    },
+    // Same place twice: kept once.
+    {
+      geometry: { coordinates: [76.6552, 12.3052] },
+      properties: { gid: "openstreetmap:venue:way/123", name: "Mysore Palace" },
+    },
+    { geometry: { coordinates: [1, 2] }, properties: {} }, // no name: dropped
+    { geometry: {}, properties: { name: "Nowhere" } }, // no point: dropped
+  ],
+});
+assert.equal(ors.length, 1);
+assert.deepEqual(ors[0], {
+  id: "ors:openstreetmap:venue:way/123",
+  name: "Mysore Palace",
+  subtitle: "Mysuru, Karnataka, India",
+  category: "venue",
+  lat: 12.3052,
+  lng: 76.6552,
+});
+assert.deepEqual(placesFromPelias(null), []);
+console.log("pelias ok");
+
+// Straight-line distance, as openrouteservice checks it for alternatives.
+const gachibowli = { lat: 17.4401, lng: 78.3489 };
+const srisailam = { lat: 16.0733, lng: 78.8681 };
+// One degree of latitude is 6371 * pi / 180 = 111.19 km.
+assert.equal(straightKm({ lat: 0, lng: 0 }, { lat: 1, lng: 0 }).toFixed(2), "111.19");
+// 152 km south and 55 km east: about 162 km, over the 100 km limit.
+assert.equal(Math.round(straightKm(gachibowli, srisailam)), 162);
+assert.equal(straightKm(gachibowli, gachibowli), 0);
+assert.ok(straightKm({ lat: 0, lng: 179.9 }, { lat: 0, lng: -179.9 }) < 25);
+console.log("straightKm ok");

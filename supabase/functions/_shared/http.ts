@@ -11,7 +11,13 @@ export const cors = {
 export function json(body: unknown, status = 200, extra: HeadersInit = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...cors, "Content-Type": "application/json", ...extra },
+    headers: {
+      ...cors,
+      // Without a charset, some clients (PowerShell 5, for one) decode the
+      // body as Latin-1 and garble non-English place names.
+      "Content-Type": "application/json; charset=utf-8",
+      ...extra,
+    },
   });
 }
 

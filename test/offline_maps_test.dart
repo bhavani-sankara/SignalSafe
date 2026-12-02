@@ -323,6 +323,12 @@ void main() {
     });
   });
 
+  test('tile hash is standard 32-bit FNV-1a on every platform', () {
+    expect(fnv1a32(utf8.encode('')), 0x811c9dc5);
+    expect(fnv1a32(utf8.encode('a')), 0xe40c292c);
+    expect(fnv1a32(utf8.encode('foobar')), 0xbf9cf968);
+  });
+
   test('formats sizes for people', () {
     expect(formatBytes(900), '900 B');
     expect(formatBytes(4 * 1024 * 1024 + 300000), '4.3 MB');

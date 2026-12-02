@@ -1,13 +1,15 @@
 // Place search and real road routes, through our own server functions
 // (supabase/functions/search and supabase/functions/route).
 //
-// Why not call Photon / OpenRouteService straight from the phone? The
+// Why not call Geoapify / OpenRouteService straight from the phone? The
 // routing key would have to ship inside the app, where anyone can pull it
 // out. Going through our functions keeps keys on the server, and lets us
 // swap in self-hosted versions later without an app update.
 //
 // Routes come back as plain lines. Colouring them by signal is the signal
 // provider's job (lib/signal/signal_provider.dart), not this file's.
+
+import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
@@ -23,21 +25,31 @@ class PlaceHit {
     required this.subtitle,
     required this.category,
     required this.point,
+    this.source,
   });
 
-  factory PlaceHit.fromJson(Map<String, dynamic> j) => PlaceHit(
-    id: j['id'] as String,
-    name: j['name'] as String,
-    subtitle: j['subtitle'] as String? ?? '',
-    category: j['category'] as String? ?? 'place',
-    point: LatLng((j['lat'] as num).toDouble(), (j['lng'] as num).toDouble()),
-  );
+  factory PlaceHit.fromJson(Map<String, dynamic> j, {String? source}) =>
+      PlaceHit(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        subtitle: j['subtitle'] as String? ?? '',
+        category: j['category'] as String? ?? 'place',
+        point: LatLng(
+          (j['lat'] as num).toDouble(),
+          (j['lng'] as num).toDouble(),
+        ),
+        source: source,
+      );
 
   final String id;
   final String name;
   final String subtitle;
   final String category;
   final LatLng point;
+
+  /// Which search service found it ('Geoapify', 'openrouteservice'). The
+  /// search screen credits it, as their free plans require.
+  final String? source;
 }
 
 /// One turn-by-turn instruction.
@@ -119,6 +131,28 @@ String distanceLabel(LatLng from, LatLng to) {
   return '${(m / 1000).round()} km';
 }
 
+/// Why a call to our server functions failed, so screens can say what's
+/// actually wrong instead of always blaming the person's internet.
+enum CallFailure {
+  /// The request never reached the server: no connection, DNS failure.
+  offline,
+
+  /// No answer in time: a weak connection or a slow server.
+  slow,
+
+  /// The server answered with an error: our side or a provider is down.
+  server,
+}
+
+CallFailure callFailure(Object error) {
+  if (error is TimeoutException) return CallFailure.slow;
+  if (error is FunctionsFetchException) return CallFailure.offline;
+  if (error is FunctionException) return CallFailure.server;
+  // Anything else thrown on the way (a socket error from another client in
+  // tests or future code) most likely means no connection.
+  return CallFailure.offline;
+}
+
 /// Talks to the two functions. Throws when they can't be reached, so the
 /// caller can fall back to what it has (the demo catalog, a cached route).
 class PlacesAndRoutes {
@@ -151,7 +185,11 @@ class PlacesAndRoutes {
       'lang': ?lang,
     });
     final list = (data as Map)['places'] as List? ?? const [];
-    return [for (final p in list) PlaceHit.fromJson(p as Map<String, dynamic>)];
+    final source = data['source'] as String?;
+    return [
+      for (final p in list)
+        PlaceHit.fromJson(p as Map<String, dynamic>, source: source),
+    ];
   }
 
   /// Up to three road routes from [from] to [to], best first.
