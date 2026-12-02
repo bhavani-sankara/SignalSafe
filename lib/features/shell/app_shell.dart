@@ -92,6 +92,10 @@ class AppShell extends StatelessWidget {
             currentIndex: shell.currentIndex,
             onTap: (i) => shell.goBranch(i),
             destinations: _destinations,
+            // List tabs scroll under the floating bar; fade them out so text
+            // never peeks out half-cut below it. The map tab has its own
+            // sheet behind the bar, so it stays clear.
+            fadeContent: shell.currentIndex != 0,
           ),
         );
       },
@@ -108,8 +112,10 @@ class _FloatingNav extends StatelessWidget {
     required this.currentIndex,
     required this.onTap,
     required this.destinations,
+    this.fadeContent = false,
   });
 
+  final bool fadeContent;
   final int currentIndex;
   final ValueChanged<int> onTap;
   final List<({String label, IconData icon, IconData selectedIcon})>
@@ -122,7 +128,7 @@ class _FloatingNav extends StatelessWidget {
     final bottomPad = MediaQuery.of(context).padding.bottom;
     final duration = Motion.of(context, const Duration(milliseconds: 280));
 
-    return Padding(
+    final nav = Padding(
       padding: EdgeInsets.fromLTRB(
         12,
         0,
@@ -177,6 +183,22 @@ class _FloatingNav extends StatelessWidget {
           },
         ),
       ),
+    );
+    return AnimatedContainer(
+      duration: duration,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            pal.ink.withValues(alpha: 0),
+            pal.ink.withValues(alpha: fadeContent ? 0.94 : 0),
+            pal.ink.withValues(alpha: fadeContent ? 1 : 0),
+          ],
+          stops: const [0, 0.3, 1],
+        ),
+      ),
+      child: nav,
     );
   }
 }
