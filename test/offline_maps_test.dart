@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:pmtiles/pmtiles.dart';
 import 'package:signalsafe/maps/offline_maps.dart';
@@ -14,47 +16,79 @@ const srisailam = LatLng(16.0726, 78.8681);
 
 List<int> fakeTile(int id) => utf8.encode('tile $id');
 
-/// A pretend "world" covering a box at zooms 0-[maxZoom]. Tiles whose id is
-/// divisible by 7 are "sea": identical bytes, so the writer should store
-/// them once.
-Future<File> makeWorld(
-  Directory dir, {
-  required double west,
-  required double south,
-  required double east,
-  required double north,
-  int maxZoom = 10,
-}) async {
-  final w = await PmTilesWriter.create(File('${dir.path}/world.scratch'));
-  for (var z = 0; z <= maxZoom; z++) {
-    for (var x = tileX(west, z); x <= tileX(east, z); x++) {
-      for (var y = tileY(north, z); y <= tileY(south, z); y++) {
-        final id = ZXY(z, x, y).toTileId();
-        await w.add(id, id % 7 == 0 ? utf8.encode('sea') : fakeTile(id));
+/// A pretend OpenFreeMap: a TileJSON at /planet and tiles inside a box at
+/// zooms 0-[maxZoom]. Tiles whose id is divisible by 7 are "sea": identical
+/// bytes, so the writer should store them once. Counts requests, how many
+/// run at once, and the User-Agent each one sent.
+class FakeTileServer {
+  FakeTileServer({
+    required this.west,
+    required this.south,
+    required this.east,
+    required this.north,
+    this.maxZoom = 10,
+  });
+
+  final double west, south, east, north;
+  final int maxZoom;
+  int requests = 0;
+  int inFlight = 0;
+  int mostInFlight = 0;
+  final agents = <String?>{};
+
+  /// Tile ids that fail this many more times before working.
+  final failures = <int, int>{};
+  bool down = false;
+  List<int> Function(int id)? bytesFor;
+
+  static const tileJson = 'https://tiles.example.org/planet';
+
+  late final client = MockClient((req) async {
+    requests++;
+    agents.add(req.headers['User-Agent']);
+    inFlight++;
+    mostInFlight = max(mostInFlight, inFlight);
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+      if (down) return http.Response('', 503);
+      if (req.url.toString() == tileJson) {
+        return http.Response(
+          jsonEncode({
+            'tilejson': '3.0.0',
+            'tiles': ['https://tiles.example.org/planet/v1/{z}/{x}/{y}.pbf'],
+            'minzoom': 0,
+            'maxzoom': maxZoom,
+            'vector_layers': [
+              {'id': 'transportation'},
+            ],
+          }),
+          200,
+        );
       }
+      final p = req.url.pathSegments;
+      final z = int.parse(p[2]), x = int.parse(p[3]);
+      final y = int.parse(p[4].replaceAll('.pbf', ''));
+      final id = ZXY(z, x, y).toTileId();
+      final left = failures[id] ?? 0;
+      if (left > 0) {
+        failures[id] = left - 1;
+        return http.Response('', 502);
+      }
+      final inside =
+          z <= maxZoom &&
+          x >= tileX(west, z) &&
+          x <= tileX(east, z) &&
+          y >= tileY(north, z) &&
+          y <= tileY(south, z);
+      if (!inside) return http.Response('', 404);
+      final body =
+          bytesFor?.call(id) ??
+          (id % 7 == 0 ? utf8.encode('sea') : fakeTile(id));
+      return http.Response.bytes(body, 200);
+    } finally {
+      inFlight--;
     }
-  }
-  final file = File('${dir.path}/world.pmtiles');
-  await w.finish(
-    file,
-    PmTilesInfo(
-      tileCompression: 1,
-      tileType: 1,
-      minZoom: 0,
-      maxZoom: maxZoom,
-      west: west,
-      south: south,
-      east: east,
-      north: north,
-      metadata: const {
-        'name': 'test world',
-        'vector_layers': [
-          {'id': 'roads'},
-        ],
-      },
-    ),
-  );
-  return file;
+  });
 }
 
 void main() {
@@ -220,45 +254,77 @@ void main() {
 
   group('OfflineMaps', () {
     late OfflineMaps maps;
-    late File world;
+    late FakeTileServer server;
 
     setUp(() async {
-      world = await makeWorld(
-        tmp,
-        west: 77.5,
-        south: 15.5,
-        east: 79.5,
-        north: 18,
-      );
+      server = FakeTileServer(west: 77.5, south: 15.5, east: 79.5, north: 18);
       maps = OfflineMaps(
-        worldUrl: world.path,
+        tilesUrl: FakeTileServer.tileJson,
         folder: () async => Directory('${tmp.path}/maps'),
+        client: server.client,
+        retryDelay: Duration.zero,
       );
     });
     tearDown(() => maps.close());
 
     test(
-      'plans a trip from the world index without downloading tiles',
+      'plans a trip from the server description, fetching a sample',
       () async {
         final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
-        expect(plan.maxZoom, 10); // capped at what the world has
-        expect(plan.missing, 0);
+        expect(plan.maxZoom, 10); // capped at what the server has
+        expect(plan.fullDetail, isTrue);
         expect(plan.tileIds, isNotEmpty);
         expect(plan.tileIds, orderedEquals([...plan.tileIds]..sort()));
-        expect(plan.bytes, greaterThan(plan.tileIds.length * 3));
+        expect(plan.sample, isNotEmpty);
+        expect(plan.sample.length, lessThanOrEqualTo(6));
+        expect(plan.estimatedBytes, greaterThan(0));
+        expect(plan.sizeLabel, startsWith('About '));
         expect(plan.west, lessThan(78.4867));
         expect(plan.north, greaterThan(17.385));
+        // Only the TileJSON and the sample, not the whole trip.
+        expect(server.requests, 1 + plan.sample.length);
       },
     );
 
-    test('counts tiles the world does not have', () async {
-      // Runs off the east edge of the test world.
-      final plan = await maps.plan([srisailam, const LatLng(16, 80.5)]);
-      expect(plan.missing, greaterThan(0));
-    });
+    test(
+      'a long trip drops street detail to stay within 3,000 tiles',
+      () async {
+        server = FakeTileServer(
+          west: 60,
+          south: 5,
+          east: 100,
+          north: 40,
+          maxZoom: 14,
+        );
+        final long = OfflineMaps(
+          tilesUrl: FakeTileServer.tileJson,
+          folder: () async => Directory('${tmp.path}/maps'),
+          client: server.client,
+        );
+        addTearDown(long.close);
+        // Hyderabad to Delhi: about 1,250 km.
+        final plan = await long.plan([hyderabad, const LatLng(28.61, 77.21)]);
+        expect(plan.tileIds.length, lessThanOrEqualTo(maxTilesPerDownload));
+        expect(plan.maxZoom, lessThan(14));
+        expect(plan.maxZoom, greaterThanOrEqualTo(minDetailZoom));
+        expect(plan.fullDetail, isFalse);
 
-    test('downloads a trip into its own map file', () async {
+        // A short trip keeps full detail.
+        final short = await long.plan([hyderabad, const LatLng(17.45, 78.38)]);
+        expect(short.maxZoom, 14);
+        expect(short.fullDetail, isTrue);
+
+        // Too long even at the least useful detail: says so.
+        await expectLater(
+          long.plan([hyderabad, const LatLng(51.5, -0.12)], corridorKm: 50),
+          throwsA(isA<MapTooBig>()),
+        );
+      },
+    );
+
+    test('downloads a trip into its own map file, 4 tiles at a time', () async {
       final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
+      final before = server.requests;
       final progress = <int>[];
       final saved = await maps.download(
         plan,
@@ -270,9 +336,17 @@ void main() {
       expect(saved.id, 'trip_42');
       expect(saved.tileCount, plan.tileIds.length);
       expect(progress.last, plan.tileIds.length);
-      expect(saved.sizeBytes, lessThan(world.lengthSync()));
+      // The sample from planning isn't downloaded again.
+      expect(
+        server.requests - before,
+        plan.tileIds.length - plan.sample.length,
+      );
+      expect(server.mostInFlight, lessThanOrEqualTo(maxParallelRequests));
+      expect(server.mostInFlight, greaterThan(1));
+      expect(server.agents, {mapUserAgent});
 
       final a = await PmTilesArchive.fromFile(saved.file, strict: true);
+      expect(a.header.tileCompression, Compression.gzip);
       for (final id in plan.tileIds) {
         final want = id % 7 == 0 ? utf8.encode('sea') : fakeTile(id);
         expect((await a.tile(id)).bytes(), want, reason: 'tile $id');
@@ -281,7 +355,7 @@ void main() {
       expect(meta['name'], 'Hyderabad → Srisailam');
       expect(meta['attribution'], mapAttribution);
       expect(meta['vector_layers'], [
-        {'id': 'roads'},
+        {'id': 'transportation'},
       ]);
       await a.close();
 
@@ -294,28 +368,72 @@ void main() {
       expect(await maps.saved(), isEmpty);
     });
 
-    test('a trip map only counts where it has map, not its whole box', () async {
+    test(
+      'a tile that fails is retried; one that keeps failing saves nothing',
+      () async {
+        final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
+        final flaky = plan.tileIds.firstWhere(
+          (id) => !plan.sample.containsKey(id),
+        );
+        server.failures[flaky] = 2;
+        final saved = await maps.download(plan, id: 'a', name: 'a');
+        expect(saved.tileCount, plan.tileIds.length);
+
+        server.failures[flaky] = 99;
+        await expectLater(
+          maps.download(plan, id: 'b', name: 'b'),
+          throwsA(isA<MapServerError>()),
+        );
+        expect(await maps.fileFor('b'), isNull);
+        final left = Directory('${tmp.path}/maps')
+            .listSync()
+            .map((f) => f.path);
+        expect(left.where((p) => p.contains('/b.')), isEmpty);
+      },
+    );
+
+    test('stops at 50 MB and saves nothing', () async {
+      final rnd = Random(1);
+      // Incompressible 2 MB tiles: 26 of them pass the limit.
+      server.bytesFor = (_) =>
+          List.generate(2 * 1024 * 1024, (_) => rnd.nextInt(256));
       final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
-      final saved = await maps.download(plan, id: 'trip', name: 'trip');
-      expect(saved.maxZoom, plan.maxZoom);
-
-      // On the route: the trip map has it.
-      expect(await maps.hasDetailAt(saved, hyderabad), isTrue);
-      expect(await maps.hasDetailAt(saved, srisailam), isTrue);
-      // Inside the box round the diagonal route but far from the road: the
-      // file has nothing there, so the world map should draw it instead.
-      const offRoute = LatLng(17.3, 78.9);
-      expect(saved.covers(offRoute), isTrue);
-      expect(await maps.hasDetailAt(saved, offRoute), isFalse);
-      // Outside the box altogether.
-      expect(await maps.hasDetailAt(saved, const LatLng(28.6, 77.2)), isFalse);
-
-      // The same answers after reading the map back from the folder.
-      final listed = (await maps.saved()).single;
-      expect(listed.maxZoom, plan.maxZoom);
-      expect(await maps.hasDetailAt(listed, offRoute), isFalse);
-      expect(await maps.hasDetailAt(listed, hyderabad), isTrue);
+      expect(plan.tileIds.length, greaterThan(26));
+      await expectLater(
+        maps.download(plan, id: 'big', name: 'big'),
+        throwsA(isA<MapTooBig>()),
+      );
+      expect(await maps.fileFor('big'), isNull);
     });
+
+    test(
+      'a trip map only counts where it has map, not its whole box',
+      () async {
+        final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
+        final saved = await maps.download(plan, id: 'trip', name: 'trip');
+        expect(saved.maxZoom, plan.maxZoom);
+
+        // On the route: the trip map has it.
+        expect(await maps.hasDetailAt(saved, hyderabad), isTrue);
+        expect(await maps.hasDetailAt(saved, srisailam), isTrue);
+        // Inside the box round the diagonal route but far from the road: the
+        // file has nothing there, so the online map should draw it instead.
+        const offRoute = LatLng(17.3, 78.9);
+        expect(saved.covers(offRoute), isTrue);
+        expect(await maps.hasDetailAt(saved, offRoute), isFalse);
+        // Outside the box altogether.
+        expect(
+          await maps.hasDetailAt(saved, const LatLng(28.6, 77.2)),
+          isFalse,
+        );
+
+        // The same answers after reading the map back from the folder.
+        final listed = (await maps.saved()).single;
+        expect(listed.maxZoom, plan.maxZoom);
+        expect(await maps.hasDetailAt(listed, offRoute), isFalse);
+        expect(await maps.hasDetailAt(listed, hyderabad), isTrue);
+      },
+    );
 
     test('tells listeners when a trip map is saved or deleted', () async {
       var changes = 0;
@@ -335,26 +453,15 @@ void main() {
         maps.download(plan, id: 'x', name: 'x', isCancelled: () => true),
         throwsA(isA<MapDownloadCancelled>()),
       );
-      final left = Directory('${tmp.path}/maps').listSync();
-      expect(left, isEmpty);
+      expect(await maps.fileFor('x'), isNull);
+      expect(Directory('${tmp.path}/maps').listSync(), isEmpty);
     });
 
-    test('a broken world link can be retried', () async {
-      var calls = 0;
-      final flaky = OfflineMaps(
-        worldUrl: world.path,
-        folder: () async => Directory('${tmp.path}/maps'),
-        open: (p) async {
-          if (calls++ == 0) throw const SocketException('no signal');
-          return PmTilesArchive.fromFile(File(p));
-        },
-      );
-      await expectLater(
-        flaky.plan([hyderabad]),
-        throwsA(isA<SocketException>()),
-      );
-      expect((await flaky.plan([hyderabad])).tileIds, isNotEmpty);
-      await flaky.close();
+    test('an unreachable server can be retried', () async {
+      server.down = true;
+      await expectLater(maps.plan([hyderabad]), throwsA(isA<MapServerError>()));
+      server.down = false;
+      expect((await maps.plan([hyderabad])).tileIds, isNotEmpty);
     });
   });
 

@@ -7,7 +7,7 @@
 // other widget.
 //
 // Tiles: a trip map saved on the phone when it covers the view, otherwise the
-// world map online (see map_style.dart).
+// OpenFreeMap online (see map_style.dart).
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -234,13 +234,9 @@ class _AppMapState extends ConsumerState<AppMap> {
   void initState() {
     super.initState();
     if (!AppMap.debugUseStandIn) {
-      // Start on the world map straight away; a trip map on the phone takes
+      // Start on the online map straight away; a trip map on the phone takes
       // over once the saved maps are read, and whenever one is saved.
-      _restyle(
-        mapTilesUrl.isEmpty
-            ? const MapTiles.developmentOnly()
-            : const MapTiles.vector(mapTilesUrl),
-      );
+      _restyle(const MapTiles.online());
       ref.listenManual(savedMapsProvider, (_, next) {
         final saved = next.value;
         if (saved == null) return; // still reading, or the folder failed
@@ -369,9 +365,7 @@ class _AppMapState extends ConsumerState<AppMap> {
           bottom: widget.attributionPadding.bottom,
           child: IgnorePointer(
             child: Text(
-              _tiles is DevelopmentTiles
-                  ? '© OpenStreetMap contributors'
-                  : mapAttribution,
+              mapAttribution,
               style: TextStyle(
                 fontSize: 9.5,
                 color: widget.look == MapLook.dark

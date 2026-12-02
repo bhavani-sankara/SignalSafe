@@ -62,6 +62,7 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
   int _done = 0;
   bool _cancel = false;
   String? _error;
+  bool _canRetry = true;
 
   @override
   void initState() {
@@ -91,10 +92,20 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
         _plan = plan;
         _step = _Step.ready;
       });
+    } on MapTooBig {
+      if (!mounted) return;
+      setState(() {
+        _step = _Step.failed;
+        _canRetry = false;
+        _error =
+            'This trip is too long to save as one offline map, even with '
+            'less detail. Shorter trips save fine.';
+      });
     } on Object {
       if (!mounted) return;
       setState(() {
         _step = _Step.failed;
+        _canRetry = true;
         _error =
             'Couldn\'t reach the map server. You need a connection to '
             'download a map; try again before you leave.';
@@ -127,10 +138,20 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
       });
     } on MapDownloadCancelled {
       if (mounted) setState(() => _step = _Step.ready);
+    } on MapTooBig {
+      if (!mounted) return;
+      setState(() {
+        _step = _Step.failed;
+        _canRetry = false;
+        _error =
+            'The map along this route came out bigger than 50 MB, the most '
+            'one download can be. Nothing was saved.';
+      });
     } on Object {
       if (!mounted) return;
       setState(() {
         _step = _Step.failed;
+        _canRetry = true;
         _error =
             'The download stopped (the connection dropped?). Nothing was '
             'saved. Try again when you have signal.';
@@ -173,8 +194,13 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Covers the road and about 5 km either side, from street level '
-              'to the whole country. Best on Wi-Fi.',
+              plan.fullDetail
+                  ? 'Covers the road and about 5 km either side, from street '
+                        'level to the whole country. Best on Wi-Fi.'
+                  : 'Covers the road and about 5 km either side. It\'s a long '
+                        'trip, so the closest street detail is left out to '
+                        'fit one download; roads and towns still show. '
+                        'Best on Wi-Fi.',
               style: TextStyle(color: pal.muted),
             ),
             const SizedBox(height: 16),
@@ -251,8 +277,10 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
               ),
               text: _error ?? 'Something went wrong.',
             ),
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: _check, child: const Text('Try again')),
+            if (_canRetry) ...[
+              const SizedBox(height: 12),
+              OutlinedButton(onPressed: _check, child: const Text('Try again')),
+            ],
           ],
         );
     }
