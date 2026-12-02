@@ -8,6 +8,14 @@
 // plain lines: colouring them by signal is the signal provider's job.
 
 import { json, cors, tooMany } from "../_shared/http.ts";
+import {
+  budget,
+  budgets,
+  callerChecks,
+  dbFromEnv,
+  limitMessage,
+  take,
+} from "../_shared/limits.ts";
 import { isPoint, routesFromOrs, straightKm } from "../_shared/shape.ts";
 
 // HeiGIT moved openrouteservice from api.openrouteservice.org to
@@ -62,6 +70,14 @@ Deno.serve(async (req) => {
           : {}),
       }),
     });
+
+  // Shared limits: 20 a minute and 300 a day per address, and the day's
+  // openrouteservice budget for everyone.
+  const over = await take(dbFromEnv(), [
+    ...callerChecks("route", req.headers, 20, 300),
+    budget("ors-directions", budgets.orsDirections),
+  ]);
+  if (over) return json({ error: limitMessage(over) }, 429);
 
   const wantAlternatives = body.alternatives !== false &&
     straightKm(from, to) <= ALTERNATIVES_MAX_KM;

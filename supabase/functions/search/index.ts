@@ -19,6 +19,15 @@
 // server with 403 Forbidden, and its README says heavy users get banned.)
 
 import { cors, json, tooMany } from "../_shared/http.ts";
+import {
+  budget,
+  budgets,
+  callerChecks,
+  type Check,
+  dbFromEnv,
+  limitMessage,
+  take,
+} from "../_shared/limits.ts";
 import { type PlaceHit, placesFromGeoapify, placesFromPelias } from
   "../_shared/shape.ts";
 
@@ -75,9 +84,10 @@ async function openRouteService(a: Ask): Promise<PlaceHit[]> {
   return placesFromPelias(await res.json());
 }
 
+// Each source spends its own daily budget.
 const sources = [
-  ["Geoapify", geoapify],
-  ["openrouteservice", openRouteService],
+  ["Geoapify", geoapify, budget("geoapify", budgets.geoapify)],
+  ["openrouteservice", openRouteService, budget("ors-geocode", budgets.orsGeocode)],
 ] as const;
 
 Deno.serve(async (req) => {
@@ -108,7 +118,23 @@ Deno.serve(async (req) => {
     ask.lng = lng;
   }
 
-  for (const [name, search] of sources) {
+  // Shared limits: typing makes many calls, so 90 a minute and 2,000 a day
+  // per address. Counted together with the first source's budget, in one
+  // round trip.
+  const db = dbFromEnv();
+  const caller = callerChecks("search", req.headers, 90, 2000);
+  let over: Check | null = await take(db, [...caller, sources[0][2]]);
+  if (over && caller.includes(over)) {
+    return json({ error: limitMessage(over) }, 429);
+  }
+
+  for (const [i, [name, search, quota]] of sources.entries()) {
+    // Out of today's budget for this source: try the next one.
+    if (i > 0) over = await take(db, [quota]);
+    if (over) {
+      console.error(`${name}: daily budget used up`);
+      continue;
+    }
     try {
       const places = await search(ask);
       return json({ places, source: name });
@@ -117,5 +143,7 @@ Deno.serve(async (req) => {
       console.error(`${name} search failed:`, String(e).slice(0, 300));
     }
   }
-  return json({ error: "Search unavailable" }, 502);
+  return over
+    ? json({ error: limitMessage(over) }, 429)
+    : json({ error: "Search unavailable" }, 502);
 });

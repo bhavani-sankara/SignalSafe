@@ -134,9 +134,22 @@ Deploying the functions themselves happens automatically after a merge (see
 [Automatic deploys](#automatic-deploys)). By hand, if you ever need it:
 `npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha`.
 
-Both functions take signed-out calls too (`verify_jwt = false` in `config.toml`) and limit how
-often one address can call them. Test the pure helpers with
-`node --experimental-strip-types tool/test_functions.mjs`.
+These functions take signed-out calls too (`verify_jwt = false` in `config.toml`): people plan
+routes and search before making an account, and the app's publishable key isn't a JWT anyway.
+Instead they protect themselves with shared limits (`_shared/limits.ts`, counted in
+`public.api_usage` through `take_api_calls()`, the same numbers for every server copy):
+
+| | Per address | Shared daily budget (free plan cap) |
+| --- | --- | --- |
+| `route` | 20 a minute, 300 a day | 1,800 ORS directions (2,000) |
+| `search` | 90 a minute, 2,000 a day | 2,700 Geoapify (3,000), then 900 ORS geocodes (1,000) |
+| `nearest-help` | 30 a minute, 500 a day | 450 ORS matrices (500) |
+
+The address is Cloudflare's `cf-connecting-ip`, else the **last** `x-forwarded-for` entry: a
+client can write anything at the front of that header. `nearest-help` answers SOS, so a limit
+never refuses it: it just answers in straight-line order. If the counter can't be reached,
+calls go through (each server copy still has its own quick limit). Tests:
+`tool/test_functions.mjs`, `tool/test_limits.mjs`, `tool/test_function_limits.mjs`.
 
 ## Importing hospitals, fuel and landmarks from OpenStreetMap
 
