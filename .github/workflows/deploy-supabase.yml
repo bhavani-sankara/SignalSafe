@@ -88,11 +88,14 @@ jobs:
         run: |
           supabase link --project-ref "$PROJECT_REF"
           echo "== Migrations that will be applied =="
-          supabase db push --dry-run
+          # --remote: newer CLIs aim db commands at a local Docker stack unless
+          # told otherwise. Refuse to go on if the dry run still says "local".
+          supabase db push --remote --dry-run 2>&1 | tee dry-run.log
+          if grep -qi "target: local" dry-run.log; then echo "::error::Dry run targeted a local database, not $PROJECT_REF. Not pushing."; exit 1; fi
           # No --include-all and no --include-seed: if the live database has a
           # migration this repo doesn't, or an old-dated one sneaks in, the CLI
           # stops with an error instead of guessing. Seed data never touches prod.
-          supabase db push
+          supabase db push --remote
 
       - name: Deploy Edge Functions
         if: steps.plan.outputs.functions != ''
