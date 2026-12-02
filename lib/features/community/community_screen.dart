@@ -135,7 +135,9 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                     top: false,
                     child: FloatingActionButton.extended(
                       backgroundColor: pal.beacon,
-                      foregroundColor: Colors.white,
+                      // White on the light dark-mode blue was hard to read.
+                      foregroundColor:
+                          Theme.of(context).colorScheme.onPrimary,
                       elevation: 3,
                       isExtended: !_compactFab,
                       shape: const StadiumBorder(),

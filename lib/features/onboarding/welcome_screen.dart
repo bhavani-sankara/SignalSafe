@@ -736,10 +736,12 @@ class _CommunityArt extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     const purple = Color(0xFF7C3AED);
+    // Kept a little in from the edges: the art is scaled to fill the card,
+    // so bubbles at ±1.0 sat flush against (and past) the card's rim.
     const notes = [
-      (-1.0, -1.0, 'Full bars at the fuel stop', 'good', 24),
-      (1.0, -0.40, 'Nothing past the bridge', 'none', 41),
-      (-0.7, 1.0, 'Weak for about 5 km', 'moderate', 12),
+      (-0.82, -0.92, 'Full bars at the fuel stop', 'good', 24),
+      (0.82, -0.36, 'Nothing past the bridge', 'none', 41),
+      (-0.6, 0.92, 'Weak for about 5 km', 'moderate', 12),
     ];
     return SizedBox(
       width: 320,

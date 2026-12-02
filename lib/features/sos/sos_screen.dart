@@ -359,6 +359,9 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                     Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       child: ListTile(
+                        // The app-wide ListTile inset is 0 (for flat lists);
+                        // inside a card the name needs its own breathing room.
+                        contentPadding: const EdgeInsets.fromLTRB(16, 2, 6, 2),
                         title: Text(c.name),
                         subtitle: Text(c.phone),
                         trailing: Row(

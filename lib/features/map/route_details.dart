@@ -415,6 +415,7 @@ class SignalNotes extends StatelessWidget {
           icon: none
               ? PhosphorIconsBold.cellSignalSlash
               : PhosphorIconsBold.cellSignalLow,
+          bars: none ? null : 'weak',
           tint: none ? SignalBand.none : SignalBand.weak,
           title: none
               ? 'No $name signal ${_near(s.label)}'
@@ -430,6 +431,7 @@ class SignalNotes extends StatelessWidget {
       notes.add(
         _NoteRow(
           icon: PhosphorIconsBold.cellSignalFull,
+          bars: 'good',
           tint: SignalBand.strong,
           title: '$name signal returns near $back',
           subtitle: 'Calls and messages work again from here',
@@ -450,6 +452,7 @@ class SignalNotes extends StatelessWidget {
       notes.add(
         _NoteRow(
           icon: PhosphorIconsBold.cellSignalFull,
+          bars: 'good',
           tint: SignalBand.strong,
           title: 'Steady $name signal the whole way',
           subtitle: 'No dead zones expected on this route',
@@ -469,9 +472,14 @@ class _NoteRow extends StatelessWidget {
     required this.tint,
     required this.title,
     required this.subtitle,
+    this.bars,
   });
 
   final IconData icon;
+
+  /// Draw signal bars at this level instead of [icon]. The one-bar
+  /// "cell signal low" glyph is a barely visible dot at this size.
+  final String? bars;
   final SignalBand tint;
   final String title;
   final String subtitle;
@@ -486,24 +494,28 @@ class _NoteRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Tonal circle with the icon (or signal bars) in the band colour.
+          // White glyphs on a solid circle were hard to make out.
           Container(
-            width: 28,
-            height: 28,
+            width: 30,
+            height: 30,
             decoration: BoxDecoration(
               color: tint == SignalBand.none
-                  ? (dark ? const Color(0xFF3A4150) : const Color(0xFF2B3036))
-                  : c,
+                  ? (dark ? const Color(0xFF2A3342) : const Color(0xFFE3E7ED))
+                  : c.withValues(alpha: dark ? 0.22 : 0.14),
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              icon,
-              size: 15,
-              color: tint == SignalBand.fair || tint == SignalBand.none
-                  ? (tint == SignalBand.none
-                        ? Colors.white
-                        : const Color(0xFF3B2A00))
-                  : Colors.white,
-            ),
+            child: bars != null
+                ? Center(child: SignalBars(level: bars!))
+                : Icon(
+                    icon,
+                    size: 17,
+                    color: switch (tint) {
+                      SignalBand.none => pal.text,
+                      SignalBand.fair when !dark => const Color(0xFF9A6A00),
+                      _ => c,
+                    },
+                  ),
           ),
           const SizedBox(width: 14),
           Expanded(
