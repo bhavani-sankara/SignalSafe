@@ -37,4 +37,17 @@ void main() {
     expect(planned.hasTrip, isTrue);
     expect(signalCheckIdeas(planned).first, contains('Srisailam'));
   });
+
+  testWidgets('an unknown network is "my network", never an assumed name',
+      (tester) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.runAsync(() => container.read(catalogProvider.future));
+    final s = container.read(sessionProvider)!;
+    final unknown = signalCheckIdeas(s, networkKnown: false).join(' ');
+    expect(unknown, contains('my network'));
+    expect(unknown, isNot(contains('Jio')));
+    final known = signalCheckIdeas(s.copyWith(preferredOperator: 'airtel'));
+    expect(known.join(' '), contains('Airtel'));
+  });
 }

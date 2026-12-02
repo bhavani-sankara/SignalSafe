@@ -120,3 +120,13 @@ final simNetworkProvider = Provider<void>((ref) {
     });
   }, fireImmediately: true);
 });
+
+/// True when we actually know the person's network: the SIM told us, or
+/// they picked one in Profile. Otherwise the app is only showing a default,
+/// so questions say "my network" instead of naming one they never chose.
+final networkKnownProvider = Provider<bool>((ref) {
+  // Re-check whenever the network changes (picking one marks it chosen).
+  ref.watch(sessionProvider.select((s) => s?.preferredOperator));
+  return detectedSim?.operatorId != null ||
+      ref.watch(localStoreProvider).networkChosen();
+});
