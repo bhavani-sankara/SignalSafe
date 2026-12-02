@@ -95,7 +95,9 @@ jobs:
           # No --include-all and no --include-seed: if the live database has a
           # migration this repo doesn't, or an old-dated one sneaks in, the CLI
           # stops with an error instead of guessing. Seed data never touches prod.
-          supabase db push --remote
+          # --yes: the CLI asks before changing production and can't ask here.
+          # The dry run above already listed what goes out.
+          supabase db push --remote --yes
 
       - name: Deploy Edge Functions
         if: steps.plan.outputs.functions != ''
@@ -105,7 +107,9 @@ jobs:
         run: |
           for fn in $FUNCTIONS; do
             echo "== Deploying $fn =="
-            supabase functions deploy "$fn" --project-ref "$PROJECT_REF"
+            # --yes: the CLI asks before deploying to production, and this
+            # isn't an interactive terminal. --remote=<ref> replaces --project-ref.
+            supabase functions deploy "$fn" --remote="$PROJECT_REF" --yes
           done
 
       - name: Summary
