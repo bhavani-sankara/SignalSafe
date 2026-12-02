@@ -22,6 +22,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'core/crash_reporting.dart';
 import 'core/local_store.dart';
 import 'core/region.dart';
 import 'core/sim.dart';
@@ -116,5 +117,9 @@ Future<void> _sim(Future<SimInfo?> Function() read) async {
   }
 }
 
-void Function(Object, StackTrace) _log(String what) =>
-    (e, st) => debugPrint('$what failed at startup: $e\n$st');
+/// Logs a failed step, and reports it when crash reporting is on: the app
+/// copes, but we want to know.
+void Function(Object, StackTrace) _log(String what) => (e, st) {
+  debugPrint('$what failed at startup: $e');
+  unawaited(reportHandledError(e, st));
+};
