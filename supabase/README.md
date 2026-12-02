@@ -175,7 +175,14 @@ passes within 3 km (if their blackspot alerts are on). To switch it on:
 2. `npx supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)" --project-ref qklgdscmtmfbgcfstyha`
 3. `npx supabase functions deploy push-report-alert --project-ref qklgdscmtmfbgcfstyha`
 4. Dashboard → Database → Webhooks → new: table `reports`, event Insert, type Supabase Edge
-   Functions, function `push-report-alert`.
+   Functions, function `push-report-alert`. Keep the **Authorization** header the dashboard
+   adds (the service-role key): the function refuses any caller without it, so nobody can
+   send pushes by calling it directly. If your webhook can't send that key, set a random
+   `PUSH_WEBHOOK_SECRET` secret and add an `x-webhook-secret` header with the same value.
+
+The function only takes the report's id from the webhook. What the push says comes from the
+database row, each report alerts at most once (`reports.alerted_at`), and only within 15
+minutes of being posted.
 
 Seeded reports start with pretend vote counts (from the mock "agreement"). The first real vote
 on one recounts it from real votes only.

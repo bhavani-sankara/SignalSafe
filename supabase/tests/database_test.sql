@@ -477,5 +477,22 @@ set role anon;
 select pg_temp.expect_error($$select public.delete_my_account()$$, '42501');
 reset role;
 
+-- ---------------------------------------------------------------------------
+-- Report pushes: each report alerts once (push-report-alert claims it).
+-- ---------------------------------------------------------------------------
+reset role;
+with r as (select id from public.reports order by created_at desc limit 1),
+     first as (update public.reports set alerted_at = now()
+               where id = (select id from r) and alerted_at is null returning 1)
+select pg_temp.check((select count(*) from first) = 1, 'first claim wins');
+with r as (select id from public.reports order by created_at desc limit 1),
+     second as (update public.reports set alerted_at = now()
+                where id = (select id from r) and alerted_at is null returning 1)
+select pg_temp.check((select count(*) from second) = 0, 'a replay claims nothing');
+-- People can't reset a report's alert to send it again.
+set role authenticated;
+select pg_temp.expect_error($$update public.reports set alerted_at = null$$, '42501');
+reset role;
+
 \o
 \echo 'All database tests passed.'
