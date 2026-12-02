@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+/// The app's typeface, bundled in assets/fonts (see pubspec.yaml).
+const dmSans = 'DM Sans';
 
 class SignalPalette {
   const SignalPalette({
@@ -176,7 +178,8 @@ class AppTheme {
     // DM Sans applied style-by-style to avoid TextTheme? merge API issues
     TextStyle dm(double size, FontWeight weight,
             {double? letterSpacing, double? height}) =>
-        GoogleFonts.dmSans(
+        TextStyle(
+          fontFamily: dmSans,
           fontSize: size,
           fontWeight: weight,
           letterSpacing: letterSpacing,
@@ -367,7 +370,8 @@ TextStyle dataStyle(
   double size = 14,
   FontWeight? weight,
 }) {
-  return GoogleFonts.dmSans(
+  return TextStyle(
+    fontFamily: dmSans,
     fontSize: size,
     fontWeight: weight ?? FontWeight.w600,
     color: context.palette.text,
