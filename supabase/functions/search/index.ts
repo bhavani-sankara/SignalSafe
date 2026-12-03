@@ -18,7 +18,7 @@
 // (We moved off the public Photon server on 2026-12-01: it answered our
 // server with 403 Forbidden, and its README says heavy users get banned.)
 
-import { cors, json, tooMany } from "../_shared/http.ts";
+import { cors, json, stepTimer, tooMany } from "../_shared/http.ts";
 import {
   budget,
   budgets,
@@ -122,28 +122,32 @@ Deno.serve(async (req) => {
   // per address. Counted together with the first source's budget, in one
   // round trip.
   const db = dbFromEnv();
+  const t = stepTimer();
   const caller = callerChecks("search", req.headers, 90, 2000);
-  let over: Check | null = await take(db, [...caller, sources[0][2]]);
+  let over: Check | null = await t.time(
+    "limits",
+    take(db, [...caller, sources[0][2]]),
+  );
   if (over && caller.includes(over)) {
-    return json({ error: limitMessage(over) }, 429);
+    return json({ error: limitMessage(over) }, 429, t.header());
   }
 
   for (const [i, [name, search, quota]] of sources.entries()) {
     // Out of today's budget for this source: try the next one.
-    if (i > 0) over = await take(db, [quota]);
+    if (i > 0) over = await t.time("limits", take(db, [quota]));
     if (over) {
       console.error(`${name}: daily budget used up`);
       continue;
     }
     try {
-      const places = await search(ask);
-      return json({ places, source: name });
+      const places = await t.time(name, search(ask));
+      return json({ places, source: name }, 200, t.header());
     } catch (e) {
       // Never log the query itself: it can be someone's home address.
       console.error(`${name} search failed:`, String(e).slice(0, 300));
     }
   }
   return over
-    ? json({ error: limitMessage(over) }, 429)
-    : json({ error: "Search unavailable" }, 502);
+    ? json({ error: limitMessage(over) }, 429, t.header())
+    : json({ error: "Search unavailable" }, 502, t.header());
 });
