@@ -14,7 +14,8 @@ import 'package:signalsafe/backend/sync.dart';
 import 'package:signalsafe/core/local_store.dart';
 import 'package:signalsafe/core/models.dart';
 import 'package:signalsafe/core/session.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
+import 'package:supabase_flutter/supabase_flutter.dart'
+    show PostgrestException, RealtimeChannel;
 
 var _n = 0;
 String _uuid() =>
@@ -24,9 +25,19 @@ final log = <String>[];
 
 /// Flip on to make every fake repository act like there's no signal.
 var offline = false;
-void _net() {
+
+/// What the server answers for a given call, e.g. `{'contact.remove': 503}`.
+/// Stays until removed, like a server that keeps failing.
+final serverErrors = <String, Object>{};
+
+void _net([String? call]) {
   if (offline) throw const SocketException('Network is unreachable');
+  final e = serverErrors[call];
+  if (e != null) throw e;
 }
+
+PostgrestException pg(String code) =>
+    PostgrestException(message: 'server said $code', code: code);
 
 class FakePlaces implements SavedPlacesRepository {
   final rows = <SavedPlaceRow>[];
@@ -73,13 +84,20 @@ class FakeContacts implements ContactsRepository {
   }
 
   @override
-  Future<void> update(ContactRow c) async =>
-      log.add('contact.update ${c.id} ${c.name}');
+  Future<void> update(ContactRow c) async {
+    _net('contact.update');
+    log.add('contact.update ${c.id} ${c.name}');
+    final i = rows.indexWhere((r) => r.id == c.id);
+    if (i >= 0) rows[i] = c;
+  }
+
   @override
   Future<void> remove(String id) async {
-    _net();
+    _net('contact.remove');
     log.add('contact.remove $id');
+    rows.removeWhere((r) => r.id == id);
   }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -147,7 +165,9 @@ class FakeProfile implements ProfileRepository {
     String? preferredOperator,
     bool? darkMode,
     Map<String, bool>? notifyPrefs,
-  }) async => log.add('profile ${profileChanges(name: name, preferredOperator: preferredOperator, darkMode: darkMode)}');
+  }) async => log.add(
+    'profile ${profileChanges(name: name, preferredOperator: preferredOperator, darkMode: darkMode)}',
+  );
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -169,7 +189,7 @@ class FakeCommunity implements CommunityRepository {
     required String tech,
     String comment = '',
   }) async {
-    _net();
+    _net('report.post');
     log.add('report.post $level');
     rows.add(
       ReportRow(
@@ -189,7 +209,11 @@ class FakeCommunity implements CommunityRepository {
   }
 
   @override
-  Future<void> vote(String id, String vote) async => log.add('vote $id $vote');
+  Future<void> vote(String id, String vote) async {
+    _net('vote');
+    log.add('vote $id $vote');
+  }
+
   @override
   Future<void> clearVote(String id) async => log.add('unvote $id');
   @override
@@ -232,6 +256,7 @@ void main() {
   setUp(() async {
     log.clear();
     offline = false;
+    serverErrors.clear();
     places = FakePlaces();
     phone = MemoryKeyValue();
     auth = StreamController<Account?>();
@@ -308,7 +333,12 @@ void main() {
     change(
       (s) => s.copyWith(
         contacts: [
-          EmergencyContact(id: 'c1', name: 'Amma', phone: '112', preferred: true),
+          EmergencyContact(
+            id: 'c1',
+            name: 'Amma',
+            phone: '112',
+            preferred: true,
+          ),
         ],
       ),
     );
@@ -317,9 +347,7 @@ void main() {
     expect(isServerId(saved.id), isTrue);
     expect(log, contains('contact.add Amma'));
 
-    change(
-      (s) => s.copyWith(contacts: [saved.copyWith(name: 'Mom')]),
-    );
+    change((s) => s.copyWith(contacts: [saved.copyWith(name: 'Mom')]));
     change((s) => s.copyWith(contacts: const []));
     await settle(sync);
     expect(log, contains('contact.update ${saved.id} Mom'));
@@ -356,11 +384,16 @@ void main() {
 
     change(
       (s) => s.copyWith(
-        trips: [s.trips.single.copyWith(name: 'Temple run', offlinePrepared: true)],
+        trips: [
+          s.trips.single.copyWith(name: 'Temple run', offlinePrepared: true),
+        ],
       ),
     );
     await settle(sync);
-    expect(log, containsAll(['trip.rename $id Temple run', 'trip.offline $id true']));
+    expect(
+      log,
+      containsAll(['trip.rename $id Temple run', 'trip.offline $id true']),
+    );
   });
 
   test('settings and searches are sent, only what changed', () async {
@@ -411,7 +444,12 @@ void main() {
     change(
       (s) => s.copyWith(
         contacts: [
-          EmergencyContact(id: 'c1', name: 'Amma', phone: '112', preferred: true),
+          EmergencyContact(
+            id: 'c1',
+            name: 'Amma',
+            phone: '112',
+            preferred: true,
+          ),
         ],
       ),
     );
@@ -436,7 +474,12 @@ void main() {
     change(
       (s) => s.copyWith(
         contacts: [
-          EmergencyContact(id: 'c1', name: 'Amma', phone: '112', preferred: true),
+          EmergencyContact(
+            id: 'c1',
+            name: 'Amma',
+            phone: '112',
+            preferred: true,
+          ),
         ],
       ),
     );
@@ -520,7 +563,12 @@ void main() {
   test('saved places come from your account', () async {
     final home = catalog.places.firstWhere((p) => p.id == 'gachibowli');
     places.rows.add(
-      SavedPlaceRow(id: _uuid(), listType: 'home', name: 'Home', point: home.point),
+      SavedPlaceRow(
+        id: _uuid(),
+        listType: 'home',
+        name: 'Home',
+        point: home.point,
+      ),
     );
     // Before signing in: none of the demo person's places.
     expect(session().catalog.savedPlaces, isEmpty);
@@ -549,7 +597,12 @@ void main() {
     change(
       (s) => s.copyWith(
         contacts: [
-          EmergencyContact(id: 'c9', name: 'Ravi', phone: '100', preferred: true),
+          EmergencyContact(
+            id: 'c9',
+            name: 'Ravi',
+            phone: '100',
+            preferred: true,
+          ),
         ],
       ),
     );
@@ -557,6 +610,248 @@ void main() {
     expect(log, contains('contact.add Ravi'));
     expect(session().contacts.single.name, 'Ravi');
     expect(isServerId(session().contacts.single.id), isTrue);
+  });
+
+  Future<void> signOutWithAmma(SessionSync sync) async {
+    change(
+      (s) => s.copyWith(
+        contacts: [
+          EmergencyContact(
+            id: 'c1',
+            name: 'Amma',
+            phone: '112',
+            preferred: true,
+          ),
+        ],
+      ),
+    );
+    await settle(sync);
+    auth.add(null);
+    await settle(sync);
+    log.clear();
+  }
+
+  test('a contact deleted on another device stays deleted after '
+      'signing back in', () async {
+    final sync = await signIn();
+    await signOutWithAmma(sync);
+    // Meanwhile, on another phone, Amma is deleted from the account.
+    contacts.rows.clear();
+
+    auth.add(const Account(id: 'u1', email: 'r@example.com'));
+    await settle(sync);
+    expect(log.where((l) => l.startsWith('contact.add')), isEmpty);
+    expect(contacts.rows, isEmpty);
+    expect(session().contacts, isEmpty);
+  });
+
+  test('a contact edited while signed out updates its own row', () async {
+    final sync = await signIn();
+    await signOutWithAmma(sync);
+    final rowId = contacts.rows.single.id!;
+    change(
+      (s) => s.copyWith(
+        contacts: [s.contacts.single.copyWith(name: 'Mom', phone: '113')],
+      ),
+    );
+
+    auth.add(const Account(id: 'u1', email: 'r@example.com'));
+    await settle(sync);
+    expect(log, contains('contact.update $rowId Mom'));
+    expect(log.where((l) => l.startsWith('contact.add')), isEmpty);
+    expect(session().contacts.single.id, rowId);
+    expect(session().contacts.single.phone, '113');
+  });
+
+  test("another account's contacts are saved to the new account", () async {
+    final sync = await signIn();
+    await signOutWithAmma(sync);
+    contacts.rows.clear(); // the second account starts empty
+
+    auth.add(const Account(id: 'u2', email: 'friend@example.com'));
+    await settle(sync);
+    expect(log, contains('contact.add Amma'));
+    expect(session().contacts.single.name, 'Amma');
+  });
+
+  test('phone-only ids remember which account row they came from', () {
+    const row = '6f1c2b1e-8d4a-4c3e-9a57-1b2c3d4e5f60';
+    final id = SessionSync.phoneOnlyId('u1', row);
+    expect(isServerId(id), isFalse);
+    expect(SessionSync.formerServerId(id, 'u1'), row);
+    expect(SessionSync.formerServerId(id, 'u2'), isNull);
+    // Saved by an older app version: no account recorded.
+    expect(SessionSync.formerServerId('c-$row', 'u1'), isNull);
+    expect(SessionSync.formerServerId('c1712345', 'u1'), isNull);
+  });
+
+  test('a server error keeps the change and sends it later', () async {
+    contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+    final sync = await signIn();
+    final id = session().contacts.single.id;
+    serverErrors['contact.remove'] = pg('503'); // Supabase restarting
+    change((s) => s.copyWith(contacts: const []));
+    await settle(sync);
+    expect(log, isNot(contains('contact.remove $id')));
+    expect(LocalStore(phone).outbox().single['op'], 'contact.remove');
+
+    sync.retryNow(); // still down: stays queued, counted
+    await settle(sync);
+    expect(LocalStore(phone).outbox().single['tries'], 1);
+
+    serverErrors.clear();
+    sync.retryNow();
+    await settle(sync);
+    expect(log, contains('contact.remove $id'));
+    expect(LocalStore(phone).outbox(), isEmpty);
+    expect(LocalStore(phone).failedOutbox(), isEmpty);
+  });
+
+  test('an expired login keeps the change too', () async {
+    contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+    final sync = await signIn();
+    serverErrors['contact.remove'] = pg('PGRST303'); // JWT expired
+    change((s) => s.copyWith(contacts: const []));
+    await settle(sync);
+    expect(LocalStore(phone).outbox().single['op'], 'contact.remove');
+  });
+
+  test(
+    'a change the server refuses is parked, and the rest still go',
+    () async {
+      contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+      contacts.rows.add(ContactRow(id: _uuid(), name: 'Meera', phone: '200'));
+      final sync = await signIn();
+      final ravi = session().contacts.firstWhere((c) => c.name == 'Ravi');
+      final meera = session().contacts.firstWhere((c) => c.name == 'Meera');
+
+      offline = true;
+      change(
+        (s) => s.copyWith(
+          contacts: [
+            for (final c in s.contacts)
+              if (c.id == ravi.id) c.copyWith(name: 'Ravi Kumar'),
+          ],
+        ),
+      );
+      await settle(sync);
+      expect(LocalStore(phone).outbox().map((o) => o['op']), [
+        'contact.remove',
+        'contact.update',
+      ]);
+
+      // Back online, but the server refuses the delete (not allowed).
+      offline = false;
+      serverErrors['contact.remove'] = pg('42501');
+      sync.retryNow();
+      await settle(sync);
+      expect(
+        log,
+        contains('contact.update ${ravi.id} Ravi Kumar'),
+      ); // not blocked
+      expect(log, isNot(contains('contact.remove ${meera.id}')));
+      expect(LocalStore(phone).outbox(), isEmpty);
+      final parked = LocalStore(phone).failedOutbox().single;
+      expect(parked['op'], 'contact.remove');
+      expect(parked['error'], contains('42501'));
+    },
+  );
+
+  test('"already exists" counts as sent', () async {
+    final sync = await signIn();
+    serverErrors['vote'] = pg('23505'); // flagged twice from two phones
+    final id = _uuid();
+    change((s) => s.copyWith(flaggedIds: {id}));
+    await settle(sync);
+    expect(LocalStore(phone).outbox(), isEmpty);
+    expect(LocalStore(phone).failedOutbox(), isEmpty);
+  });
+
+  test('a report waits through a server outage, then posts', () async {
+    final sync = await signIn();
+    serverErrors['report.post'] = pg('502');
+    change(
+      (s) => s.copyWith(
+        reports: [
+          SignalReport(
+            id: 'r1',
+            point: s.here,
+            level: 'none',
+            operator: 'jio',
+            tech: '4G',
+            comment: '',
+            minutesAgo: 0,
+            agreement: 0.5,
+          ),
+          ...s.reports,
+        ],
+      ),
+    );
+    await settle(sync);
+    expect(session().reports.single.id, 'r1'); // still on the map
+    expect(LocalStore(phone).outbox().single['op'], 'report');
+
+    serverErrors.clear();
+    sync.retryNow();
+    await settle(sync);
+    expect(log, contains('report.post none'));
+    expect(isServerId(session().reports.single.id), isTrue);
+  });
+
+  test('signing out keeps offline changes for next sign-in', () async {
+    contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+    final sync = await signIn();
+    final id = session().contacts.single.id;
+    offline = true;
+    change((s) => s.copyWith(contacts: const []));
+    await settle(sync);
+    auth.add(null);
+    await settle(sync);
+    expect(LocalStore(phone).outbox().single['user'], 'u1');
+
+    // Someone else signs in on this phone: u1's change isn't theirs to send,
+    // and isn't thrown away either.
+    offline = false;
+    auth.add(const Account(id: 'u2', email: 'x@example.com'));
+    await settle(sync);
+    expect(log, isNot(contains('contact.remove $id')));
+    expect(LocalStore(phone).outbox().single['user'], 'u1');
+
+    auth.add(const Account(id: 'u1', email: 'r@example.com'));
+    await settle(sync);
+    expect(log, contains('contact.remove $id'));
+    expect(LocalStore(phone).outbox(), isEmpty);
+  });
+
+  test('a change stuck for days behind server errors is parked', () async {
+    contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+    final id = contacts.rows.single.id!;
+    final old = DateTime.now().toUtc().subtract(const Duration(days: 4));
+    await LocalStore(phone).saveOutbox([
+      {
+        'op': 'contact.remove',
+        'id': id,
+        'user': 'u1',
+        'qid': 'q1',
+        'at': old.toIso8601String(),
+        'tries': 11,
+      },
+    ]);
+    serverErrors['contact.remove'] = pg('500');
+    await signIn();
+    expect(LocalStore(phone).outbox(), isEmpty);
+    expect(LocalStore(phone).failedOutbox().single['qid'], 'q1');
+  });
+
+  test('an outbox from an older app version still drains', () async {
+    contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
+    final id = contacts.rows.single.id!;
+    await LocalStore(phone).saveOutbox([
+      {'op': 'contact.remove', 'id': id, 'user': 'u1'}, // no qid, no at
+    ]);
+    await signIn();
+    expect(log, contains('contact.remove $id'));
+    expect(LocalStore(phone).outbox(), isEmpty);
   });
 
   test('diffById spots adds, removals and edits', () {
@@ -574,8 +869,14 @@ void main() {
   test('the report box covers every place and route', () {
     final box = catalogBounds(catalog);
     for (final p in catalog.places) {
-      expect(p.point.latitude, inInclusiveRange(box.southWest.latitude, box.northEast.latitude));
-      expect(p.point.longitude, inInclusiveRange(box.southWest.longitude, box.northEast.longitude));
+      expect(
+        p.point.latitude,
+        inInclusiveRange(box.southWest.latitude, box.northEast.latitude),
+      );
+      expect(
+        p.point.longitude,
+        inInclusiveRange(box.southWest.longitude, box.northEast.longitude),
+      );
     }
   });
 }

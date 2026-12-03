@@ -13,6 +13,7 @@ import '../../core/location.dart';
 import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
+import '../../core/sim.dart' show networkKnownProvider;
 import '../../maps/app_map.dart';
 import '../../maps/map_style.dart' show MapLook;
 import '../../maps/offline_maps.dart' show offlineMapsProvider;
@@ -310,6 +311,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       : ExploreBody(
                           key: const ValueKey('explore'),
                           session: session,
+                          networkKnown: ref.watch(networkKnownProvider),
                           scroll: scroll,
                           physics: physics,
                           onAsk: ([q]) => _openAssistant(session, q),

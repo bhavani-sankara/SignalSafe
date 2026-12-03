@@ -20,6 +20,16 @@ Future<bool> initBackend([BackendConfig? config]) async {
   return true;
 }
 
+/// True once the Supabase client exists, even if restoring the saved login
+/// is still going (or failed). See boot.dart.
+bool backendClientReady() {
+  try {
+    return Supabase.instance.isInitialized;
+  } catch (_) {
+    return false; // Supabase.instance asserts in debug builds before init
+  }
+}
+
 /// Overridden in `main()` with the result of [initBackend].
 final backendEnabledProvider = Provider<bool>((ref) => false);
 

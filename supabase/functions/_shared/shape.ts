@@ -3,6 +3,19 @@
 
 export type LatLng = { lat: number; lng: number };
 
+/**
+ * Straight-line distance in km between two points, the way openrouteservice
+ * measures it before routing (great-circle, Earth radius 6371 km).
+ */
+export function straightKm(a: LatLng, b: LatLng): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 /** True when [p] is a real point on Earth. */
 export function isPoint(p: unknown): p is LatLng {
   if (typeof p !== "object" || p === null) return false;

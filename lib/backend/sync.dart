@@ -9,8 +9,12 @@
 //   • Community reports load for everyone, signed in or not, and refresh
 //     live when someone else posts or votes.
 //
-//   • No signal? Changes wait in an outbox on the phone (local_store.dart)
-//     and go out by themselves once the connection is back.
+//   • No signal, or the server is having a bad moment? Changes wait in an
+//     outbox on the phone (local_store.dart) and go out by themselves later,
+//     with growing gaps between tries. A change is only taken out of the
+//     outbox once the server has it, or once the server clearly refuses it
+//     (then it's parked on the phone and the person is told). See
+//     sync_errors.dart for which errors count as which.
 //   • Emergency contacts always stay on the phone, even after signing out,
 //     because SOS has to work without an account or internet.
 //
@@ -19,12 +23,11 @@
 // UI code.
 
 import 'dart:async';
-import 'dart:io' show SocketException;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart'
-    show AuthRetryableFetchException, RealtimeChannel;
+import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
 
 import '../core/local_store.dart';
 import '../core/models.dart';
@@ -32,6 +35,7 @@ import '../core/session.dart';
 import 'account.dart';
 import 'backend.dart';
 import 'mappers.dart';
+import 'sync_errors.dart';
 
 /// Snackbars from places that have no BuildContext (like this file).
 final messengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -80,23 +84,6 @@ ListDiff<T> diffById<T>(
   );
 }
 
-/// True when [e] means "couldn't reach the server" rather than "the server
-/// said no". Only the first kind is worth retrying later.
-bool isOffline(Object e) {
-  if (e is SocketException ||
-      e is TimeoutException ||
-      e is AuthRetryableFetchException) {
-    return true;
-  }
-  final text = '$e';
-  return text.contains('SocketException') ||
-      text.contains('ClientException') ||
-      text.contains('Failed host lookup') ||
-      text.contains('Connection closed') ||
-      text.contains('Connection refused') ||
-      text.contains('Network is unreachable');
-}
-
 class SessionSync {
   SessionSync(this._ref);
 
@@ -128,6 +115,13 @@ class SessionSync {
 
   /// The sign-in load failed for lack of signal; try again later.
   bool _needsHydrate = false;
+
+  /// Backoff after a failed retry: 15 s, 30 s, 1 min… up to 5 min. The 45 s
+  /// tick skips while we're holding off; coming back to the app doesn't.
+  int _failures = 0;
+  DateTime? _holdUntil;
+  Timer? _backoff;
+  final _random = math.Random();
 
   /// Catalog place id → saved_places row id.
   final Map<String, String> _placeIds = {};
@@ -170,7 +164,10 @@ class SessionSync {
     } catch (e) {
       debugPrint('Live reports unavailable: $e');
     }
-    _retry = Timer.periodic(const Duration(seconds: 45), (_) => retryNow());
+    _retry = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => retryNow(force: false),
+    );
     try {
       _lifecycle = AppLifecycleListener(onResume: retryNow);
     } catch (_) {
@@ -181,27 +178,55 @@ class SessionSync {
   void dispose() {
     _reloadSoon?.cancel();
     _retry?.cancel();
+    _backoff?.cancel();
     _lifecycle?.dispose();
     _live?.unsubscribe();
   }
 
-  /// Try the outbox and any failed load again. Runs by itself every 45 s and
-  /// when the app comes back to the front.
-  void retryNow() {
+  /// Try the outbox and any failed load again. Runs by itself (every 45 s,
+  /// and when a backoff wait ends) and when the app comes back to the front.
+  /// With [force] false it waits out the current backoff.
+  void retryNow({bool force = true}) {
     final id = _userId;
     if (id == null) return;
+    final hold = _holdUntil;
+    if (!force && hold != null && DateTime.now().isBefore(hold)) return;
     if (_needsHydrate) {
       _needsHydrate = false;
       _run(() => _hydrate(id));
-    } else if (_store.outbox().isNotEmpty) {
+    } else if (_store.outbox().any((op) => op['user'] == id)) {
       _run(() async {
         try {
           await _flush();
         } catch (e) {
-          if (!isOffline(e)) rethrow; // still no signal: try next time
+          // Still can't get through. The change stays in the outbox.
+          if (classifySyncError(e) == SyncFailure.permanent) rethrow;
+          debugPrint('Outbox waiting: $e');
+          _backOff();
         }
       });
     }
+  }
+
+  /// Wait longer after each failed try, with a little jitter so a fleet of
+  /// phones coming out of the same outage doesn't hit the server at once.
+  void _backOff() {
+    _failures++;
+    final seconds = math.min(300, 15 * math.pow(2, _failures - 1));
+    final wait = Duration(
+      milliseconds: (seconds * 1000 * (0.8 + _random.nextDouble() * 0.4))
+          .round(),
+    );
+    _holdUntil = DateTime.now().add(wait);
+    _backoff?.cancel();
+    _backoff = Timer(wait, retryNow);
+  }
+
+  void _caughtUp() {
+    _failures = 0;
+    _holdUntil = null;
+    _backoff?.cancel();
+    _toldOffline = false;
   }
 
   /// Resolves once every queued database call has finished. Handy in tests.
@@ -209,8 +234,9 @@ class SessionSync {
 
   // ── Plumbing ──────────────────────────────────────────────────────────────
 
-  /// Queues a database call. If it fails for lack of signal and [later] is
-  /// given, that change goes into the outbox instead of being lost.
+  /// Queues a database call. If it fails in a way that might work later (no
+  /// signal, server busy, login expired) and [later] is given, that change
+  /// goes into the outbox instead of being lost.
   void _run(
     Future<void> Function() job, {
     String? failMessage,
@@ -222,9 +248,14 @@ class SessionSync {
         _toldOffline = false;
       } catch (e) {
         debugPrint('Sync failed: $e');
-        if (isOffline(e)) {
-          if (later != null) await _enqueue(later);
-          _sayOffline();
+        final kind = classifySyncError(e);
+        if (kind == SyncFailure.alreadyDone) return;
+        if (later != null && kind != SyncFailure.permanent) {
+          await _enqueue(later);
+          _backOff();
+          _sayWaiting(kind);
+        } else if (kind == SyncFailure.offline) {
+          _sayWaiting(kind);
         } else if (failMessage != null) {
           _say(failMessage);
         }
@@ -232,12 +263,15 @@ class SessionSync {
     });
   }
 
-  void _sayOffline() {
+  void _sayWaiting(SyncFailure kind) {
     if (_toldOffline) return;
     _toldOffline = true;
     _say(
-      "No signal. Your changes are saved on this phone and will sync "
-      "when you're back online.",
+      kind == SyncFailure.offline
+          ? "No signal. Your changes are saved on this phone and will sync "
+                "when you're back online."
+          : "Couldn't reach your account right now. Your changes are saved "
+                "on this phone and will sync shortly.",
     );
   }
 
@@ -276,15 +310,18 @@ class SessionSync {
     _needsHydrate = false;
     if (account == null) {
       if (previous != null) {
+        // The outbox is kept: changes made offline go out when this
+        // account signs in again, instead of being thrown away.
         _store.forgetTrips(previous);
-        _store.saveOutbox(const []);
       }
       _apply(
         (s) => s.copyWith(
           // Contacts stay: SOS works signed out. They become phone-only
-          // again, and get backed up to whichever account signs in next.
+          // again, but remember which account row they came from, so a
+          // contact deleted on another device meanwhile isn't brought back.
           contacts: [
-            for (final c in s.contacts) isServerId(c.id) ? _phoneOnly(c) : c,
+            for (final c in s.contacts)
+              isServerId(c.id) ? _phoneOnly(c, previous) : c,
           ],
           trips: const [],
           recents: const [],
@@ -306,12 +343,30 @@ class SessionSync {
     );
   }
 
-  EmergencyContact _phoneOnly(EmergencyContact c) => EmergencyContact(
-    id: 'c-${c.id}',
-    name: c.name,
-    phone: c.phone,
-    preferred: c.preferred,
-  );
+  EmergencyContact _phoneOnly(EmergencyContact c, String? owner) =>
+      EmergencyContact(
+        id: owner == null ? 'c-${c.id}' : phoneOnlyId(owner, c.id),
+        name: c.name,
+        phone: c.phone,
+        preferred: c.preferred,
+      );
+
+  /// The phone-only id of a contact that was row [serverId] in [owner]'s
+  /// account before signing out.
+  @visibleForTesting
+  static String phoneOnlyId(String owner, String serverId) =>
+      'c-$owner~$serverId';
+
+  /// The account row a phone-only contact came from, if it came from
+  /// [userId]'s account. Null for contacts added on the phone, from another
+  /// account, or saved by an older app version (which didn't record it).
+  @visibleForTesting
+  static String? formerServerId(String id, String userId) {
+    final prefix = 'c-$userId~';
+    if (!id.startsWith(prefix)) return null;
+    final rest = id.substring(prefix.length);
+    return isServerId(rest) ? rest : null;
+  }
 
   static String _digits(String phone) => phone.replaceAll(RegExp(r'\D'), '');
 
@@ -319,10 +374,11 @@ class SessionSync {
     try {
       await _hydrateOnce(userId);
     } catch (e) {
-      if (!isOffline(e)) rethrow;
-      // No signal: keep the phone's copy and try again later.
-      debugPrint('Account load waiting for signal: $e');
+      if (classifySyncError(e) == SyncFailure.permanent) rethrow;
+      // No signal or server trouble: keep the phone's copy, try again later.
+      debugPrint('Account load waiting: $e');
       _needsHydrate = true;
+      _backOff();
     }
   }
 
@@ -336,9 +392,37 @@ class SessionSync {
     // Anything added while signed out (or offline) is saved to the account
     // first, so signing in never loses an emergency contact. A contact the
     // account already has (same number) isn't added twice.
-    final onServer = {for (final c in await _contacts.all()) _digits(c.phone)};
+    //
+    // Contacts that came from this account before signing out are matched
+    // to their row instead: edits made while signed out are saved to it, and
+    // if the row is gone, the contact was deleted on another device, so it
+    // stays deleted rather than coming back as a "new" contact.
+    final rows = await _contacts.all();
+    final byId = {for (final r in rows) r.id: r};
+    final onServer = {for (final r in rows) _digits(r.phone)};
+    final deletedElsewhere = <String>[];
     for (final c in local?.contacts ?? const <EmergencyContact>[]) {
-      if (isServerId(c.id) || onServer.contains(_digits(c.phone))) continue;
+      if (isServerId(c.id)) continue;
+      final former = formerServerId(c.id, userId);
+      if (former != null) {
+        final row = byId[former];
+        if (row == null) {
+          deletedElsewhere.add(c.name);
+        } else if (row.name != c.name ||
+            row.phone != c.phone ||
+            row.preferred != c.preferred) {
+          await _contacts.update(
+            ContactRow(
+              id: former,
+              name: c.name,
+              phone: c.phone,
+              preferred: c.preferred,
+            ),
+          );
+        }
+        continue;
+      }
+      if (onServer.contains(_digits(c.phone))) continue;
       await _contacts.add(contactToRow(c));
       onServer.add(_digits(c.phone));
     }
@@ -379,6 +463,14 @@ class SessionSync {
       ),
     );
     await _loadReports();
+    if (deletedElsewhere.isNotEmpty) {
+      final who = deletedElsewhere.join(', ');
+      _say(
+        deletedElsewhere.length == 1
+            ? '$who was removed from your SOS contacts on another device.'
+            : '$who were removed from your SOS contacts on another device.',
+      );
+    }
   }
 
   // ── Community reports ─────────────────────────────────────────────────────
@@ -599,12 +691,18 @@ class SessionSync {
           );
         } catch (e) {
           debugPrint('Report failed: $e');
-          if (isOffline(e)) {
-            // Dead zone: keep it on the map as "waiting" and send it later.
+          final kind = classifySyncError(e);
+          if (kind == SyncFailure.offline || kind == SyncFailure.retryLater) {
+            // Dead zone or server trouble: keep it on the map as "waiting"
+            // and send it later.
             await _enqueue({'op': 'report', ...reportToJson(r)});
+            _backOff();
             _say(
-              "No signal. Your report is saved and will post when "
-              "you're back online.",
+              kind == SyncFailure.offline
+                  ? "No signal. Your report is saved and will post when "
+                        "you're back online."
+                  : "Couldn't post your report yet. It's saved and will "
+                        "post shortly.",
             );
             return;
           }
@@ -680,9 +778,14 @@ class SessionSync {
     if (user == null) return;
     await _store.saveOutbox([
       ..._store.outbox(),
-      {...op, 'user': user},
+      {...op, 'user': user, 'qid': _newQid(), 'at': _now()},
     ]);
   }
+
+  int _qidCounter = 0;
+  String _newQid() =>
+      '${DateTime.now().microsecondsSinceEpoch}-${_qidCounter++}';
+  static String _now() => DateTime.now().toUtc().toIso8601String();
 
   /// Reports still waiting in the outbox show on the map as "waiting".
   void _restorePendingReports() {
@@ -703,37 +806,113 @@ class SessionSync {
     });
   }
 
-  /// Sends everything in the outbox, oldest first. Stops at the first
-  /// "still no signal" and leaves the rest for next time. A change the
-  /// server refuses (say, the contact was deleted on another phone) is
-  /// dropped, so one bad entry can't block the queue forever.
+  /// A change that keeps failing with "try later" for this long, and this
+  /// many times, is parked instead, so one stuck entry can't block the rest
+  /// forever.
+  static const _giveUpAfter = Duration(days: 3);
+  static const _giveUpTries = 12;
+
+  /// Sends this account's outbox, oldest first. Order matters (rename after
+  /// add), so it stops at the first change that can't go through yet and
+  /// leaves it and everything after it for the next try. A change the server
+  /// clearly refuses is parked on the phone (see [LocalStore.failedOutbox])
+  /// and the person is told. Other accounts' changes are left alone until
+  /// that account signs in again.
   Future<void> _flush() async {
+    final user = _userId;
+    if (user == null) return;
+    await _giveOldEntriesIds();
     var postedReport = false;
     while (true) {
-      final ops = _store.outbox();
-      if (ops.isEmpty) break;
-      final op = ops.first;
-      if (op['user'] == _userId) {
-        try {
-          await _send(op);
-          if (op['op'] == 'report') {
-            postedReport = true;
-            final localId = op['id'];
-            _apply(
-              (s) => s.copyWith(
-                reports: s.reports.where((x) => x.id != localId).toList(),
-              ),
-            );
+      final op = _store.outbox().where((o) => o['user'] == user).firstOrNull;
+      if (op == null) break;
+      try {
+        await _send(op);
+      } catch (e) {
+        final kind = classifySyncError(e);
+        if (kind == SyncFailure.offline) rethrow;
+        if (kind == SyncFailure.retryLater) {
+          if (!_stuck(op)) {
+            await _countTry(op);
+            rethrow;
           }
-        } catch (e) {
-          if (isOffline(e)) rethrow;
-          debugPrint('Dropped outbox entry ${op['op']}: $e');
+          await _park(op, e);
+          continue;
         }
+        if (kind == SyncFailure.permanent) {
+          await _park(op, e);
+          continue;
+        }
+        // alreadyDone: the server has it. Fall through as sent.
       }
-      await _store.saveOutbox(ops.sublist(1));
+      await _removeFromOutbox(op);
+      if (op['op'] == 'report') {
+        postedReport = true;
+        _dropWaitingReport(op['id']);
+      }
     }
-    _toldOffline = false;
+    _caughtUp();
     if (postedReport) await _loadReports();
+  }
+
+  bool _stuck(Map<String, dynamic> op) {
+    final tries = (op['tries'] as int? ?? 0) + 1;
+    final at = DateTime.tryParse(op['at'] as String? ?? '');
+    return tries >= _giveUpTries &&
+        at != null &&
+        DateTime.now().toUtc().difference(at) > _giveUpAfter;
+  }
+
+  Future<void> _countTry(Map<String, dynamic> op) async {
+    await _store.saveOutbox([
+      for (final o in _store.outbox())
+        if (o['qid'] == op['qid'])
+          {...o, 'tries': (o['tries'] as int? ?? 0) + 1}
+        else
+          o,
+    ]);
+  }
+
+  Future<void> _removeFromOutbox(Map<String, dynamic> op) => _store.saveOutbox([
+    for (final o in _store.outbox())
+      if (o['qid'] != op['qid']) o,
+  ]);
+
+  /// Outboxes written by older versions of the app have no ids.
+  Future<void> _giveOldEntriesIds() async {
+    final ops = _store.outbox();
+    if (ops.every((o) => o['qid'] != null)) return;
+    await _store.saveOutbox([
+      for (final o in ops) o['qid'] == null ? {...o, 'qid': _newQid()} : o,
+    ]);
+  }
+
+  void _dropWaitingReport(Object? localId) => _apply(
+    (s) =>
+        s.copyWith(reports: s.reports.where((x) => x.id != localId).toList()),
+  );
+
+  /// Takes a change out of the outbox for good, but keeps a copy on the
+  /// phone with the reason, so it's never silently lost.
+  Future<void> _park(Map<String, dynamic> op, Object error) async {
+    debugPrint('Outbox entry ${op['op']} refused: $error');
+    await _store.saveFailedOutbox([
+      ..._store.failedOutbox(),
+      {...op, 'error': '$error', 'failedAt': _now()},
+    ]);
+    await _removeFromOutbox(op);
+    if (op['op'] == 'report') {
+      _dropWaitingReport(op['id']);
+      _say(
+        "One of your reports couldn't be posted, so it was taken off "
+        "the map.",
+      );
+    } else {
+      _say(
+        "One change couldn't be saved to your account, so it won't "
+        "show up on your other devices.",
+      );
+    }
   }
 
   Future<void> _send(Map<String, dynamic> op) async {

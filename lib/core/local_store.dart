@@ -114,6 +114,22 @@ class LocalStore {
   Future<void> saveOutbox(List<Map<String, dynamic>> ops) =>
       _kv.write(_outboxKey, ops.isEmpty ? null : jsonEncode(ops));
 
+  static const _failedOutboxKey = 'outbox_failed.v1';
+  static const _failedOutboxLimit = 50;
+
+  /// Changes the server refused for good (say, the row was deleted on
+  /// another phone), with the reason. Kept so nothing vanishes silently;
+  /// only the newest few are kept.
+  List<Map<String, dynamic>> failedOutbox() =>
+      _list(_failedOutboxKey) ?? const [];
+
+  Future<void> saveFailedOutbox(List<Map<String, dynamic>> ops) {
+    final kept = ops.length > _failedOutboxLimit
+        ? ops.sublist(ops.length - _failedOutboxLimit)
+        : ops;
+    return _kv.write(_failedOutboxKey, kept.isEmpty ? null : jsonEncode(kept));
+  }
+
   // ── Network choice ────────────────────────────────────────────────────────
 
   static const _networkChosenKey = 'network_chosen.v1';

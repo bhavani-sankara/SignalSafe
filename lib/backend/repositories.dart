@@ -41,6 +41,16 @@ class AuthRepository {
     return res.session != null;
   }
 
+  /// Sends the "confirm your email" link again.
+  Future<void> resendConfirmation({
+    required String email,
+    String? redirectTo,
+  }) => _db.auth.resend(
+    type: OtpType.signup,
+    email: email.trim(),
+    emailRedirectTo: redirectTo,
+  );
+
   Future<void> signInWithEmail({
     required String email,
     required String password,

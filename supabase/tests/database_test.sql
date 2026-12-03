@@ -234,6 +234,9 @@ reset role;
 select pg_temp.check(public.network_family('405-857') = 'jio', 'Jio code maps to jio');
 select pg_temp.check(public.network_family('404-45') = 'airtel', 'Airtel code maps to airtel');
 select pg_temp.check(public.network_family('234-15') = '234-15', 'unknown codes are their own family');
+select pg_temp.check(public.network_family('404-78') = 'vi', '404-78 is Vi (Madhya Pradesh), not BSNL');
+select pg_temp.check(public.network_family('405-908') = 'vi', 'newer Vi codes map to vi');
+select pg_temp.check(public.network_family('404-91') = '404-91', 'Aircel (shut 2018) is not Airtel');
 select pg_temp.check(public.score_level(public.dbm_score(-80, '4G')) = 'good', '-80 dBm 4G is good');
 select pg_temp.check(public.score_level(public.dbm_score(-118, '4G')) = 'none', '-118 dBm 4G is none');
 
@@ -472,6 +475,52 @@ select pg_temp.check(
   'reports stay, without an author');
 set role anon;
 select pg_temp.expect_error($$select public.delete_my_account()$$, '42501');
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Report pushes: each report alerts once (push-report-alert claims it).
+-- ---------------------------------------------------------------------------
+reset role;
+with r as (select id from public.reports order by created_at desc limit 1),
+     first as (update public.reports set alerted_at = now()
+               where id = (select id from r) and alerted_at is null returning 1)
+select pg_temp.check((select count(*) from first) = 1, 'first claim wins');
+with r as (select id from public.reports order by created_at desc limit 1),
+     second as (update public.reports set alerted_at = now()
+                where id = (select id from r) and alerted_at is null returning 1)
+select pg_temp.check((select count(*) from second) = 0, 'a replay claims nothing');
+-- People can't reset a report's alert to send it again.
+set role authenticated;
+select pg_temp.expect_error($$update public.reports set alerted_at = null$$, '42501');
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- Shared rate limits for the Edge Functions (take_api_calls).
+-- ---------------------------------------------------------------------------
+reset role;
+set role service_role;
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:a","seconds":60,"limit":2},{"bucket":"t:b","seconds":86400,"limit":5}]') is null,
+  'first call is within limits');
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:a","seconds":60,"limit":2},{"bucket":"t:b","seconds":86400,"limit":5}]') is null,
+  'second call is within limits');
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:a","seconds":60,"limit":2},{"bucket":"t:b","seconds":86400,"limit":5}]') = 0,
+  'third call breaks the minute limit (position 0)');
+select pg_temp.check(public.take_api_calls(
+  '[{"bucket":"t:c","seconds":60,"limit":9},{"bucket":"t:b","seconds":86400,"limit":3}]') = 1,
+  'reports the limit that broke (position 1)');
+reset role;
+select pg_temp.check(
+  (select calls from public.api_usage where bucket = 't:b') = 4,
+  'every bucket is counted, even when another one is over');
+set role anon;
+select pg_temp.expect_error($$select public.take_api_calls('[]')$$, '42501');
+select pg_temp.expect_error($$select * from public.api_usage$$, '42501');
+reset role;
+set role authenticated;
+select pg_temp.expect_error($$select public.take_api_calls('[]')$$, '42501');
 reset role;
 
 \o

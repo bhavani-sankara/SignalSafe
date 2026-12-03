@@ -107,7 +107,28 @@ screens didn't need rewriting:
    from Google Cloud Console (OAuth client, type "Web application", authorised redirect URI
    `https://<ref>.supabase.co/auth/v1/callback`).
 
-Email sign-up works without either step; new accounts get a confirmation email first.
+### Confirmation emails (Brevo, free)
+
+New accounts confirm their email before they can sign in (`enable_confirmations = true`).
+Supabase's built-in mailer only sends a couple of emails an hour, and only to your own team, so
+the hosted project sends through **Brevo**'s free SMTP (300 emails a day, no card):
+
+1. brevo.com → sign up → **Senders, Domains & Dedicated IPs → Senders**: add and verify the
+   address emails come from (name "SignalSafe").
+2. **SMTP & API → SMTP**: note the SMTP login and generate an SMTP key.
+3. Supabase dashboard → **Authentication → Emails → SMTP Settings**: host `smtp-relay.brevo.com`,
+   port `587`, username = the SMTP login, password = the SMTP key, sender = the verified address.
+   The key lives only there, never in this repo.
+4. **Authentication → Emails → Templates → Confirm signup**: subject "Confirm your SignalSafe
+   account", body = `supabase/templates/confirmation.html`.
+5. Redirect URLs must include `signalsafe://login-callback` (step 1 above), so the link opens
+   the app and signs the person in.
+6. **Authentication → Sign In / Providers → Email**: turn on **Confirm email** (last, once a
+   test email arrives).
+
+The app already handles it: after sign-up it shows "check your email", and signing in before
+confirming says so. Sending from a free-mail address (no domain of our own) works, but some
+inboxes may file it under spam; a domain with SPF/DKIM in Brevo fixes that later.
 
 ## Server functions: routes and place search
 
@@ -117,23 +138,39 @@ Two Edge Functions live in `supabase/functions/`. The app calls them through
 | Function | What it does | Needs |
 | --- | --- | --- |
 | `search` | Type-as-you-go place suggestions from Geoapify (OpenStreetMap data), falling back to openrouteservice when Geoapify is down or out of quota. Works in any country; results near you rank first. | `GEOAPIFY_API_KEY` (free plan). Uses `ORS_API_KEY` for the fallback. |
-| `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [openrouteservice.org](https://openrouteservice.org/dev/#/signup) |
+| `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [account.heigit.org](https://account.heigit.org) (openrouteservice now lives at `api.heigit.org`) |
 | `nearest-help` | Hospitals, police, fuel… nearest **by road** (one ORS matrix call), fastest first. Falls back to straight-line order without a key. | The same ORS key |
 
 The database function `describe_location(lat, lng)` turns a spot into "400 m NE of Sri
 Bhramaramba temple" for SOS messages, using landmarks in `pois` (imported from OSM).
 
-Keys stay on the server, never in the app. To deploy (from the repo folder):
+Keys stay on the server, never in the app. Setting a key is a one-time step (from the repo folder):
 
 ```sh
 npx supabase secrets set ORS_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
 npx supabase secrets set GEOAPIFY_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
-npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha
 ```
 
-Both functions take signed-out calls too (`verify_jwt = false` in `config.toml`) and limit how
-often one address can call them. Test the pure helpers with
-`node --experimental-strip-types tool/test_functions.mjs`.
+Deploying the functions themselves happens automatically after a merge (see
+[Automatic deploys](#automatic-deploys)). By hand, if you ever need it:
+`npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha`.
+
+These functions take signed-out calls too (`verify_jwt = false` in `config.toml`): people plan
+routes and search before making an account, and the app's publishable key isn't a JWT anyway.
+Instead they protect themselves with shared limits (`_shared/limits.ts`, counted in
+`public.api_usage` through `take_api_calls()`, the same numbers for every server copy):
+
+| | Per address | Shared daily budget (free plan cap) |
+| --- | --- | --- |
+| `route` | 20 a minute, 300 a day | 1,800 ORS directions (2,000) |
+| `search` | 90 a minute, 2,000 a day | 2,700 Geoapify (3,000), then 900 ORS geocodes (1,000) |
+| `nearest-help` | 30 a minute, 500 a day | 450 ORS matrices (500) |
+
+The address is Cloudflare's `cf-connecting-ip`, else the **last** `x-forwarded-for` entry: a
+client can write anything at the front of that header. `nearest-help` answers SOS, so a limit
+never refuses it: it just answers in straight-line order. If the counter can't be reached,
+calls go through (each server copy still has its own quick limit). Tests:
+`tool/test_functions.mjs`, `tool/test_limits.mjs`, `tool/test_function_limits.mjs`.
 
 ## Importing hospitals, fuel and landmarks from OpenStreetMap
 
@@ -172,7 +209,51 @@ passes within 3 km (if their blackspot alerts are on). To switch it on:
 2. `npx supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)" --project-ref qklgdscmtmfbgcfstyha`
 3. `npx supabase functions deploy push-report-alert --project-ref qklgdscmtmfbgcfstyha`
 4. Dashboard → Database → Webhooks → new: table `reports`, event Insert, type Supabase Edge
-   Functions, function `push-report-alert`.
+   Functions, function `push-report-alert`. Keep the **Authorization** header the dashboard
+   adds (the service-role key): the function refuses any caller without it, so nobody can
+   send pushes by calling it directly. If your webhook can't send that key, set a random
+   `PUSH_WEBHOOK_SECRET` secret and add an `x-webhook-secret` header with the same value.
+
+The function only takes the report's id from the webhook. What the push says comes from the
+database row, each report alerts at most once (`reports.alerted_at`), and only within 15
+minutes of being posted.
 
 Seeded reports start with pretend vote counts (from the mock "agreement"). The first real vote
 on one recounts it from real votes only.
+
+## Keeping the free project awake
+
+Supabase pauses a free project after 7 days without activity. `.github/workflows/keep-alive.yml`
+reads one help point every Monday and Thursday so that never happens. If a run goes red, GitHub
+emails the repo owner: open the Supabase dashboard and press **Restore project**. GitHub turns off
+scheduled workflows in a repo with no commits for 60 days; Actions → **Keep Supabase awake** →
+**Enable workflow** turns it back on.
+
+## Automatic deploys
+
+`.github/workflows/deploy-supabase.yml` ships the backend after every merge to `main`, once
+the **Checks** workflow has passed. It compares the merged code with the last successful
+deploy and:
+
+- runs `supabase db push` if anything in `migrations/` is new (it prints the list first, never
+  sends `seed.sql`, and stops with an error if the live database has a migration this repo
+  doesn't know about);
+- deploys only the Edge Functions whose folder changed (all of them if `functions/_shared/` or
+  `config.toml` changed);
+- does nothing if `supabase/` didn't change.
+
+If the tests fail, nothing is deployed. Actions tab → **Deploy Supabase** → **Run workflow**
+deploys every function and any pending migration by hand.
+
+One-time setup: two repository secrets in GitHub (Settings → Secrets and variables →
+Actions → New repository secret):
+
+| Secret | Where to get it |
+| --- | --- |
+| `SUPABASE_ACCESS_TOKEN` | supabase.com → avatar → Account preferences → Access Tokens → Generate new token |
+| `SUPABASE_DB_PASSWORD` | the database password set when the project was created (Project Settings → Database → Reset database password if it's lost) |
+
+Still by hand: adding or changing **function secrets** (`supabase secrets set ...`, such as a new
+API key), **deleting** a function, and dashboard-only settings (auth providers, webhooks).
+Migrations must stay backwards compatible: the app people already have installed keeps calling
+the old tables and RPCs after the deploy.
