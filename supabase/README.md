@@ -221,6 +221,14 @@ minutes of being posted.
 Seeded reports start with pretend vote counts (from the mock "agreement"). The first real vote
 on one recounts it from real votes only.
 
+## Keeping the free project awake
+
+Supabase pauses a free project after 7 days without activity. `.github/workflows/keep-alive.yml`
+reads one help point every Monday and Thursday so that never happens. If a run goes red, GitHub
+emails the repo owner: open the Supabase dashboard and press **Restore project**. GitHub turns off
+scheduled workflows in a repo with no commits for 60 days; Actions → **Keep Supabase awake** →
+**Enable workflow** turns it back on.
+
 ## Automatic deploys
 
 `.github/workflows/deploy-supabase.yml` ships the backend after every merge to `main`, once
