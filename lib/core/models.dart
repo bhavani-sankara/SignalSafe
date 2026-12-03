@@ -355,13 +355,19 @@ class Catalog {
     return null;
   }
 
-  /// The same catalog with your own Home / Work / favourites.
+  /// The same catalog with your own Home / Work / favourites. Saved places
+  /// that came from a search carry their own spot and are added as places.
   Catalog withSavedPlaces(List<Map<String, String>> saved) => Catalog(
         userName: userName,
         userHandle: userHandle,
         preferredOperator: preferredOperator,
         currentLocation: currentLocation,
-        places: places,
+        places: [
+          ...places,
+          for (final chip in saved)
+            if (placeOrNull(chip['id'] ?? '') == null)
+              ?savedChipPlace(chip),
+        ],
         towers: towers,
         blackspots: blackspots,
         routes: routes,
@@ -373,6 +379,22 @@ class Catalog {
 
   JourneyRoute routeById(String id) =>
       routes.firstWhere((r) => r.id == id, orElse: () => routes.first);
+}
+
+/// The place a saved-place chip carries itself ('name', 'lat', 'lng'), or
+/// null for chips that only point at a catalog place.
+Place? savedChipPlace(Map<String, String> chip) {
+  final lat = double.tryParse(chip['lat'] ?? '');
+  final lng = double.tryParse(chip['lng'] ?? '');
+  final id = chip['id'];
+  if (lat == null || lng == null || id == null) return null;
+  return Place(
+    id: id,
+    name: chip['name'] ?? chip['label'] ?? 'Saved place',
+    category: 'saved',
+    point: LatLng(lat, lng),
+    subtitle: '',
+  );
 }
 
 class EmergencyContact {

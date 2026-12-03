@@ -43,24 +43,28 @@ ContactRow contactToRow(EmergencyContact c) => ContactRow(
 /// route_snapshot, so a trip shows the route that was saved, not whatever
 /// was searched last. The route's line is stored as GeoJSON-style
 /// `[[lng, lat], …]` under `line`, which the push alerts read too.
-TripRow tripToRow(SavedTrip t, Catalog catalog) {
+///
+/// Null for a trip from an older version whose places are gone (it pointed
+/// at a search result and kept no copy): there's nothing true to save.
+TripRow? tripToRow(SavedTrip t, Catalog catalog) {
   final from = t.originIn(catalog);
   final to = t.destinationIn(catalog);
+  if (from == null || to == null) return null;
   final route = t.routeIn(catalog);
   return TripRow(
     id: isServerId(t.id) ? t.id : null,
     name: t.name,
     kind: t.kind,
-    originName: from?.name ?? '',
-    origin: from?.point ?? const LatLng(0, 0),
-    destinationName: to?.name ?? '',
-    destination: to?.point ?? const LatLng(0, 0),
+    originName: from.name,
+    origin: from.point,
+    destinationName: to.name,
+    destination: to.point,
     routeId: t.routeId,
     routeSnapshot: {
       'originId': t.originId,
       'destinationId': t.destinationId,
-      'origin': ?from?.toJson(),
-      'destination': ?to?.toJson(),
+      'origin': from.toJson(),
+      'destination': to.toJson(),
       if (route != null) ...{
         'route': route.toJson()..remove('points'),
         'line': [
@@ -226,17 +230,18 @@ SignalReport reportFromJson(Map<String, dynamic> j) => SignalReport(
 
 // ── Saved places ────────────────────────────────────────────────────────────
 //
-// The app's screens still pick places from the catalog by id, so a saved
-// place from the database is matched to the nearest catalog place. When
-// search returns real places, this matching goes away.
+// The screens show saved places as chips ({'id', 'label'}) that point at a
+// place by id. A place you found by searching isn't in the bundled catalog,
+// so the chip also carries its own name and coordinates ('name', 'lat',
+// 'lng') and the catalog adds it back (Catalog.withSavedPlaces).
 
 const _distance = Distance();
 
-/// The chip the screens show ({'id', 'label'}), or null when no catalog
-/// place is within 2 km.
+/// The chip for [row]: the catalog place at the same spot if there is one
+/// (within 150 m), else the saved place itself.
 Map<String, String>? savedPlaceFromRow(SavedPlaceRow row, Catalog catalog) {
   Place? best;
-  var bestM = 2000.0;
+  var bestM = 150.0;
   for (final p in catalog.places) {
     final m = _distance(p.point, row.point);
     if (m <= bestM) {
@@ -244,19 +249,28 @@ Map<String, String>? savedPlaceFromRow(SavedPlaceRow row, Catalog catalog) {
       best = p;
     }
   }
-  if (best == null) return null;
+  final name = best?.name ?? row.name;
   final label = switch (row.listType) {
-    'home' => 'Home · ${row.customName ?? best.name}',
-    'work' => 'Work · ${row.customName ?? best.name}',
-    _ => row.customName ?? best.name,
+    'home' => 'Home · ${row.customName ?? name}',
+    'work' => 'Work · ${row.customName ?? name}',
+    _ => row.customName ?? name,
   };
-  return {'id': best.id, 'label': label};
+  if (best != null) return {'id': best.id, 'label': label};
+  return {
+    'id': 'saved:${row.id ?? '${row.point.latitude},${row.point.longitude}'}',
+    'label': label,
+    'name': row.name,
+    'lat': '${row.point.latitude}',
+    'lng': '${row.point.longitude}',
+  };
 }
 
 /// The other way: a chip from the screens → a row to save. "Home · …" and
 /// "Work · …" become Home and Work; anything else is a favourite.
 SavedPlaceRow? savedPlaceToRow(Map<String, String> chip, Catalog catalog) {
-  final place = catalog.places.where((p) => p.id == chip['id']).firstOrNull;
+  final place =
+      catalog.places.where((p) => p.id == chip['id']).firstOrNull ??
+      savedChipPlace(chip);
   if (place == null) return null;
   final label = chip['label'] ?? place.name;
   final type = label.startsWith('Home')

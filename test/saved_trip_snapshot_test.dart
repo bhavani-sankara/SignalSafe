@@ -108,7 +108,7 @@ void main() {
     // The catalog knows neither place: they came from a search.
     expect(catalog.placeOrNull(_from.id), isNull);
 
-    final row = tripToRow(_trip(), catalog);
+    final row = tripToRow(_trip(), catalog)!;
     expect((row.routeSnapshot!['line'] as List).first, [78.4747, 17.3616]);
     final insert = row.toInsert();
     final back = tripFromRow(
@@ -146,6 +146,49 @@ void main() {
     expect(back.originIn(catalog)!.name, 'Somewhere');
     // No route copy, and never "the first route in the catalog".
     expect(back.routeIn(catalog), isNull);
+  });
+
+  test('a saved place from a search survives a restart', () {
+    final catalog = _catalog();
+    final chip = {
+      'id': _from.id,
+      'label': 'Charminar',
+      'name': _from.name,
+      'lat': '${_from.point.latitude}',
+      'lng': '${_from.point.longitude}',
+    };
+    // Saving it works even though the bundled catalog doesn't know it.
+    final row = savedPlaceToRow(chip, catalog)!;
+    expect(row.name, 'Charminar, Hyderabad');
+
+    // Loading it back gives a chip that carries its own spot, and the
+    // catalog adds it, so tapping it can route there.
+    final back = savedPlaceFromRow(
+      SavedPlaceRow(
+        id: 'p1',
+        listType: row.listType,
+        name: row.name,
+        point: row.point,
+        customName: row.customName,
+      ),
+      catalog,
+    )!;
+    expect(back['label'], 'Charminar');
+    final withIt = catalog.withSavedPlaces([back]);
+    expect(withIt.place(back['id']!).point, _from.point);
+  });
+
+  test('a trip that kept no copy of its places is not sent', () {
+    final old = SavedTrip(
+      id: 't1',
+      name: 'Old',
+      routeId: 'live-0',
+      originId: 'osm:1',
+      destinationId: 'osm:2',
+      offlinePrepared: false,
+      kind: 'saved',
+    );
+    expect(tripToRow(old, _catalog()), isNull);
   });
 
   test('long routes are thinned to a sensible size', () {

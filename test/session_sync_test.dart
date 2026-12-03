@@ -315,7 +315,7 @@ void main() {
           kind: 'saved',
         ),
         catalog,
-      ).copyWithId(_uuid()),
+      )!.copyWithId(_uuid()),
     );
     await signIn();
 

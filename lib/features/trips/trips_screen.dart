@@ -67,7 +67,7 @@ class TripsScreen extends ConsumerWidget {
                           ],
                           OutlinedButton.icon(
                             onPressed: () =>
-                                context.push('/search?mode=destination'),
+                                context.push('/search?mode=save'),
                             icon: const Icon(
                               PhosphorIconsRegular.plus,
                               size: 16,
@@ -108,6 +108,42 @@ class TripsScreen extends ConsumerWidget {
         );
       },
     );
+  }
+
+  Future<void> _removePlace(
+    BuildContext context,
+    WidgetRef ref,
+    Map<String, String> place,
+  ) async {
+    final name = place['label']!.split(' · ').last;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove $name?'),
+        content: const Text('It will be removed from your saved places.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep it'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    ref
+        .read(sessionProvider.notifier)
+        .update(
+          (s) => s.copyWith(
+            catalog: s.catalog.withSavedPlaces([
+              for (final p in s.catalog.savedPlaces)
+                if (p['id'] != place['id']) p,
+            ]),
+          ),
+        );
   }
 
   Widget _emptyJourneys(BuildContext context, SignalPalette pal) {
@@ -157,6 +193,7 @@ class TripsScreen extends ConsumerWidget {
       elevation: 0,
       child: InkWell(
         customBorder: const StadiumBorder(),
+        onLongPress: () => _removePlace(context, ref, place),
         onTap: () {
           ref
               .read(sessionProvider.notifier)
@@ -575,8 +612,8 @@ class _Stops extends StatelessWidget {
   }
 }
 
-/// The route as one strip, start on the left, each stretch coloured by your
-/// network's signal there, with the time you'd spend without it.
+/// One line on what the signal is like on this route for your network,
+/// in the same words as the Drive sheet.
 class _SignalAlongRoute extends StatelessWidget {
   const _SignalAlongRoute({required this.route, required this.op});
 
@@ -588,86 +625,37 @@ class _SignalAlongRoute extends StatelessWidget {
     final pal = context.palette;
     final low = lowSignalMinutes(route, op);
     final name = operatorLabel(op);
-    final segs = route.segments;
+    final ok = low == 0;
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
       decoration: BoxDecoration(
-        color: pal.secondaryContainer.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(16),
+        color: ok ? pal.successContainer : pal.warningContainer,
+        borderRadius: BorderRadius.circular(12),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Icon(
-                low == 0
-                    ? PhosphorIconsFill.cellSignalHigh
-                    : PhosphorIconsBold.cellSignalSlash,
-                size: 15,
-                color: low == 0 ? pal.good : pal.weak,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  low == 0
-                      ? '$name signal the whole way'
-                      : '${formatDuration(low)} with weak or no $name signal',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: pal.text,
-                  ),
-                ),
-              ),
-            ],
+          Icon(
+            ok
+                ? PhosphorIconsFill.cellSignalHigh
+                : PhosphorIconsBold.cellSignalSlash,
+            size: 15,
+            color: ok ? pal.onSuccessContainer : pal.onWarningContainer,
           ),
-          const SizedBox(height: 10),
-          Semantics(
-            label: 'Signal along the route, start to end: '
-                '${[for (final s in segs) SignalCoverageBar.levelName(s.levelFor(op))].join(', ')}',
-            excludeSemantics: true,
-            child: SizedBox(
-              height: 8,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < segs.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 2),
-                    Expanded(
-                      flex: (segs[i].km * 10).round().clamp(1, 1 << 20),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: pal.level(segs[i].levelFor(op)),
-                          borderRadius: BorderRadius.horizontal(
-                            left: Radius.circular(i == 0 ? 4 : 1.5),
-                            right: Radius.circular(
-                              i == segs.length - 1 ? 4 : 1.5,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              ok
+                  ? '$name signal the whole way'
+                  : '${formatDuration(low)} with weak or no $name signal',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: ok ? pal.onSuccessContainer : pal.onWarningContainer,
               ),
             ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Text(
-                'Start',
-                style: TextStyle(fontSize: 11.5, color: pal.muted),
-              ),
-              const Spacer(),
-              Text(
-                '${route.distanceKm.toStringAsFixed(0)} km',
-                style: TextStyle(fontSize: 11.5, color: pal.muted),
-              ),
-            ],
           ),
         ],
       ),

@@ -17,6 +17,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/location_sheet.dart';
 import '../../widgets/session_gate.dart';
+import '../auth/require_account.dart';
 import 'live_routes.dart';
 import 'map_widgets.dart';
 
@@ -99,6 +100,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// Picks [place]. Online, real road routes are fetched first, so the map
   /// opens on the right roads; if that fails we stay here and say so.
   Future<void> _choose(Place place, bool origin) async {
+    if (widget.mode == 'save') return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !origin && !await _haveStart()) return;
     if (!mounted) return;
@@ -128,6 +130,48 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     });
     context.pop(place.id);
+  }
+
+  /// "Add place" in Trips: keeps [place] as a saved place (with its own
+  /// name and spot, so it's still there after a restart) and goes back.
+  Future<void> _save(Place place) async {
+    if (!await requireAccount(
+          context,
+          ref,
+          'Sign in to save places. They\'re backed up to your account.',
+        ) ||
+        !mounted) {
+      return;
+    }
+    var already = false;
+    ref.read(sessionProvider.notifier).update((s) {
+      final have = s.catalog.savedPlaces;
+      already = have.any((c) => c['id'] == place.id);
+      if (already) return s;
+      return s.copyWith(
+        catalog: s.catalog.withLive(place: place).withSavedPlaces([
+          ...have,
+          {
+            'id': place.id,
+            'label': place.name.split(',').first,
+            'name': place.name,
+            'lat': '${place.point.latitude}',
+            'lng': '${place.point.longitude}',
+          },
+        ]),
+      );
+    });
+    final messenger = ScaffoldMessenger.of(context);
+    context.pop();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          already
+              ? '${place.name.split(',').first} is already saved'
+              : 'Saved ${place.name.split(',').first}',
+        ),
+      ),
+    );
   }
 
   /// Routes start from "Your location" unless another start was picked.
@@ -278,6 +322,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               decoration: InputDecoration(
                                 hintText: settingOrigin
                                     ? 'Choose a start point'
+                                    : widget.mode == 'save'
+                                    ? 'Search for a place to save'
                                     : 'Search places',
                                 filled: false,
                                 border: InputBorder.none,
