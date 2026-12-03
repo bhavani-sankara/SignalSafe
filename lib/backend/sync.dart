@@ -317,9 +317,11 @@ class SessionSync {
       _apply(
         (s) => s.copyWith(
           // Contacts stay: SOS works signed out. They become phone-only
-          // again, and get backed up to whichever account signs in next.
+          // again, but remember which account row they came from, so a
+          // contact deleted on another device meanwhile isn't brought back.
           contacts: [
-            for (final c in s.contacts) isServerId(c.id) ? _phoneOnly(c) : c,
+            for (final c in s.contacts)
+              isServerId(c.id) ? _phoneOnly(c, previous) : c,
           ],
           trips: const [],
           recents: const [],
@@ -341,12 +343,30 @@ class SessionSync {
     );
   }
 
-  EmergencyContact _phoneOnly(EmergencyContact c) => EmergencyContact(
-    id: 'c-${c.id}',
-    name: c.name,
-    phone: c.phone,
-    preferred: c.preferred,
-  );
+  EmergencyContact _phoneOnly(EmergencyContact c, String? owner) =>
+      EmergencyContact(
+        id: owner == null ? 'c-${c.id}' : phoneOnlyId(owner, c.id),
+        name: c.name,
+        phone: c.phone,
+        preferred: c.preferred,
+      );
+
+  /// The phone-only id of a contact that was row [serverId] in [owner]'s
+  /// account before signing out.
+  @visibleForTesting
+  static String phoneOnlyId(String owner, String serverId) =>
+      'c-$owner~$serverId';
+
+  /// The account row a phone-only contact came from, if it came from
+  /// [userId]'s account. Null for contacts added on the phone, from another
+  /// account, or saved by an older app version (which didn't record it).
+  @visibleForTesting
+  static String? formerServerId(String id, String userId) {
+    final prefix = 'c-$userId~';
+    if (!id.startsWith(prefix)) return null;
+    final rest = id.substring(prefix.length);
+    return isServerId(rest) ? rest : null;
+  }
 
   static String _digits(String phone) => phone.replaceAll(RegExp(r'\D'), '');
 
@@ -372,9 +392,37 @@ class SessionSync {
     // Anything added while signed out (or offline) is saved to the account
     // first, so signing in never loses an emergency contact. A contact the
     // account already has (same number) isn't added twice.
-    final onServer = {for (final c in await _contacts.all()) _digits(c.phone)};
+    //
+    // Contacts that came from this account before signing out are matched
+    // to their row instead: edits made while signed out are saved to it, and
+    // if the row is gone, the contact was deleted on another device, so it
+    // stays deleted rather than coming back as a "new" contact.
+    final rows = await _contacts.all();
+    final byId = {for (final r in rows) r.id: r};
+    final onServer = {for (final r in rows) _digits(r.phone)};
+    final deletedElsewhere = <String>[];
     for (final c in local?.contacts ?? const <EmergencyContact>[]) {
-      if (isServerId(c.id) || onServer.contains(_digits(c.phone))) continue;
+      if (isServerId(c.id)) continue;
+      final former = formerServerId(c.id, userId);
+      if (former != null) {
+        final row = byId[former];
+        if (row == null) {
+          deletedElsewhere.add(c.name);
+        } else if (row.name != c.name ||
+            row.phone != c.phone ||
+            row.preferred != c.preferred) {
+          await _contacts.update(
+            ContactRow(
+              id: former,
+              name: c.name,
+              phone: c.phone,
+              preferred: c.preferred,
+            ),
+          );
+        }
+        continue;
+      }
+      if (onServer.contains(_digits(c.phone))) continue;
       await _contacts.add(contactToRow(c));
       onServer.add(_digits(c.phone));
     }
@@ -415,6 +463,14 @@ class SessionSync {
       ),
     );
     await _loadReports();
+    if (deletedElsewhere.isNotEmpty) {
+      final who = deletedElsewhere.join(', ');
+      _say(
+        deletedElsewhere.length == 1
+            ? '$who was removed from your SOS contacts on another device.'
+            : '$who were removed from your SOS contacts on another device.',
+      );
+    }
   }
 
   // ── Community reports ─────────────────────────────────────────────────────
