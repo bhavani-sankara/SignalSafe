@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/assistant/assistant_screen.dart';
 import 'package:signalsafe/features/map/map_screen.dart';
+import 'package:signalsafe/maps/app_map.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 import 'package:signalsafe/widgets/spring_sheet.dart';
 
@@ -52,8 +52,8 @@ void main() {
     final semantics = tester.ensureSemantics();
     await _pumpMap(tester);
 
-    final polygons = tester.widget<PolygonLayer>(find.byType(PolygonLayer));
-    expect(polygons.polygons, isNotEmpty);
+    final map = tester.widget<AppMap>(find.byType(AppMap));
+    expect(map.areas, isNotEmpty);
 
     // Reports near the start of the trip are on screen in explore mode.
     final marker = find.bySemanticsLabel(RegExp('signal report, Jio'));

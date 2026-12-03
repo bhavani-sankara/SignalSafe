@@ -6,13 +6,15 @@
 // server for just those bytes, and packs them into a small PMTiles file of its
 // own. With no signal, the map reads that file instead of the server.
 //
-// Rendering the tiles on screen (vector_map_tiles) lands with the map screen
-// work; this file is only about getting the right tiles onto the phone.
+// The map widget (lib/maps/app_map.dart) draws these files with MapLibre;
+// this file is only about getting the right tiles onto the phone.
 // Setup and hosting: docs/offline-maps.md
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
@@ -75,6 +77,8 @@ class SavedMap {
     required this.sizeBytes,
     required this.savedAt,
     required this.tileCount,
+    this.bounds,
+    this.maxZoom,
   });
 
   final String id;
@@ -83,7 +87,29 @@ class SavedMap {
   final int sizeBytes;
   final DateTime? savedAt;
   final int tileCount;
+
+  /// The box round the trip (west, south, east, north), or null if unknown.
+  ///
+  /// A trip map only holds a strip either side of the route, so a point
+  /// inside this box can still have no map: [OfflineMaps.hasDetailAt] checks.
+  final MapBounds? bounds;
+
+  /// The most detailed zoom level saved, or null if unknown.
+  final int? maxZoom;
+
+  /// Whether [point] is inside the box round the trip.
+  bool covers(LatLng point) {
+    final b = bounds;
+    return b != null &&
+        point.latitude >= b.south &&
+        point.latitude <= b.north &&
+        point.longitude >= b.west &&
+        point.longitude <= b.east;
+  }
 }
+
+/// A west/south/east/north box in degrees.
+typedef MapBounds = ({double west, double south, double east, double north});
 
 /// Thrown by [OfflineMaps.download] when [isCancelled] said stop.
 class MapDownloadCancelled implements Exception {
@@ -105,6 +131,11 @@ class OfflineMaps {
   final Future<Directory> Function() folder;
   final OpenArchive _open;
   Future<PmTilesArchive>? _world;
+  final _changes = StreamController<void>.broadcast();
+
+  /// Fires after a trip map is saved or deleted, so maps on screen can switch
+  /// to (or away from) it straight away.
+  Stream<void> get changes => _changes.stream;
 
   Future<PmTilesArchive> _worldArchive() {
     return _world ??= _open(worldUrl).catchError((Object e) {
@@ -225,6 +256,7 @@ class OfflineMaps {
           },
         ),
       );
+      if (!_changes.isClosed) _changes.add(null);
       return SavedMap(
         id: safeId,
         name: name,
@@ -232,6 +264,13 @@ class OfflineMaps {
         sizeBytes: await file.length(),
         savedAt: savedAt,
         tileCount: writer.tileCount,
+        maxZoom: plan.maxZoom,
+        bounds: (
+          west: plan.west,
+          south: plan.south,
+          east: plan.east,
+          north: plan.north,
+        ),
       );
     } catch (_) {
       await writer.abandon();
@@ -260,6 +299,13 @@ class OfflineMaps {
               sizeBytes: await f.length(),
               savedAt: DateTime.tryParse('${m['signalsafe:savedAt']}'),
               tileCount: a.header.numberOfAddressedTiles,
+              maxZoom: a.header.maxZoom,
+              bounds: (
+                west: a.header.minPosition.longitude,
+                south: a.header.minPosition.latitude,
+                east: a.header.maxPosition.longitude,
+                north: a.header.maxPosition.latitude,
+              ),
             ),
           );
         } finally {
@@ -275,6 +321,26 @@ class OfflineMaps {
     return maps;
   }
 
+  /// Whether [map] has street-level map at [point], not just the box round
+  /// the trip. A diagonal route leaves most of its box empty, and showing the
+  /// trip map there would draw a blank map even with signal.
+  Future<bool> hasDetailAt(SavedMap map, LatLng point) async {
+    if (!map.covers(point)) return false;
+    final z = map.maxZoom;
+    if (z == null) return true; // older file: trust the box
+    try {
+      final a = await _open(map.file.path);
+      try {
+        final t = tileAt(point, z);
+        return await a.lookup(ZXY(t.z, t.x, t.y).toTileId()) != null;
+      } finally {
+        await a.close();
+      }
+    } on Exception {
+      return false;
+    }
+  }
+
   /// The saved map file for [id], or null.
   Future<File?> fileFor(String id) async {
     final f = File('${(await folder()).path}/${_safeId(id)}.pmtiles');
@@ -283,10 +349,14 @@ class OfflineMaps {
 
   Future<void> delete(String id) async {
     final f = await fileFor(id);
-    if (f != null) await f.delete();
+    if (f != null) {
+      await f.delete();
+      if (!_changes.isClosed) _changes.add(null);
+    }
   }
 
   Future<void> close() async {
+    await _changes.close();
     final w = _world;
     _world = null;
     if (w != null) await (await w).close();
@@ -334,4 +404,14 @@ final offlineMapsProvider = Provider<OfflineMaps?>((ref) {
   );
   ref.onDispose(maps.close);
   return maps;
+});
+
+/// The trip maps on the phone, kept up to date as maps are saved or deleted.
+/// Always empty on the web, where the map only reads online.
+final savedMapsProvider = FutureProvider<List<SavedMap>>((ref) async {
+  final maps = ref.watch(offlineMapsProvider);
+  if (maps == null || kIsWeb) return const [];
+  final sub = maps.changes.listen((_) => ref.invalidateSelf());
+  ref.onDispose(sub.cancel);
+  return maps.saved();
 });
