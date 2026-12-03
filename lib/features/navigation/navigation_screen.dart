@@ -76,6 +76,18 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   ];
 
   @override
+  void initState() {
+    super.initState();
+    // The help tour's recording build has no test buttons, so the drive
+    // simulates by itself.
+    if (const bool.fromEnvironment('TOUR_RECORDING')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _play(true);
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
     _camera.dispose();

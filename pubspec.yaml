@@ -52,6 +52,8 @@ dependencies:
   supabase_flutter: ^2.18.3
   shared_preferences: ^2.5.3
   sentry_flutter: ^10.7.0
+  # Help tour: short screen recordings of the app itself, bundled.
+  video_player: ^2.14.1
 
 dev_dependencies:
   flutter_test:
@@ -77,6 +79,7 @@ flutter:
   assets:
     - assets/mock/
     - assets/regions.json
+    - assets/tour/
     - assets/fonts/dm_sans/OFL.txt
 
   # DM Sans ships inside the app, so text looks right on first launch with
