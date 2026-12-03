@@ -6,6 +6,7 @@
 
 import 'package:latlong2/latlong.dart';
 
+import '../core/local_store.dart' show routeSnapshotOrNull, tripPlaceFromJson;
 import '../core/models.dart';
 import 'rows.dart';
 
@@ -37,58 +38,102 @@ ContactRow contactToRow(EmergencyContact c) => ContactRow(
 // ── Trips ───────────────────────────────────────────────────────────────────
 
 /// The app's trips point at places by id ('gachibowli'), but the database
-/// stores names and coordinates so trips survive catalog changes. The ids
-/// ride along in route_snapshot so we can map them back exactly.
+/// stores names and coordinates so trips survive catalog changes. The ids,
+/// the trip's own copies of both places and its route ride along in
+/// route_snapshot, so a trip shows the route that was saved, not whatever
+/// was searched last. The route's line is stored as GeoJSON-style
+/// `[[lng, lat], …]` under `line`, which the push alerts read too.
 TripRow tripToRow(SavedTrip t, Catalog catalog) {
-  final from = catalog.place(t.originId);
-  final to = catalog.place(t.destinationId);
+  final from = t.originIn(catalog);
+  final to = t.destinationIn(catalog);
+  final route = t.routeIn(catalog);
   return TripRow(
     id: isServerId(t.id) ? t.id : null,
     name: t.name,
     kind: t.kind,
-    originName: from.name,
-    origin: from.point,
-    destinationName: to.name,
-    destination: to.point,
+    originName: from?.name ?? '',
+    origin: from?.point ?? const LatLng(0, 0),
+    destinationName: to?.name ?? '',
+    destination: to?.point ?? const LatLng(0, 0),
     routeId: t.routeId,
-    routeSnapshot: {'originId': t.originId, 'destinationId': t.destinationId},
+    routeSnapshot: {
+      'originId': t.originId,
+      'destinationId': t.destinationId,
+      'origin': ?from?.toJson(),
+      'destination': ?to?.toJson(),
+      if (route != null) ...{
+        'route': route.toJson()..remove('points'),
+        'line': [
+          for (final p in route.points) [p.longitude, p.latitude],
+        ],
+      },
+    },
     offlinePrepared: t.offlinePrepared,
   );
 }
 
-/// Null when the trip's places aren't in this version of the catalog.
+/// The trip in [row]. Its places come from the snapshot when it has them,
+/// else from the catalog, else from the row's own names and coordinates.
 SavedTrip? tripFromRow(TripRow row, Catalog catalog) {
-  String? placeId(String key, String name, LatLng point) {
-    final saved = row.routeSnapshot?[key];
-    if (saved is String && catalog.places.any((p) => p.id == saved)) {
-      return saved;
+  final snap = row.routeSnapshot ?? const <String, dynamic>{};
+
+  Place resolve(String key, String name, LatLng point, String side) {
+    final own = tripPlaceFromJson(snap[key.replaceAll('Id', '')]);
+    if (own != null) return own;
+    final saved = snap[key];
+    if (saved is String) {
+      final p = catalog.placeOrNull(saved);
+      if (p != null) return p;
     }
     // Older rows without the snapshot: match by name, then by position.
     for (final p in catalog.places) {
-      if (p.name == name) return p.id;
+      if (p.name == name) return p;
     }
     const near = Distance();
     for (final p in catalog.places) {
-      if (near(p.point, point) < 200) return p.id;
+      if (near(p.point, point) < 200) return p;
     }
-    return null;
+    return Place(
+      id: saved is String ? saved : 'trip:${row.id}:$side',
+      name: name,
+      category: 'place',
+      point: point,
+      subtitle: '',
+    );
   }
 
-  final origin = placeId('originId', row.originName, row.origin);
-  final destination = placeId(
+  final origin = resolve('originId', row.originName, row.origin, 'from');
+  final destination = resolve(
     'destinationId',
     row.destinationName,
     row.destination,
+    'to',
   );
-  if (origin == null || destination == null) return null;
+
+  JourneyRoute? route;
+  final r = snap['route'];
+  final line = snap['line'];
+  if (r is Map && line is List) {
+    route = routeSnapshotOrNull({
+      ...r.cast<String, dynamic>(),
+      'points': [
+        for (final p in line)
+          if (p is List && p.length >= 2) [p[1], p[0]],
+      ],
+    });
+  }
+
   return SavedTrip(
     id: row.id!,
     name: row.name,
-    routeId: row.routeId ?? catalog.routes.first.id,
-    originId: origin,
-    destinationId: destination,
+    routeId: route?.id ?? row.routeId ?? catalog.routes.first.id,
+    originId: origin.id,
+    destinationId: destination.id,
     offlinePrepared: row.offlinePrepared,
     kind: row.kind,
+    origin: origin,
+    destination: destination,
+    route: route,
   );
 }
 

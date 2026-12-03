@@ -153,12 +153,18 @@ List<JourneyRoute> journeysFromPlanned(
   List<PlannedRoute> planned, {
   required SignalProvider? signal,
   List<String>? operators,
+  String? searchId,
 }) {
+  // Every search gets its own ids. With plain 'live-0' a saved trip or an
+  // offline map pointing at "route live-0" would quietly mean whichever
+  // route was searched last.
+  final stamp =
+      searchId ?? DateTime.now().microsecondsSinceEpoch.toRadixString(36);
   final routes = [
     for (var i = 0; i < planned.length; i++)
       journeyFromPlanned(
         planned[i],
-        id: 'live-$i',
+        id: 'live-$stamp-$i',
         signal: signal,
         operators: operators,
       ),
@@ -242,6 +248,29 @@ Future<void> planLiveTrip(
           selectedRouteId: routes.firstWhere((r) => r.recommended).id,
         ),
       );
+}
+
+extension TripCatalog on Catalog {
+  /// This catalog ready to show [trip]: its own places added (once) and, if
+  /// it carries its route, that route as the only one.
+  Catalog withTrip(SavedTrip trip) {
+    final add = [?trip.origin, ?trip.destination];
+    final ids = {for (final p in add) p.id};
+    return Catalog(
+      userName: userName,
+      userHandle: userHandle,
+      preferredOperator: preferredOperator,
+      currentLocation: currentLocation,
+      places: [...places.where((p) => !ids.contains(p.id)), ...add],
+      towers: towers,
+      blackspots: blackspots,
+      routes: trip.route == null ? routes : [trip.route!],
+      reports: reports,
+      alerts: alerts,
+      instructions: instructions,
+      savedPlaces: savedPlaces,
+    );
+  }
 }
 
 class NoRouteFound implements Exception {

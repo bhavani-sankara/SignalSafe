@@ -648,17 +648,7 @@ class SessionSync {
           (s) => s.copyWith(
             trips: [
               for (final x in s.trips)
-                x.id == t.id
-                    ? SavedTrip(
-                        id: saved.id!,
-                        name: x.name,
-                        routeId: x.routeId,
-                        originId: x.originId,
-                        destinationId: x.destinationId,
-                        offlinePrepared: x.offlinePrepared,
-                        kind: x.kind,
-                      )
-                    : x,
+                x.id == t.id ? x.copyWith(id: saved.id!) : x,
             ],
           ),
         );

@@ -923,6 +923,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
             destinationId: s.destinationId,
             offlinePrepared: false,
             kind: 'saved',
+            // Its own copies, so the trip still shows this route after
+            // you search somewhere else (or restart the app).
+            origin: s.origin,
+            destination: s.destination,
+            route: s.route.copyWith(points: thinLine(s.route.points)),
           ),
           ...s.trips,
         ],

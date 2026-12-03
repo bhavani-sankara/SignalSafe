@@ -25,6 +25,15 @@ class Place {
         ),
         subtitle: json['subtitle'] as String? ?? '',
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'category': category,
+        'lat': point.latitude,
+        'lng': point.longitude,
+        'subtitle': subtitle,
+      };
 }
 
 class Tower {
@@ -111,6 +120,13 @@ class RouteSegment {
         ),
       );
 
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'km': km,
+        'min': min,
+        'levels': levels,
+      };
+
   String levelFor(String operator) => levels[operator] ?? levels['all'] ?? 'none';
 }
 
@@ -164,6 +180,37 @@ class JourneyRoute {
             ),
           ),
         ),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'via': via,
+        'distanceKm': distanceKm,
+        'durationMin': durationMin,
+        'connectivityScore': connectivityScore,
+        'recommended': recommended,
+        'outlook': outlook,
+        'points': [
+          for (final p in points) [p.latitude, p.longitude],
+        ],
+        'segments': [for (final s in segments) s.toJson()],
+        'stats': stats,
+      };
+
+  /// The same route under another id, with [points] swapped if given.
+  JourneyRoute copyWith({String? id, List<LatLng>? points}) => JourneyRoute(
+        id: id ?? this.id,
+        name: name,
+        via: via,
+        distanceKm: distanceKm,
+        durationMin: durationMin,
+        connectivityScore: connectivityScore,
+        recommended: recommended,
+        outlook: outlook,
+        points: points ?? this.points,
+        segments: segments,
+        stats: stats,
       );
 }
 
@@ -301,6 +348,13 @@ class Catalog {
 
   Place place(String id) => places.firstWhere((p) => p.id == id);
 
+  Place? placeOrNull(String id) {
+    for (final p in places) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
   /// The same catalog with your own Home / Work / favourites.
   Catalog withSavedPlaces(List<Map<String, String>> saved) => Catalog(
         userName: userName,
@@ -352,6 +406,9 @@ class SavedTrip {
     required this.destinationId,
     required this.offlinePrepared,
     required this.kind,
+    this.origin,
+    this.destination,
+    this.route,
   });
 
   final String id;
@@ -362,14 +419,41 @@ class SavedTrip {
   final bool offlinePrepared;
   final String kind;
 
-  SavedTrip copyWith({String? name, bool? offlinePrepared}) => SavedTrip(
-        id: id,
+  /// Copies of the two places and the route as they were when the trip was
+  /// saved. The catalog only holds the places and routes of the latest
+  /// search, so a trip must carry its own or it would show (and start)
+  /// whatever you searched last. Null on trips saved by older versions.
+  final Place? origin;
+  final Place? destination;
+  final JourneyRoute? route;
+
+  /// This trip's start: its own copy, else the catalog's place by id.
+  Place? originIn(Catalog c) => origin ?? c.placeOrNull(originId);
+  Place? destinationIn(Catalog c) =>
+      destination ?? c.placeOrNull(destinationId);
+
+  /// This trip's route: its own copy, else the catalog's route with the
+  /// same id (never "the first route", which would be someone else's).
+  JourneyRoute? routeIn(Catalog c) {
+    if (route != null) return route;
+    for (final r in c.routes) {
+      if (r.id == routeId) return r;
+    }
+    return null;
+  }
+
+  SavedTrip copyWith({String? id, String? name, bool? offlinePrepared}) =>
+      SavedTrip(
+        id: id ?? this.id,
         name: name ?? this.name,
         routeId: routeId,
         originId: originId,
         destinationId: destinationId,
         offlinePrepared: offlinePrepared ?? this.offlinePrepared,
         kind: kind,
+        origin: origin,
+        destination: destination,
+        route: route,
       );
 }
 
