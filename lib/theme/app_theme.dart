@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+/// The app's typeface, bundled in assets/fonts (see pubspec.yaml).
+const dmSans = 'DM Sans';
 
 class SignalPalette {
   const SignalPalette({
@@ -146,13 +148,15 @@ class AppTheme {
       brightness: brightness,
     ).copyWith(
       primary: pal.beacon,
+      // Deep navy on the light dark-mode blue (the old teal leftover read
+      // as murky green text on buttons).
       onPrimary:
-          brightness == Brightness.dark ? const Color(0xFF002520) : Colors.white,
+          brightness == Brightness.dark ? const Color(0xFF06204F) : Colors.white,
       primaryContainer: pal.primaryContainer,
       onPrimaryContainer: pal.onPrimaryContainer,
       secondary: pal.route,
       onSecondary:
-          brightness == Brightness.dark ? const Color(0xFF002520) : Colors.white,
+          brightness == Brightness.dark ? const Color(0xFF06204F) : Colors.white,
       secondaryContainer: pal.secondaryContainer,
       onSecondaryContainer: pal.onSecondaryContainer,
       error: pal.sos,
@@ -164,8 +168,8 @@ class AppTheme {
       onSurface: pal.text,
       surfaceContainer: pal.elevated,
       surfaceContainerHighest: brightness == Brightness.dark
-          ? const Color(0xFF263330)
-          : const Color(0xFFDDE7E5),
+          ? const Color(0xFF26303F)
+          : const Color(0xFFDDE3EC),
       onSurfaceVariant: pal.muted,
       outline: pal.outline,
       outlineVariant: pal.border,
@@ -176,7 +180,8 @@ class AppTheme {
     // DM Sans applied style-by-style to avoid TextTheme? merge API issues
     TextStyle dm(double size, FontWeight weight,
             {double? letterSpacing, double? height}) =>
-        GoogleFonts.dmSans(
+        TextStyle(
+          fontFamily: dmSans,
           fontSize: size,
           fontWeight: weight,
           letterSpacing: letterSpacing,
@@ -343,13 +348,43 @@ class AppTheme {
         minLeadingWidth: 0,
         iconColor: pal.muted,
       ),
+      // iOS-style switch: white knob on a solid blue track when on, a quiet
+      // grey track with no outline when off.
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected) ? pal.beacon : null),
-        trackColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected)
-                ? pal.beacon.withValues(alpha: 0.35)
-                : null),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? pal.surface.withValues(alpha: 0.7)
+              : Colors.white,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? pal.beacon
+              : (brightness == Brightness.dark
+                    ? const Color(0xFF3A4558)
+                    : const Color(0xFFD5DBE5)),
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        thumbIcon: const WidgetStatePropertyAll(null),
+      ),
+      // Snackbars float above the tab bar as a rounded card instead of a
+      // flat strip glued to the bottom edge that covers the nav and sheet.
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: brightness == Brightness.dark
+            ? const Color(0xFFE4E9F1)
+            : const Color(0xFF1D2433),
+        contentTextStyle: textTheme.bodyMedium?.copyWith(
+          color: brightness == Brightness.dark
+              ? const Color(0xFF101828)
+              : Colors.white,
+          height: 1.35,
+        ),
+        actionTextColor: brightness == Brightness.dark
+            ? const Color(0xFF1F5BD6)
+            : const Color(0xFF9EC0FF),
+        insetPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
@@ -367,7 +402,8 @@ TextStyle dataStyle(
   double size = 14,
   FontWeight? weight,
 }) {
-  return GoogleFonts.dmSans(
+  return TextStyle(
+    fontFamily: dmSans,
     fontSize: size,
     fontWeight: weight ?? FontWeight.w600,
     color: context.palette.text,

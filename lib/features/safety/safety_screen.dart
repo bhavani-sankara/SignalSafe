@@ -26,7 +26,7 @@ class SafetyScreen extends ConsumerWidget {
       builder: (context, session) {
         final pal = context.palette;
 
-        final region = currentRegion();
+        final region = emergencyRegion();
 
         return Scaffold(
           appBar: AppBar(title: const Text('Safety')),
@@ -36,14 +36,18 @@ class SafetyScreen extends ConsumerWidget {
               children: [
                 // ── SOS card ────────────────────────────────────────────
                 _SosCard(
-                  session: session,
-                  onActivate: () => context.push('/sos'),
-                ).animate().fadeIn(duration: 350.ms).slideY(begin: 0.05, end: 0),
+                      session: session,
+                      onActivate: () => context.push('/sos'),
+                    )
+                    .animate()
+                    .fadeIn(duration: 350.ms)
+                    .slideY(begin: 0.05, end: 0),
 
                 // ── Emergency numbers for this country ─────────────────
                 SectionHeading(
                   'Emergency numbers',
-                  subtitle: 'Free to call in ${region.name}, even without credit.',
+                  subtitle:
+                      'Free to call in ${region.name}, even without credit.',
                 ),
                 Row(
                   children: [
@@ -57,8 +61,7 @@ class SafetyScreen extends ConsumerWidget {
                 // ── Emergency contacts ─────────────────────────────────
                 Row(
                   children: [
-                    const Expanded(
-                        child: SectionHeading('Emergency contacts')),
+                    const Expanded(child: SectionHeading('Emergency contacts')),
                     TextButton.icon(
                       onPressed: () => _editContact(context, ref, null),
                       icon: const Icon(PhosphorIconsRegular.plus, size: 16),
@@ -87,10 +90,14 @@ class SafetyScreen extends ConsumerWidget {
                     child: Column(
                       children: [
                         SwitchListTile(
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 16),
-                          secondary: Icon(PhosphorIconsRegular.wifiSlash,
-                              color: pal.muted, size: 20),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                          ),
+                          secondary: Icon(
+                            PhosphorIconsRegular.wifiSlash,
+                            color: pal.muted,
+                            size: 20,
+                          ),
                           title: const Text('Pretend there is no signal'),
                           value: session.simulateLoss,
                           onChanged: (v) => ref
@@ -99,10 +106,14 @@ class SafetyScreen extends ConsumerWidget {
                         ),
                         Divider(height: 1, color: pal.border),
                         SwitchListTile(
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 16),
-                          secondary: Icon(PhosphorIconsRegular.warning,
-                              color: pal.muted, size: 20),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                          ),
+                          secondary: Icon(
+                            PhosphorIconsRegular.warning,
+                            color: pal.muted,
+                            size: 20,
+                          ),
                           title: const Text('Pretend you are in a dead zone'),
                           value: session.simulateBlackspot,
                           onChanged: (v) => ref
@@ -138,11 +149,11 @@ class SafetyScreen extends ConsumerWidget {
             child: Icon(PhosphorIconsRegular.user, color: pal.beacon, size: 22),
           ),
           const SizedBox(height: 12),
-          Text('No contacts added',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700)),
+          Text(
+            'No contacts added',
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
           const SizedBox(height: 4),
           Text(
             'Add someone to call in an emergency.',
@@ -190,8 +201,7 @@ class SafetyScreen extends ConsumerWidget {
           child: InkWell(
             onTap: () => _contactActions(context, ref, contact),
             child: Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
                   Container(
@@ -202,14 +212,8 @@ class SafetyScreen extends ConsumerWidget {
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
                         colors: contact.preferred
-                            ? [
-                                pal.beacon,
-                                pal.beacon.withValues(alpha: 0.7),
-                              ]
-                            : [
-                                pal.elevated,
-                                pal.elevated,
-                              ],
+                            ? [pal.beacon, pal.beacon.withValues(alpha: 0.7)]
+                            : [pal.elevated, pal.elevated],
                       ),
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -234,13 +238,17 @@ class SafetyScreen extends ConsumerWidget {
                             Text(
                               contact.name,
                               style: const TextStyle(
-                                  fontWeight: FontWeight.w600, fontSize: 15),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                              ),
                             ),
                             if (contact.preferred) ...[
                               const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 7, vertical: 2),
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
                                 decoration: BoxDecoration(
                                   color: pal.beacon.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(99),
@@ -259,8 +267,7 @@ class SafetyScreen extends ConsumerWidget {
                         ),
                         Text(
                           contact.phone,
-                          style:
-                              TextStyle(color: pal.muted, fontSize: 13),
+                          style: TextStyle(color: pal.muted, fontSize: 13),
                         ),
                       ],
                     ),
@@ -299,8 +306,10 @@ class SafetyScreen extends ConsumerWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(contact.name,
-                  style: Theme.of(context).textTheme.titleMedium),
+              child: Text(
+                contact.name,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             ListTile(
               leading: const Icon(PhosphorIconsRegular.phoneCall),
@@ -311,20 +320,27 @@ class SafetyScreen extends ConsumerWidget {
               },
             ),
             ListTile(
-              leading: Icon(contact.preferred
-                  ? PhosphorIconsFill.star
-                  : PhosphorIconsRegular.star),
+              leading: Icon(
+                contact.preferred
+                    ? PhosphorIconsFill.star
+                    : PhosphorIconsRegular.star,
+              ),
               title: Text(
-                  contact.preferred ? 'Called first' : 'Call this person first'),
+                contact.preferred ? 'Called first' : 'Call this person first',
+              ),
               onTap: () {
-                ref.read(sessionProvider.notifier).update((s) => s.copyWith(
-                      contacts: [
-                        for (final c in s.contacts)
-                          c.id == contact.id
-                              ? c.copyWith(preferred: true)
-                              : c.copyWith(preferred: false),
-                      ],
-                    ));
+                ref
+                    .read(sessionProvider.notifier)
+                    .update(
+                      (s) => s.copyWith(
+                        contacts: [
+                          for (final c in s.contacts)
+                            c.id == contact.id
+                                ? c.copyWith(preferred: true)
+                                : c.copyWith(preferred: false),
+                        ],
+                      ),
+                    );
                 Navigator.pop(sheetCtx);
               },
             ),
@@ -348,20 +364,26 @@ class SafetyScreen extends ConsumerWidget {
                     content: Text('${contact.name} will be removed.'),
                     actions: [
                       TextButton(
-                          onPressed: () => Navigator.pop(d, false),
-                          child: const Text('Keep')),
+                        onPressed: () => Navigator.pop(d, false),
+                        child: const Text('Keep'),
+                      ),
                       FilledButton(
-                          onPressed: () => Navigator.pop(d, true),
-                          child: const Text('Remove')),
+                        onPressed: () => Navigator.pop(d, true),
+                        child: const Text('Remove'),
+                      ),
                     ],
                   ),
                 );
                 if (confirmed == true) {
-                  ref.read(sessionProvider.notifier).update((s) => s.copyWith(
-                        contacts: s.contacts
-                            .where((c) => c.id != contact.id)
-                            .toList(),
-                      ));
+                  ref
+                      .read(sessionProvider.notifier)
+                      .update(
+                        (s) => s.copyWith(
+                          contacts: s.contacts
+                              .where((c) => c.id != contact.id)
+                              .toList(),
+                        ),
+                      );
                 }
               },
             ),
@@ -371,35 +393,50 @@ class SafetyScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _callContact(
-          BuildContext context, EmergencyContact contact) =>
+  Future<void> _callContact(BuildContext context, EmergencyContact contact) =>
       _dial(context, contact.phone, contact.name);
-
 
   /// Adds someone straight from the phone's contacts. Skips a number that's
   /// already on the list.
   Future<void> _pickContact(BuildContext context, WidgetRef ref) async {
     final picked = await ref.read(contactPickerProvider).pick();
     if (picked == null) return;
+    final phone = cleanPhone(picked.phone);
+    if (phone == null) {
+      // Not something we could dial or back up. Let them fix it by hand.
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              "${picked.name}'s number (${picked.phone}) doesn't look like "
+              'a phone number. Add them with Add contact instead.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    final name = cleanContactName(picked.name, phone: phone);
     var duplicate = false;
     ref.read(sessionProvider.notifier).update((s) {
-      duplicate =
-          s.contacts.any((c) => phoneKey(c.phone) == phoneKey(picked.phone));
+      duplicate = s.contacts.any((c) => phoneKey(c.phone) == phoneKey(phone));
       if (duplicate) return s;
-      return s.copyWith(contacts: [
-        ...s.contacts,
-        EmergencyContact(
-          id: 'c${DateTime.now().millisecondsSinceEpoch}',
-          name: picked.name,
-          phone: picked.phone,
-          preferred: s.contacts.isEmpty,
-        ),
-      ]);
+      return s.copyWith(
+        contacts: [
+          ...s.contacts,
+          EmergencyContact(
+            id: 'c${DateTime.now().millisecondsSinceEpoch}',
+            name: name,
+            phone: phone,
+            preferred: s.contacts.isEmpty,
+          ),
+        ],
+      );
     });
     if (duplicate && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${picked.name} is already on your list.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('$name is already on your list.')));
     }
   }
 
@@ -415,23 +452,27 @@ class SafetyScreen extends ConsumerWidget {
     if (result == null) return;
     ref.read(sessionProvider.notifier).update((s) {
       if (existing == null) {
-        return s.copyWith(contacts: [
-          ...s.contacts,
-          EmergencyContact(
-            id: 'c${DateTime.now().millisecondsSinceEpoch}',
-            name: result.name,
-            phone: result.phone,
-            preferred: s.contacts.isEmpty,
-          ),
-        ]);
+        return s.copyWith(
+          contacts: [
+            ...s.contacts,
+            EmergencyContact(
+              id: 'c${DateTime.now().millisecondsSinceEpoch}',
+              name: result.name,
+              phone: result.phone,
+              preferred: s.contacts.isEmpty,
+            ),
+          ],
+        );
       }
-      return s.copyWith(contacts: [
-        for (final c in s.contacts)
-          if (c.id == existing.id)
-            c.copyWith(name: result.name, phone: result.phone)
-          else
-            c,
-      ]);
+      return s.copyWith(
+        contacts: [
+          for (final c in s.contacts)
+            if (c.id == existing.id)
+              c.copyWith(name: result.name, phone: result.phone)
+            else
+              c,
+        ],
+      );
     });
   }
 }
@@ -534,8 +575,11 @@ class _SosCard extends StatelessWidget {
                     color: pal.sos.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(16),
                   ),
-                  child: Icon(PhosphorIconsFill.shieldWarning,
-                      color: pal.sos, size: 26),
+                  child: Icon(
+                    PhosphorIconsFill.shieldWarning,
+                    color: pal.sos,
+                    size: 26,
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -544,20 +588,20 @@ class _SosCard extends StatelessWidget {
                     children: [
                       Text(
                         'Emergency SOS',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(
-                              color: pal.sos,
-                              fontWeight: FontWeight.w700,
-                            ),
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: pal.sos,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Hold to call ${currentRegion().emergency.first.number} '
+                        'Hold to call ${emergencyRegion().emergency.first.number} '
                         'or text your location to your contacts.',
                         style: TextStyle(
-                            color: pal.muted, height: 1.4, fontSize: 13),
+                          color: pal.muted,
+                          height: 1.4,
+                          fontSize: 13,
+                        ),
                       ),
                     ],
                   ),
@@ -598,7 +642,9 @@ class _HoldSosButtonState extends State<_HoldSosButton>
   void initState() {
     super.initState();
     _progress = AnimationController(
-        vsync: this, duration: const Duration(seconds: 3));
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    );
   }
 
   void _startHold() {
@@ -644,7 +690,8 @@ class _HoldSosButtonState extends State<_HoldSosButton>
           child: Material(
             color: pal.sos,
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16)),
+              borderRadius: BorderRadius.circular(16),
+            ),
             clipBehavior: Clip.antiAlias,
             child: SizedBox(
               height: 54,
@@ -660,7 +707,8 @@ class _HoldSosButtonState extends State<_HoldSosButton>
                         widthFactor: _progress.value,
                         heightFactor: 1,
                         child: ColoredBox(
-                            color: Colors.white.withValues(alpha: 0.2)),
+                          color: Colors.white.withValues(alpha: 0.2),
+                        ),
                       ),
                     ),
                     child!,
@@ -669,9 +717,11 @@ class _HoldSosButtonState extends State<_HoldSosButton>
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(PhosphorIconsFill.siren,
-                        color: Theme.of(context).colorScheme.onError,
-                        size: 20),
+                    Icon(
+                      PhosphorIconsFill.siren,
+                      color: Theme.of(context).colorScheme.onError,
+                      size: 20,
+                    ),
                     const SizedBox(width: 10),
                     Text(
                       'Hold for SOS',
@@ -706,8 +756,7 @@ class _ContactDialog extends ConsumerStatefulWidget {
 
 class _ContactDialogState extends ConsumerState<_ContactDialog> {
   late final _name = TextEditingController(text: widget.existing?.name ?? '');
-  late final _phone =
-      TextEditingController(text: widget.existing?.phone ?? '');
+  late final _phone = TextEditingController(text: widget.existing?.phone ?? '');
   final _formKey = GlobalKey<FormState>();
 
   @override
@@ -720,13 +769,20 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
   Future<void> _fromContacts() async {
     final picked = await ref.read(contactPickerProvider).pick();
     if (picked == null || !mounted) return;
-    _name.text = picked.name;
-    _phone.text = picked.phone;
+    final phone = cleanPhone(picked.phone);
+    _name.text = cleanContactName(picked.name, phone: phone ?? picked.phone);
+    // A messy number goes in as it is, and the form says what's wrong.
+    _phone.text = phone ?? picked.phone;
+    _formKey.currentState?.validate();
   }
 
   void _save() {
     if (!_formKey.currentState!.validate()) return;
-    Navigator.pop(context, (name: _name.text.trim(), phone: _phone.text.trim()));
+    final phone = cleanPhone(_phone.text)!;
+    Navigator.pop(context, (
+      name: cleanContactName(_name.text, phone: phone),
+      phone: phone,
+    ));
   }
 
   @override
@@ -752,16 +808,18 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
               controller: _name,
               autofocus: !adding,
               decoration: const InputDecoration(labelText: 'Name'),
-              validator: (v) =>
-                  v == null || v.trim().isEmpty ? 'Enter a name.' : null,
+              textCapitalization: TextCapitalization.words,
+              validator: nameProblem,
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: _phone,
-              decoration: const InputDecoration(labelText: 'Phone'),
+              decoration: const InputDecoration(
+                labelText: 'Phone',
+                errorMaxLines: 2,
+              ),
               keyboardType: TextInputType.phone,
-              validator: (v) =>
-                  v == null || v.trim().isEmpty ? 'Enter a number.' : null,
+              validator: phoneProblem,
             ),
           ],
         ),

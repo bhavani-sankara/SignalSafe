@@ -12,7 +12,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         // Which network the SIM belongs to. Needs no permission: Android
-        // gives the SIM's network code, name and country to every app.
+        // gives the SIM's network code, name and country to every app. It's
+        // read from the SIM card itself, so Wi-Fi on or mobile data off
+        // doesn't change it.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/sim")
             .setMethodCallHandler { call, result ->
                 if (call.method != "info") {
@@ -36,6 +38,8 @@ class MainActivity : FlutterActivity() {
                             "simCode" to if (ready) tm.simOperator else null,
                             "simName" to if (ready) tm.simOperatorName else null,
                             "simCountry" to if (ready) tm.simCountryIso else null,
+                            // Where the phone is now (differs when roaming).
+                            "networkCountry" to tm.networkCountryIso,
                             "networkCode" to tm.networkOperator,
                             "networkName" to tm.networkOperatorName,
                         )

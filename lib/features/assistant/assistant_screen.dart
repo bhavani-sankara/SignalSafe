@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../core/geo.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
+import '../../core/sim.dart' show networkKnownProvider;
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
@@ -21,14 +23,14 @@ const assistantShowRoute = 'directions';
 /// The answers are worked out on the phone from the demo data (route
 /// segments, towers, help points), so this is the screen and the flow the
 /// real chatbot will plug into, not the chatbot itself.
-class AssistantScreen extends StatefulWidget {
+class AssistantScreen extends ConsumerStatefulWidget {
   const AssistantScreen({super.key, this.initialQuestion});
 
   /// Sent as soon as the screen opens (from a suggestion pill).
   final String? initialQuestion;
 
   @override
-  State<AssistantScreen> createState() => _AssistantScreenState();
+  ConsumerState<AssistantScreen> createState() => _AssistantScreenState();
 }
 
 class _Message {
@@ -40,7 +42,7 @@ class _Message {
   final (String, String)? action; // (label, result)
 }
 
-class _AssistantScreenState extends State<AssistantScreen> {
+class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _messages = <_Message>[];
@@ -66,7 +68,9 @@ class _AssistantScreenState extends State<AssistantScreen> {
     await Future<void>.delayed(const Duration(milliseconds: 650));
     if (!mounted) return;
     setState(() {
-      _messages.add(_answer(session, q));
+      _messages.add(
+        _answer(session, q, networkKnown: ref.read(networkKnownProvider)),
+      );
       _thinking = false;
     });
     _toEnd();
@@ -130,6 +134,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 child: _messages.isEmpty && !_thinking
                     ? _Welcome(
                         session: session,
+                        networkKnown: ref.watch(networkKnownProvider),
                         onAsk: (text) => _ask(session, text),
                       )
                     : ListView(
@@ -165,8 +170,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
 /// Suggested questions, most useful first. With no trip planned (a
 /// first-time user) they're about where you are; once you've picked a
 /// destination they're about that trip.
-List<String> signalCheckIdeas(Session s) {
-  final op = operatorLabel(s.preferredOperator);
+List<String> signalCheckIdeas(Session s, {bool networkKnown = true}) {
+  final op = networkKnown ? operatorLabel(s.preferredOperator) : 'my network';
   if (!s.hasTrip) {
     return [
       'How\'s my signal right here?',
@@ -187,7 +192,7 @@ List<String> signalCheckIdeas(Session s) {
 // Demo brain: plain keyword matching over the session's data.
 // ---------------------------------------------------------------------------
 
-_Message _answer(Session s, String question) {
+_Message _answer(Session s, String question, {bool networkKnown = true}) {
   final q = question.toLowerCase();
   final route = s.route;
   final from = s.origin.name.split(',').first;
@@ -195,6 +200,14 @@ _Message _answer(Session s, String question) {
   final named = currentRegion().operatorIds.where((o) => q.contains(o)).toList();
   final op = named.isNotEmpty ? named.first : s.preferredOperator;
   final opName = operatorLabel(op);
+  // Asked about "my network" but we only have a default: say which one we
+  // assumed and where to change it, rather than silently naming it.
+  final assumed = named.isEmpty && !networkKnown
+      ? '(I\'m assuming $opName. Pick your network in Profile if that\'s '
+            'wrong.)\n\n'
+      : '';
+  // For "search first" hints, where no specific network is needed yet.
+  final mine = assumed.isEmpty ? opName : 'your network';
 
   String word(String level) => switch (level) {
     'good' => 'strong',
@@ -207,7 +220,7 @@ _Message _answer(Session s, String question) {
 
   final noTrip = _Message.bot(
     'You haven\'t picked a trip yet. Search for where you\'re going and '
-    'I\'ll tell you where $opName drops on the way and which network '
+    'I\'ll tell you where $mine drops on the way and which network '
     'holds up best.',
   );
 
@@ -227,7 +240,7 @@ _Message _answer(Session s, String question) {
       if (close.isEmpty) {
         return _Message.bot(
           'I don\'t know of any dead zones near you. Search for a place to '
-          'see where $opName drops on the way there.',
+          'see where $mine drops on the way there.',
         );
       }
       final lines = [
@@ -236,7 +249,7 @@ _Message _answer(Session s, String question) {
       ];
       return _Message.bot(
         'Known weak or no-signal areas closest to you:\n${lines.join('\n')}'
-        '\n\nSearch for a place to check $opName along a route.',
+        '\n\nSearch for a place to check $mine along a route.',
       );
     }
     final bad = route.segments
@@ -244,6 +257,7 @@ _Message _answer(Session s, String question) {
         .toList();
     if (bad.isEmpty) {
       return _Message.bot(
+        '$assumed'
         '$opName holds up the whole way from $from to $to. No weak '
         'stretches on this route.',
       );
@@ -260,6 +274,7 @@ _Message _answer(Session s, String question) {
           orElse: () => route.segments.last,
         );
     return _Message.bot(
+      '$assumed'
       'On the way to $to, $opName gets patchy here:\n${lines.join('\n')}\n\n'
       'It comes back around ${back.label.split(' – ').first.split(' - ').first}. '
       'Send anything important before you reach the first stretch.',
@@ -355,6 +370,7 @@ _Message _answer(Session s, String question) {
     if (!s.hasTrip) return noTrip;
     final low = lowSignalMinutes(route, op);
     return _Message.bot(
+      '$assumed'
       '$from to $to is ${formatDuration(route.durationMin)} '
       '(${route.distanceKm.round()} km) on the best-signal route. '
       '$opName is ${route.stats[op]?['good'] ?? 0}% strong along it'
@@ -384,16 +400,21 @@ _Message _answer(Session s, String question) {
 // ---------------------------------------------------------------------------
 
 class _Welcome extends StatelessWidget {
-  const _Welcome({required this.session, required this.onAsk});
+  const _Welcome({
+    required this.session,
+    required this.networkKnown,
+    required this.onAsk,
+  });
 
   final Session session;
+  final bool networkKnown;
   final ValueChanged<String> onAsk;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final name = session.userName.trim().split(' ').first;
-    final ideas = signalCheckIdeas(session);
+    final ideas = signalCheckIdeas(session, networkKnown: networkKnown);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
       children: [

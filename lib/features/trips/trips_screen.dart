@@ -41,33 +41,25 @@ class TripsScreen extends ConsumerWidget {
                   );
 
         return Scaffold(
+          // Same title bar as Safety, Community and Profile (it used to be a
+          // bigger, bolder one-off heading that jumped when switching tabs).
+          appBar: AppBar(title: const Text('Trips')),
           body: SafeArea(
             bottom: false,
             child: MaxWidthContent(
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 120),
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Trips',
-                            style: Theme.of(context).textTheme.headlineMedium,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
                   // ── Saved places as pills ───────────────────────────────
+                  // Titled like "Saved trips" below, so a lone "Add place"
+                  // pill on a fresh install doesn't float without context.
+                  const SheetSectionTitle('Saved places'),
                   enter(
                     SizedBox(
                       height: 56,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
                         children: [
                           for (final place in session.catalog.savedPlaces) ...[
                             _placePill(context, ref, place),

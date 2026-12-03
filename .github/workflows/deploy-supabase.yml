@@ -1,0 +1,127 @@
+# Deploys the backend to the hosted Supabase project after a merge to main,
+# so nobody has to run `supabase db push` / `supabase functions deploy` by hand.
+#
+# When it runs: only after "Checks" (ci.yml) passes on a push to main. If the
+# tests fail, nothing is deployed. You can also run it by hand from the Actions
+# tab ("Run workflow"), which deploys every function and any pending migration.
+#
+# What it deploys (compared with the last successful deploy, so several quick
+# merges in a row are all picked up):
+#   - supabase/migrations/ changed  -> `supabase db push` (only new migrations)
+#   - supabase/functions/<name>/ changed -> deploy that function
+#   - supabase/functions/_shared/ or config.toml changed -> deploy every function
+#   - nothing under supabase/ changed -> does nothing
+#
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   SUPABASE_ACCESS_TOKEN  personal access token from supabase.com/dashboard/account/tokens
+#   SUPABASE_DB_PASSWORD   the database password (Project Settings -> Database)
+# API keys the functions use (ORS_API_KEY, GEOAPIFY_API_KEY, ...) stay in
+# Supabase and are not touched here.
+
+name: Deploy Supabase
+
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time, and never cancel one halfway through a migration.
+concurrency:
+  group: deploy-supabase
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  PROJECT_REF: qklgdscmtmfbgcfstyha
+
+jobs:
+  deploy:
+    name: Deploy to Supabase
+    # Only a passing Checks run from a push to main (not PRs), or a manual run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Work out what changed since the last deploy
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: tool/supabase_deploy_plan.sh
+
+      - name: Check the secrets are set
+        if: steps.plan.outputs.migrations == 'true' || steps.plan.outputs.functions != ''
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          missing=0
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] || { echo "::error::Secret SUPABASE_ACCESS_TOKEN is not set (see supabase/README.md, 'Automatic deploys')"; missing=1; }
+          [ -n "$SUPABASE_DB_PASSWORD" ] || { echo "::error::Secret SUPABASE_DB_PASSWORD is not set (see supabase/README.md, 'Automatic deploys')"; missing=1; }
+          exit $missing
+
+      - uses: supabase/setup-cli@v1
+        if: steps.plan.outputs.migrations == 'true' || steps.plan.outputs.functions != ''
+        with:
+          version: latest
+
+      # Migrations go first: new function code may rely on new tables or RPCs.
+      - name: Apply new database migrations
+        if: steps.plan.outputs.migrations == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          supabase link --project-ref "$PROJECT_REF"
+          echo "== Migrations that will be applied =="
+          # --remote: newer CLIs aim db commands at a local Docker stack unless
+          # told otherwise. Refuse to go on if the dry run still says "local".
+          supabase db push --remote --dry-run 2>&1 | tee dry-run.log
+          if grep -qi "target: local" dry-run.log; then echo "::error::Dry run targeted a local database, not $PROJECT_REF. Not pushing."; exit 1; fi
+          # No --include-all and no --include-seed: if the live database has a
+          # migration this repo doesn't, or an old-dated one sneaks in, the CLI
+          # stops with an error instead of guessing. Seed data never touches prod.
+          # --yes: the CLI asks before changing production and can't ask here.
+          # The dry run above already listed what goes out.
+          supabase db push --remote --yes
+
+      - name: Deploy Edge Functions
+        if: steps.plan.outputs.functions != ''
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          FUNCTIONS: ${{ steps.plan.outputs.functions }}
+        run: |
+          for fn in $FUNCTIONS; do
+            echo "== Deploying $fn =="
+            # --yes: the CLI asks before deploying to production, and this
+            # isn't an interactive terminal. --remote=<ref> replaces --project-ref.
+            supabase functions deploy "$fn" --remote="$PROJECT_REF" --yes
+          done
+
+      - name: Summary
+        if: always()
+        env:
+          MIGRATIONS: ${{ steps.plan.outputs.migrations }}
+          FUNCTIONS: ${{ steps.plan.outputs.functions }}
+          BASE: ${{ steps.plan.outputs.base }}
+        run: |
+          {
+            echo "### Supabase deploy (${{ job.status }})"
+            echo "- Compared with: ${BASE:-nothing, first deploy or manual run}"
+            echo "- Migrations: $([ "$MIGRATIONS" = true ] && echo 'db push ran' || echo 'none new')"
+            echo "- Functions: ${FUNCTIONS:-none changed}"
+          } >> "$GITHUB_STEP_SUMMARY"

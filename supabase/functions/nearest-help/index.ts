@@ -10,9 +10,20 @@
 // answers, in straight-line order, with byRoad: false.
 
 import { cors, json, tooMany } from "../_shared/http.ts";
+import {
+  budget,
+  budgets,
+  callerChecks,
+  dbFromEnv,
+  take,
+} from "../_shared/limits.ts";
 import { type HelpPoint, isPoint, rankByRoad } from "../_shared/shape.ts";
 
-const ORS = Deno.env.get("ORS_URL") ?? "https://api.openrouteservice.org";
+// HeiGIT moved openrouteservice from api.openrouteservice.org to
+// api.heigit.org/openrouteservice (the old host answers 410 Gone since
+// 2026-11). Same API key. ORS_URL overrides it, e.g. for self-hosting.
+const ORS = Deno.env.get("ORS_URL") ??
+  "https://api.heigit.org/openrouteservice";
 const KINDS = ["hospital", "police", "fuel", "mechanic", "pharmacy"];
 
 Deno.serve(async (req) => {
@@ -61,8 +72,17 @@ Deno.serve(async (req) => {
 
   // 2. Drive times to all of them in one matrix call.
   let matrix = null;
+  // This answers SOS, so a limit never refuses it: past a limit it just
+  // skips the drive-time lookup and answers in straight-line order.
   const orsKey = Deno.env.get("ORS_API_KEY");
-  if (orsKey) {
+  const over = orsKey
+    ? await take(dbFromEnv(), [
+      ...callerChecks("nearest-help", req.headers, 30, 500),
+      budget("ors-matrix", budgets.orsMatrix),
+    ])
+    : null;
+  if (over) console.error("nearest-help: over", over.bucket.split(":")[0]);
+  if (orsKey && !over) {
     try {
       const m = await fetch(`${ORS}/v2/matrix/driving-car`, {
         method: "POST",

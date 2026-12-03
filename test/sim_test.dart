@@ -91,4 +91,37 @@ void main() {
     detectedSim = const SimInfo(code: '405-857', countryIso: 'IN');
     expect(outsideSignalData(), isFalse);
   });
+
+  test(
+    'roaming abroad: your network stays home, emergency numbers follow you',
+    () {
+      detectedSim = const SimInfo(
+        code: '405-857',
+        name: 'Jio',
+        countryIso: 'IN',
+        networkCountryIso: 'AE',
+      );
+      expect(currentRegion().code, 'IN');
+      expect(detectedSim!.operatorId, 'jio');
+      final sos = emergencyRegion();
+      expect(sos.code, 'AE');
+      expect(sos.emergency.map((e) => e.number), containsAll(['999', '998']));
+    },
+  );
+
+  test('at home or in airplane mode, emergency numbers are home ones', () {
+    detectedSim = const SimInfo(code: '405-857', countryIso: 'IN');
+    expect(emergencyRegion().emergency.first.number, '112');
+    detectedSim = const SimInfo(
+      code: '405-857',
+      countryIso: 'IN',
+      networkCountryIso: 'IN',
+    );
+    expect(emergencyRegion().code, 'IN');
+  });
+
+  test('404-78 is Vi, not BSNL', () {
+    expect(const SimInfo(code: '404-78').operatorId, 'vi');
+    expect(const SimInfo(code: '405-908').operatorId, 'vi');
+  });
 }
