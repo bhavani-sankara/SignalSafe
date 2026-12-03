@@ -66,12 +66,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// 0 → 1 over the staged directions reveal: routes draw, then bubbles pop.
   late final AnimationController _reveal = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1500),
+    duration: Motion.reveal,
   );
 
   late MapMode _mode = widget.initialMode;
-  bool _loadingRoutes = false;
-  Timer? _loadingTimer;
 
   String? _category;
   bool _essentials = true;
@@ -120,7 +118,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   void dispose() {
-    _loadingTimer?.cancel();
     _reveal.dispose();
     _sheet.dispose();
     super.dispose();
@@ -135,7 +132,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final reduced = Motion.reduced(context);
     setState(() {
       _mode = MapMode.directions;
-      _loadingRoutes = !reduced;
       _category = null;
     });
     // The Drive sheet is about your own network.
@@ -145,10 +141,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
           .update((s) => s.copyWith(operatorFilter: s.preferredOperator));
     }
     _sheet.snapTo(SheetDetent.half);
-    _loadingTimer?.cancel();
-    _loadingTimer = Timer(Motion.skeletonHold, () {
-      if (mounted) setState(() => _loadingRoutes = false);
-    });
     if (reduced) {
       _reveal.value = 1;
     } else {
@@ -158,11 +150,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _exitDirections(Session session) {
-    _loadingTimer?.cancel();
-    setState(() {
-      _mode = MapMode.explore;
-      _loadingRoutes = false;
-    });
+    setState(() => _mode = MapMode.explore);
     _reveal.value = 0;
     _sheet.snapTo(SheetDetent.peek);
     _map.moveTo(
@@ -302,7 +290,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           session: session,
                           scroll: scroll,
                           physics: physics,
-                          loading: _loadingRoutes,
                           onDestination: () =>
                               _placeSheet(context, session.destination),
                           onSelectRoute: _selectRoute,
@@ -393,8 +380,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
-                                    onAssistant: () =>
-                                        _openAssistant(session),
+                                    onAssistant: () => _openAssistant(session),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;
@@ -477,9 +463,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  double get _drawT => const Interval(
-    0.25,
-    0.62,
+  /// Lines draw with the camera, over [Motion.routeDraw].
+  double get _drawT => Interval(
+    0,
+    Motion.routeDraw.inMilliseconds / Motion.reveal.inMilliseconds,
     curve: Curves.easeInOut,
   ).transform(_reveal.value);
 
@@ -567,7 +554,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     const anchors = [0.42, 0.6, 0.5];
     for (var i = 0; i < routes.length; i++) {
       final r = routes[i];
-      final start = (900 + 90 * i) / 1500;
+      final start =
+          (Motion.bubbleDelay + Motion.bubbleStagger * i).inMilliseconds /
+          Motion.reveal.inMilliseconds;
       final p = Interval(
         start.clamp(0.0, 1.0),
         (start + 0.2).clamp(0.0, 1.0),
@@ -605,7 +594,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final gap = route.segments.indexWhere((s) => _isLow(s.levelFor(op)));
     final cp = const Interval(
-      0.85,
+      0.75,
       1,
       curve: Motion.enter,
     ).transform(_reveal.value);
@@ -1044,7 +1033,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final route = session.route;
     final ops = [...currentRegion().operatorIds]
       ..sort(
-        (a, b) => lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
+        (a, b) =>
+            lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
       );
     showStagedSheet<void>(
       context: context,
@@ -1423,15 +1413,13 @@ class _LayerTile extends StatelessWidget {
                 curve: Motion.enter,
                 decoration: BoxDecoration(
                   color: on
-                      ? (dark ? pal.secondaryContainer : const Color(0xFFDCE7FD))
+                      ? (dark
+                            ? pal.secondaryContainer
+                            : const Color(0xFFDCE7FD))
                       : (dark ? pal.elevated : const Color(0xFFF0F2F5)),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(
-                  icon,
-                  size: 24,
-                  color: on ? pal.beacon : pal.muted,
-                ),
+                child: Icon(icon, size: 24, color: on ? pal.beacon : pal.muted),
               ),
             ),
             const SizedBox(height: 6),

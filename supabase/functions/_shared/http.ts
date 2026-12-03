@@ -56,3 +56,25 @@ export function tooMany(req: Request, perMinute: number): boolean {
   if (hits.size > 5000) hits.clear(); // never grow without bound
   return recent.length > perMinute;
 }
+
+/**
+ * Times the steps of one call and reports them in a Server-Timing header
+ * ("limits;dur=118, provider;dur=342"), so tool/measure_speed.mjs can show
+ * where the time goes. Durations only: nothing about the caller or query.
+ */
+export function stepTimer() {
+  const steps: string[] = [];
+  return {
+    async time<T>(name: string, work: Promise<T> | (() => Promise<T>)): Promise<T> {
+      const start = performance.now();
+      try {
+        return await (typeof work === "function" ? work() : work);
+      } finally {
+        steps.push(`${name};dur=${Math.round(performance.now() - start)}`);
+      }
+    },
+    header(): Record<string, string> {
+      return steps.length ? { "Server-Timing": steps.join(", ") } : {};
+    },
+  };
+}

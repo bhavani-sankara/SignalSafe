@@ -31,9 +31,8 @@ Future<ProviderContainer> _pumpMap(
             GoRoute(path: '/', builder: (c, s) => const MapScreen()),
             GoRoute(
               path: '/assistant',
-              builder: (c, s) => AssistantScreen(
-                initialQuestion: s.uri.queryParameters['q'],
-              ),
+              builder: (c, s) =>
+                  AssistantScreen(initialQuestion: s.uri.queryParameters['q']),
             ),
           ],
         ),
@@ -96,52 +95,54 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('directions runs the staged reveal and talks about your network', (
-    tester,
-  ) async {
-    final container = await _pumpMap(tester);
-    // Pick a destination (as search would), then ask Signal Check about it.
-    container
-        .read(sessionProvider.notifier)
-        .update((s) => s.copyWith(destinationId: 'srisailam'));
-    await tester.pump();
-    await tester.fling(
-      find.text('Check a route before you go'),
-      const Offset(0, -300),
-      1500,
-    );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 700));
-    await tester.tap(find.textContaining('way to Srisailam?'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump(const Duration(milliseconds: 800));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.textContaining('best-signal route'), findsOneWidget);
-    await tester.tap(find.text('Show the route'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+  testWidgets(
+    'directions runs the staged reveal and talks about your network',
+    (tester) async {
+      final container = await _pumpMap(tester);
+      // Pick a destination (as search would), then ask Signal Check about it.
+      container
+          .read(sessionProvider.notifier)
+          .update((s) => s.copyWith(destinationId: 'srisailam'));
+      await tester.pump();
+      await tester.fling(
+        find.text('Check a route before you go'),
+        const Offset(0, -300),
+        1500,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.tap(find.textContaining('way to Srisailam?'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.textContaining('best-signal route'), findsOneWidget);
+      await tester.tap(find.text('Show the route'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
 
-    // Skeleton first, the from/to card replaces the search pill.
-    expect(find.text('Finding the best-signal route…'), findsOneWidget);
-    expect(find.byTooltip('Swap start and destination'), findsOneWidget);
+      // The routes are already loaded: the sheet shows them straight away,
+      // no pretend "finding" placeholder, and the from/to card replaces the
+      // search pill.
+      expect(find.text('Finding the best-signal route…'), findsNothing);
+      expect(find.byTooltip('Swap start and destination'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('Drive · arrive around'), findsOneWidget);
 
-    await tester.pump(const Duration(milliseconds: 1600));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Finding the best-signal route…'), findsNothing);
-    expect(find.textContaining('Drive · arrive around'), findsOneWidget);
-    expect(find.text('Start'), findsOneWidget);
-    // The sheet is about your network: no carrier tabs, no scores.
-    expect(container.read(sessionProvider)?.operatorFilter, 'jio');
-    expect(find.text('Airtel'), findsNothing);
-    expect(find.textContaining('with weak or no Jio signal'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1600));
+      expect(find.text('Start'), findsOneWidget);
+      // The sheet is about your network: no carrier tabs, no scores.
+      expect(container.read(sessionProvider)?.operatorFilter, 'jio');
+      expect(find.text('Airtel'), findsNothing);
+      expect(find.textContaining('with weak or no Jio signal'), findsOneWidget);
 
-    // Back returns to explore.
-    await tester.tap(find.byTooltip('Back'));
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('Where to?'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+      // Back returns to explore.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Where to?'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('a quick flick up takes the sheet to full and hides search', (
     tester,
@@ -174,7 +175,9 @@ void main() {
     expect(find.byTooltip('Show map'), findsOneWidget);
     // Search chrome has faded out and no longer takes taps.
     final opacity = tester.widget<Opacity>(
-      find.ancestor(of: find.text('Where to?'), matching: find.byType(Opacity)).first,
+      find
+          .ancestor(of: find.text('Where to?'), matching: find.byType(Opacity))
+          .first,
     );
     expect(opacity.opacity, 0);
 
