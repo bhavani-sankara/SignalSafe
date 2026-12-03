@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:signalsafe/backend/backend.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/auth/sign_in_screen.dart';
+import 'package:signalsafe/features/onboarding/tour_clip.dart';
 import 'package:signalsafe/features/onboarding/welcome_screen.dart';
 
 Widget _app(ProviderContainer c, Widget home) => UncontrolledProviderScope(
@@ -39,6 +40,9 @@ class _ConfirmingAuth implements AuthRepository {
 }
 
 void main() {
+  // No video plugin in widget tests: the tour shows each clip's still.
+  setUpAll(() => TourClip.useVideo = false);
+
   testWidgets('the tour walks four pages and ends on the community page', (
     tester,
   ) async {

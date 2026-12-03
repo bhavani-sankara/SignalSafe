@@ -44,4 +44,9 @@ const authRedirectUrl = 'signalsafe://login-callback';
 
 /// Test switches (simulated driving, fake signal loss) only show in debug
 /// builds and the demo build, never in the app people install.
-const showTestTools = kDebugMode || bool.fromEnvironment('DEMO_MODE');
+///
+/// Hidden in the build used to record the help tour (TOUR_RECORDING), so the
+/// clips show the app as people get it.
+const showTestTools =
+    (kDebugMode || bool.fromEnvironment('DEMO_MODE')) &&
+    !bool.fromEnvironment('TOUR_RECORDING');
