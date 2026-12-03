@@ -11,6 +11,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/skeleton.dart';
 import '../../widgets/pills.dart';
+import '../../widgets/press_scale.dart';
 import '../assistant/assistant_screen.dart' show signalCheckIdeas;
 import 'map_widgets.dart';
 import 'route_details.dart';
@@ -26,9 +27,16 @@ class ExploreHeader extends StatelessWidget {
     required this.expansion,
     required this.lift,
     required this.onCollapse,
+    this.hereLevel,
+    this.onHere,
   });
 
   final Session session;
+
+  /// Estimated signal where you are for your network, or null when the app
+  /// doesn't know your network or location yet (then no chip shows).
+  final String? hereLevel;
+  final VoidCallback? onHere;
 
   /// 0 at half, 1 at full.
   final double expansion;
@@ -86,9 +94,86 @@ class ExploreHeader extends StatelessWidget {
                       onTap: onCollapse,
                     ),
                   )
-                : const SizedBox(width: 8),
+                : hereLevel == null
+                ? const SizedBox(width: 8)
+                : Padding(
+                    padding: const EdgeInsets.only(left: 8, right: 4),
+                    child: _HereSignalChip(
+                      level: hereLevel!,
+                      network: operatorLabel(session.preferredOperator),
+                      onTap: onHere,
+                    ),
+                  ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Small "signal here" chip at the right of the Explore title, the way a
+/// maps app shows the weather: bars, the level, and which network.
+class _HereSignalChip extends StatelessWidget {
+  const _HereSignalChip({
+    required this.level,
+    required this.network,
+    this.onTap,
+  });
+
+  final String level;
+  final String network;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      button: onTap != null,
+      label: '$network signal here: ${levelWord(level)}',
+      excludeSemantics: true,
+      child: PressScale(
+        child: Material(
+          color: dark ? pal.elevated : const Color(0xFFF0F2F5),
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(9, 6, 10, 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SignalBars(level: level),
+                  const SizedBox(width: 7),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        levelWord(level),
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.2,
+                          fontWeight: FontWeight.w700,
+                          color: pal.text,
+                        ),
+                      ),
+                      Text(
+                        network,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          height: 1.2,
+                          color: pal.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -120,6 +205,7 @@ class ExploreBody extends StatelessWidget {
   final bool networkKnown;
   final ScrollController scroll;
   final ScrollPhysics physics;
+
   /// Opens Signal Check; null opens it empty, a string asks that question.
   final void Function([String? question]) onAsk;
   final ValueChanged<Place> onPlace;
@@ -760,7 +846,9 @@ class _DestinationRow extends StatelessWidget {
                       TextSpan(
                         children: [
                           if (place.subtitle.isNotEmpty)
-                            TextSpan(text: '${place.subtitle.split(' · ').first}  ·  '),
+                            TextSpan(
+                              text: '${place.subtitle.split(' · ').first}  ·  ',
+                            ),
                           TextSpan(
                             text: arrivalLevel == 'none'
                                 ? 'No ${operatorLabel(op)} signal on arrival'
@@ -859,7 +947,9 @@ class DirectionsBody extends StatelessWidget {
         : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal, '
               'starting ${gapKm.toStringAsFixed(0)} km in';
     final all = session.catalog.routes;
-    final fastest = all.reduce((a, b) => a.durationMin <= b.durationMin ? a : b);
+    final fastest = all.reduce(
+      (a, b) => a.durationMin <= b.durationMin ? a : b,
+    );
     final mostSignal = all.reduce(
       (a, b) => lowSignalMinutes(a, op) <= lowSignalMinutes(b, op) ? a : b,
     );
@@ -923,7 +1013,8 @@ class DirectionsBody extends StatelessWidget {
                         ),
                       ),
                       TextSpan(
-                        text: '  (${route.distanceKm.toStringAsFixed(0)} km)'
+                        text:
+                            '  (${route.distanceKm.toStringAsFixed(0)} km)'
                             '${routeTag == null ? '' : '  ·  $routeTag'}',
                         style: TextStyle(color: pal.muted, fontSize: 16),
                       ),
@@ -993,7 +1084,9 @@ class DirectionsBody extends StatelessWidget {
             items: [
               (
                 ready,
-                ready ? 'Route saved for offline' : 'Save this route for offline',
+                ready
+                    ? 'Route saved for offline'
+                    : 'Save this route for offline',
               ),
               (
                 session.contacts.isNotEmpty,
@@ -1117,7 +1210,10 @@ class _OtherRouteRow extends StatelessWidget {
                 ),
                 Text(
                   formatDuration(route.durationMin),
-                  style: TextStyle(fontWeight: FontWeight.w600, color: pal.text),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: pal.text,
+                  ),
                 ),
               ],
             ),

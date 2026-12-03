@@ -33,6 +33,13 @@ void main() {
     expect(find.text('Then'), findsOneWidget);
     expect(find.text('All networks: Good'), findsOneWidget);
     expect(find.text('Toward Srisailam'), findsNothing);
+    // A far-off gap shows as a slim pill next to the signal chip; tapping it
+    // opens the full warning card with the stretch's name.
+    expect(find.textContaining('signal in'), findsOneWidget);
+    expect(find.text('Mannanur – Dornala forest'), findsNothing);
+    await tester.tap(find.textContaining('signal in'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Mannanur – Dornala forest'), findsOneWidget);
     // Simulated driving is a test tool (debug and demo builds only).
     expect(find.text('Simulate drive'), findsOneWidget);

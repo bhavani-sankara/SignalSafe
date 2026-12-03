@@ -16,6 +16,7 @@ import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
+import '../../widgets/press_scale.dart';
 import '../../widgets/map_motion.dart';
 import '../../widgets/session_gate.dart';
 import '../map/route_details.dart' show routeSteps;
@@ -46,6 +47,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   String? _spoken;
   bool _playing = false;
   bool _expanded = false;
+
+  /// Null until the driver taps the signal warning; after that their choice
+  /// wins over the automatic "open it when the gap is close" rule.
+  bool? _warningOpen;
   bool _following = true;
   bool _introDone = false;
   double _cameraProgress = -1;
@@ -123,10 +128,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     final session = ref.read(sessionProvider);
     if (session == null || !session.voiceOn) return;
     final turns = _turnsFor(session);
-    final line = turns[segmentIndex(
-      session.route,
-      session.navProgress,
-    ).clamp(0, turns.length - 1)].$1;
+    final line =
+        turns[segmentIndex(
+              session.route,
+              session.navProgress,
+            ).clamp(0, turns.length - 1)]
+            .$1;
     if (line == _spoken) return;
     _spoken = line;
     try {
@@ -217,9 +224,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             here,
             session.destination.point,
           );
-          final remainingMin = (session.route.durationMin *
-                  (1 - session.navProgress))
-              .round();
+          final remainingMin =
+              (session.route.durationMin * (1 - session.navProgress)).round();
           final remainKm = session.route.distanceKm * (1 - session.navProgress);
           final eta = TimeOfDay.fromDateTime(
             DateTime.now().add(Duration(minutes: remainingMin)),
@@ -293,33 +299,25 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                   compact: compact,
                                 ),
                                 SizedBox(height: veryCompact ? 6 : 10),
+                                // Signal right now + the next gap as one
+                                // slim row, so the map stays the main view.
+                                // The full warning card opens when the gap
+                                // is close, or when tapped.
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
                                   ),
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: _signalStatus(session, level),
+                                  child: _signalRow(
+                                    session,
+                                    level,
+                                    gap,
+                                    kmToGap,
+                                    recovery,
+                                    here,
+                                    compact: compact,
+                                    veryCompact: veryCompact,
                                   ),
                                 ),
-                                if (gap != null && !veryCompact)
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      12,
-                                      8,
-                                      12,
-                                      0,
-                                    ),
-                                    child: _coverageWarning(
-                                      session,
-                                      gap,
-                                      kmToGap!,
-                                      recovery,
-                                      here,
-                                      level,
-                                      compact: compact,
-                                    ),
-                                  ),
                                 Expanded(
                                   child: _mapActions(session, here, speed),
                                 ),
@@ -459,9 +457,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             padding: const EdgeInsets.fromLTRB(12, 7, 14, 8),
             decoration: const BoxDecoration(
               color: NavPalette.instructionDeep,
-              borderRadius: BorderRadius.vertical(
-                bottom: Radius.circular(16),
-              ),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(16)),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -504,6 +500,137 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   // ── Signal status + warning ───────────────────────────────────────────────
 
+  Widget _signalRow(
+    Session session,
+    String level,
+    RouteSegment? gap,
+    double? kmToGap,
+    Place? recovery,
+    LatLng here, {
+    required bool compact,
+    required bool veryCompact,
+  }) {
+    final status = _signalStatus(session, level);
+    if (gap == null || kmToGap == null) {
+      return Align(alignment: Alignment.centerLeft, child: status);
+    }
+    final urgent = kmToGap < 5 || session.simulateLoss || level == 'none';
+    final open = !veryCompact && (_warningOpen ?? urgent);
+    final noSignal = gap.levelFor(session.operatorFilter) == 'none';
+    final inside = kmToGap < 0.5;
+    final word = noSignal ? 'No signal' : 'Weak signal';
+    final pillText = inside
+        ? '$word now'
+        : '$word in ${kmToGap.toStringAsFixed(kmToGap < 10 ? 1 : 0)} km';
+    return AnimatedSize(
+      duration: Motion.of(context, Motion.standard),
+      curve: Motion.enter,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: Motion.of(context, Motion.quick),
+        switchInCurve: Motion.enter,
+        switchOutCurve: Motion.exit,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.topCenter,
+          children: [...previous, ?current],
+        ),
+        child: open
+            ? Column(
+                key: const ValueKey('open'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Align(alignment: Alignment.centerLeft, child: status),
+                  const SizedBox(height: 8),
+                  Semantics(
+                    button: true,
+                    hint: 'Tap to make smaller',
+                    child: GestureDetector(
+                      onTap: () => setState(() => _warningOpen = false),
+                      child: _coverageWarning(
+                        session,
+                        gap,
+                        kmToGap,
+                        recovery,
+                        here,
+                        level,
+                        compact: compact,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                key: const ValueKey('slim'),
+                children: [
+                  status,
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Semantics(
+                      button: true,
+                      label: '$pillText. ${gap.label}',
+                      hint: 'Tap for details',
+                      excludeSemantics: true,
+                      child: PressScale(
+                        child: GestureDetector(
+                          onTap: veryCompact
+                              ? null
+                              : () => setState(() => _warningOpen = true),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+                            decoration: BoxDecoration(
+                              color: NavPalette.warningSurface.withValues(
+                                alpha: 0.96,
+                              ),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: NavPalette.warning.withValues(
+                                  alpha: 0.35,
+                                ),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  PhosphorIconsBold.wifiSlash,
+                                  size: 15,
+                                  color: NavPalette.warning,
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    pillText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: NavPalette.warning,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                if (!veryCompact) ...[
+                                  const SizedBox(width: 2),
+                                  const Icon(
+                                    PhosphorIconsBold.caretDown,
+                                    size: 13,
+                                    color: NavPalette.warning,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
   Widget _signalStatus(Session session, String level) {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 7, 14, 7),
@@ -545,7 +672,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     final noSignal = gap.levelFor(session.operatorFilter) == 'none';
     final inside = kmToGap < 0.5;
     final headline = inside
-        ? (noSignal ? 'No signal on this stretch' : 'Weak signal on this stretch')
+        ? (noSignal
+              ? 'No signal on this stretch'
+              : 'Weak signal on this stretch')
         : '${noSignal ? 'No signal' : 'Weak signal'} in ${kmToGap.toStringAsFixed(kmToGap < 10 ? 1 : 0)} km';
     return Container(
       decoration: BoxDecoration(
@@ -853,49 +982,53 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 : const SizedBox(width: double.infinity),
           ),
           if (showTestTools)
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: NavPalette.route,
-                    foregroundColor: NavPalette.night,
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: NavPalette.route,
+                      foregroundColor: NavPalette.night,
+                    ),
+                    onPressed: () {
+                      _play(!_playing);
+                      setState(() {});
+                    },
+                    icon: Icon(
+                      _playing
+                          ? PhosphorIconsFill.pause
+                          : PhosphorIconsFill.car,
+                    ),
+                    label: Text(
+                      _playing ? 'Pause simulation' : 'Simulate drive',
+                    ),
                   ),
-                  onPressed: () {
-                    _play(!_playing);
-                    setState(() {});
+                ),
+                const SizedBox(width: 8),
+                PopupMenuButton<String>(
+                  tooltip: 'More test options',
+                  color: NavPalette.raised,
+                  onSelected: (value) {
+                    if (value == 'reroute_demo') {
+                      ref
+                          .read(sessionProvider.notifier)
+                          .update((s) => s.copyWith(deviated: true));
+                      setState(() => _expanded = true);
+                    }
                   },
-                  icon: Icon(
-                    _playing ? PhosphorIconsFill.pause : PhosphorIconsFill.car,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'reroute_demo',
+                      child: Text('Simulate going off route'),
+                    ),
+                  ],
+                  icon: const Icon(
+                    PhosphorIconsBold.dotsThree,
+                    color: NavPalette.text,
                   ),
-                  label: Text(_playing ? 'Pause simulation' : 'Simulate drive'),
                 ),
-              ),
-              const SizedBox(width: 8),
-              PopupMenuButton<String>(
-                tooltip: 'More test options',
-                color: NavPalette.raised,
-                onSelected: (value) {
-                  if (value == 'reroute_demo') {
-                    ref
-                        .read(sessionProvider.notifier)
-                        .update((s) => s.copyWith(deviated: true));
-                    setState(() => _expanded = true);
-                  }
-                },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    value: 'reroute_demo',
-                    child: Text('Simulate going off route'),
-                  ),
-                ],
-                icon: const Icon(
-                  PhosphorIconsBold.dotsThree,
-                  color: NavPalette.text,
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );
@@ -1032,14 +1165,16 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               Polyline(
                 points: slices[i],
                 strokeWidth: 7,
-                color: _isLow(
+                color:
+                    _isLow(
                       session.route.segments[i].levelFor(
                         session.operatorFilter,
                       ),
                     )
                     ? NavPalette.warning
                     : NavPalette.route,
-                pattern: _isLow(
+                pattern:
+                    _isLow(
                       session.route.segments[i].levelFor(
                         session.operatorFilter,
                       ),
@@ -1066,10 +1201,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               point: here,
               width: 52,
               height: 52,
-              child: Semantics(
-                label: 'Your position',
-                child: const _NavPuck(),
-              ),
+              child: Semantics(label: 'Your position', child: const _NavPuck()),
             ),
           ],
         ),
@@ -1094,7 +1226,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   }
 
   bool _isLow(String level) => level == 'none' || level == 'weak';
-
 }
 
 // ---------------------------------------------------------------------------

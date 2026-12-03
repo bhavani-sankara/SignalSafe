@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:latlong2/latlong.dart';
 
 import 'models.dart';
@@ -39,9 +41,10 @@ List<List<LatLng>> splitByWeight(List<LatLng> points, List<double> weights) {
 
 int segmentIndex(JourneyRoute route, double progress) {
   if (route.segments.isEmpty) return 0;
-  return (progress * route.segments.length)
-      .floor()
-      .clamp(0, route.segments.length - 1);
+  return (progress * route.segments.length).floor().clamp(
+    0,
+    route.segments.length - 1,
+  );
 }
 
 RouteSegment? nextGap(JourneyRoute route, String operator, double progress) {
@@ -95,4 +98,62 @@ String nearLabel(List<Place> places, LatLng p) {
       .replaceAll(RegExp(r' recovery$'), '')
       .trim();
   return 'Near $name';
+}
+
+/// Where each route's time bubble should sit: the point along it that is
+/// farthest from every other route, so bubbles land where routes split
+/// apart instead of stacking on top of each other. [east] says which side of
+/// the line points away from the other routes, so the bubble can sit there.
+List<({LatLng point, bool east})> bubbleAnchors(List<List<LatLng>> routes) {
+  final out = <({LatLng point, bool east})>[];
+  for (var i = 0; i < routes.length; i++) {
+    final r = routes[i];
+    if (r.isEmpty) {
+      out.add((point: const LatLng(0, 0), east: true));
+      continue;
+    }
+    final others = [
+      for (var j = 0; j < routes.length; j++)
+        if (j != i)
+          for (var k = 0; k <= 40; k++) pointAlong(routes[j], k / 40),
+    ];
+    if (others.isEmpty) {
+      out.add((point: pointAlong(r, 0.5), east: true));
+      continue;
+    }
+    var best = pointAlong(r, 0.5);
+    var bestD = -1.0;
+    var nearest = others.first;
+    // Middle stretch only: the ends of every route meet at the same places.
+    for (var f = 0.25; f <= 0.751; f += 0.025) {
+      final p = pointAlong(r, f);
+      var d = double.infinity;
+      var q = others.first;
+      for (final o in others) {
+        final dx =
+            (o.longitude - p.longitude) * math.cos(p.latitude * math.pi / 180);
+        final dy = o.latitude - p.latitude;
+        final dd = dx * dx + dy * dy;
+        if (dd < d) {
+          d = dd;
+          q = o;
+        }
+      }
+      // Earlier bubbles count as obstacles too.
+      for (final b in out) {
+        final dx =
+            (b.point.longitude - p.longitude) *
+            math.cos(p.latitude * math.pi / 180);
+        final dy = b.point.latitude - p.latitude;
+        d = math.min(d, (dx * dx + dy * dy) * 0.5);
+      }
+      if (d > bestD) {
+        bestD = d;
+        best = p;
+        nearest = q;
+      }
+    }
+    out.add((point: best, east: best.longitude >= nearest.longitude));
+  }
+  return out;
 }

@@ -5,6 +5,7 @@ import '../../core/models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
+import '../../widgets/press_scale.dart';
 
 // ---------------------------------------------------------------------------
 // Scores and small helpers shared by the map screens
@@ -552,6 +553,7 @@ class RouteBubble extends StatelessWidget {
     required this.lowMinutes,
     required this.selected,
     required this.onTap,
+    this.pointLeft = true,
   });
 
   final String duration;
@@ -561,12 +563,22 @@ class RouteBubble extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  /// Which side the little tail sits on. The tail touches the route line,
+  /// so a bubble to the right of its line points left.
+  final bool pointLeft;
+
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final fg = selected ? Colors.white : pal.text;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final bg = selected ? pal.beacon : (dark ? pal.elevated : Colors.white);
+    final fg = selected ? (dark ? pal.ink : Colors.white) : pal.text;
     final low = lowMinutes > 0;
     final detail = low ? '${formatDuration(lowMinutes)} weak' : 'No gaps';
+    final tail = CustomPaint(
+      size: const Size(7, 12),
+      painter: _SideTailPainter(fill: bg, pointLeft: pointLeft),
+    );
     return Semantics(
       button: true,
       selected: selected,
@@ -574,63 +586,99 @@ class RouteBubble extends StatelessWidget {
           ? '$duration, ${formatDuration(lowMinutes)} with weak or no signal'
           : '$duration, signal all the way',
       excludeSemantics: true,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Motion.standard,
-          curve: Motion.enter,
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-          decoration: BoxDecoration(
-            color: selected ? pal.beacon : pal.surface,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: softShadow(context, strength: 1.4),
-          ),
+      child: PressScale(
+        child: GestureDetector(
+          onTap: onTap,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                duration,
-                style: TextStyle(
-                  color: fg,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                ),
-              ),
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 6),
-                width: 3,
-                height: 3,
+              if (pointLeft) tail,
+              AnimatedContainer(
+                duration: Motion.standard,
+                curve: Motion.enter,
+                padding: const EdgeInsets.fromLTRB(9, 5, 10, 5),
                 decoration: BoxDecoration(
-                  color: fg.withValues(alpha: 0.6),
-                  shape: BoxShape.circle,
+                  color: bg,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: softShadow(
+                    context,
+                    strength: selected ? 1.6 : 1.1,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      duration,
+                      style: TextStyle(
+                        color: fg,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        height: 1.15,
+                      ),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          low
+                              ? PhosphorIconsBold.wifiSlash
+                              : PhosphorIconsFill.cellSignalHigh,
+                          size: 11,
+                          color: selected
+                              ? fg.withValues(alpha: 0.9)
+                              : low
+                              ? pal.weak
+                              : pal.good,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          detail,
+                          style: TextStyle(
+                            color: selected
+                                ? fg.withValues(alpha: 0.9)
+                                : pal.muted,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                            height: 1.2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              Icon(
-                low
-                    ? PhosphorIconsRegular.wifiSlash
-                    : PhosphorIconsFill.cellSignalHigh,
-                size: 13,
-                color: selected
-                    ? Colors.white
-                    : low
-                    ? pal.weak
-                    : pal.good,
-              ),
-              const SizedBox(width: 3),
-              Text(
-                detail,
-                style: TextStyle(
-                  color: fg,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                ),
-              ),
+              if (!pointLeft) tail,
             ],
           ),
         ),
       ),
     );
   }
+}
+
+/// Small sideways triangle that joins a route bubble to its line.
+class _SideTailPainter extends CustomPainter {
+  _SideTailPainter({required this.fill, required this.pointLeft});
+  final Color fill;
+  final bool pointLeft;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final tipX = pointLeft ? 0.0 : size.width;
+    final baseX = pointLeft ? size.width + 1 : -1.0;
+    final path = Path()
+      ..moveTo(baseX, 0)
+      ..lineTo(tipX, size.height / 2)
+      ..lineTo(baseX, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = fill);
+  }
+
+  @override
+  bool shouldRepaint(_SideTailPainter old) =>
+      old.fill != fill || old.pointLeft != pointLeft;
 }
 
 // ---------------------------------------------------------------------------
@@ -704,21 +752,24 @@ class PrimaryMapFab extends StatelessWidget {
     final pal = context.palette;
     return Tooltip(
       message: tooltip,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: softShadow(context, strength: 1.5),
-        ),
-        child: Material(
-          color: pal.beacon,
-          borderRadius: BorderRadius.circular(18),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: SizedBox(
-              width: 58,
-              height: 58,
-              child: Icon(icon, color: Colors.white, size: 24),
+      child: PressScale(
+        scale: 0.92,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: softShadow(context, strength: 1.5),
+          ),
+          child: Material(
+            color: pal.beacon,
+            borderRadius: BorderRadius.circular(18),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              child: SizedBox(
+                width: 58,
+                height: 58,
+                child: Icon(icon, color: Colors.white, size: 24),
+              ),
             ),
           ),
         ),

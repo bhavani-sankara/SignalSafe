@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
+import 'press_scale.dart';
 
 /// Pill, chip and round-button primitives measured off Google Maps
 /// screenshots (Nov 2026) and its Figma kit, so every pill in the app shares
@@ -52,40 +53,42 @@ class ActionPill extends StatelessWidget {
         dark ? pal.beacon : const Color(0xFF1F5BD6),
       ),
     };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(PillMetrics.height / 2),
-        boxShadow: tone == PillTone.elevated
-            ? softShadow(context, strength: 1.2)
-            : null,
-      ),
-      child: Material(
-        color: bg,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            height: PillMetrics.height,
-            padding: EdgeInsets.only(left: icon == null ? 20 : 16, right: 20),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: PillMetrics.iconSize, color: fg),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.05,
+    return PressScale(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(PillMetrics.height / 2),
+          boxShadow: tone == PillTone.elevated
+              ? softShadow(context, strength: 1.2)
+              : null,
+        ),
+        child: Material(
+          color: bg,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              height: PillMetrics.height,
+              padding: EdgeInsets.only(left: icon == null ? 20 : 16, right: 20),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: PillMetrics.iconSize, color: fg),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.05,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -137,16 +140,19 @@ class CircleAction extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Tooltip(
       message: tooltip,
-      child: Material(
-        color: dark ? pal.elevated : const Color(0xFFEEF1F5),
-        shape: const CircleBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            width: 36,
-            height: 36,
-            child: Icon(icon, size: 19, color: pal.text),
+      child: PressScale(
+        scale: 0.9,
+        child: Material(
+          color: dark ? pal.elevated : const Color(0xFFEEF1F5),
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              width: 36,
+              height: 36,
+              child: Icon(icon, size: 19, color: pal.text),
+            ),
           ),
         ),
       ),
@@ -188,41 +194,43 @@ class FilterChipPill extends StatelessWidget {
       selected: on,
       label: label,
       excludeSemantics: true,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Motion.quick,
-          curve: Motion.enter,
-          height: PillMetrics.chipHeight,
-          padding: EdgeInsets.only(
-            left: on || icon != null ? 8 : 12,
-            right: dropdown ? 6 : 12,
-          ),
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(PillMetrics.chipRadius),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (on)
-                Icon(Icons.check_rounded, size: 18, color: fg)
-              else if (icon != null)
-                Icon(icon, size: 16, color: fg),
-              if (on || icon != null) const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
+      child: PressScale(
+        child: GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: Motion.quick,
+            curve: Motion.enter,
+            height: PillMetrics.chipHeight,
+            padding: EdgeInsets.only(
+              left: on || icon != null ? 8 : 12,
+              right: dropdown ? 6 : 12,
+            ),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(PillMetrics.chipRadius),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (on)
+                  Icon(Icons.check_rounded, size: 18, color: fg)
+                else if (icon != null)
+                  Icon(icon, size: 16, color: fg),
+                if (on || icon != null) const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
                 ),
-              ),
-              if (dropdown) ...[
-                const SizedBox(width: 2),
-                Icon(Icons.arrow_drop_down_rounded, size: 22, color: fg),
+                if (dropdown) ...[
+                  const SizedBox(width: 2),
+                  Icon(Icons.arrow_drop_down_rounded, size: 22, color: fg),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -247,33 +255,35 @@ class SuggestionPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return Material(
-      color: dark ? const Color(0xFF26324A) : const Color(0xFFDFE6F3),
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          height: 38,
-          padding: const EdgeInsets.only(left: 12, right: 16),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 18, color: pal.text),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: pal.text,
+    return PressScale(
+      child: Material(
+        color: dark ? const Color(0xFF26324A) : const Color(0xFFDFE6F3),
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            height: 38,
+            padding: const EdgeInsets.only(left: 12, right: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 18, color: pal.text),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: pal.text,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

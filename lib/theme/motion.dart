@@ -8,6 +8,9 @@ import 'package:flutter/widgets.dart';
 /// are physics-driven, and only one or two things move at a time.
 abstract final class Motion {
   // ── Durations ───────────────────────────────────────────────────────────
+  /// Press feedback: buttons dip while a finger is down.
+  static const press = Duration(milliseconds: 120);
+
   /// Chip/selection changes, tab cross-fades.
   static const quick = Duration(milliseconds: 200);
 

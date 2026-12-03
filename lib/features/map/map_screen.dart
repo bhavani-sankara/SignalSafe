@@ -217,6 +217,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return SessionGate(
       builder: (context, session) {
         final directions = _mode == MapMode.directions;
+        final hereLevel = directions ? null : _hereLevel(session);
         return Scaffold(
           resizeToAvoidBottomInset: false,
           body: Stack(
@@ -268,6 +269,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             expansion: _sheet.expansion,
                             lift: _sheet.lift,
                             onCollapse: () => _sheet.snapTo(SheetDetent.half),
+                            hereLevel: hereLevel,
+                            onHere: () => _openAssistant(
+                              session,
+                              'How\'s my signal right here?',
+                            ),
                           ),
                   ),
                 ),
@@ -396,8 +402,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
-                                    onAssistant: () =>
-                                        _openAssistant(session),
+                                    onAssistant: () => _openAssistant(session),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;
@@ -489,19 +494,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
         // there's nothing honest to show.
         if (!ref.watch(backendEnabledProvider) ||
             ref.watch(userLocationProvider.select((l) => l.fix != null)))
-        MarkerLayer(
-          markers: [
-            Marker(
-              point: session.here,
-              width: 84,
-              height: 84,
-              child: Semantics(
-                label: 'Your location',
-                child: const _LocationPuck(),
+          MarkerLayer(
+            markers: [
+              Marker(
+                point: session.here,
+                width: 84,
+                height: 84,
+                child: Semantics(
+                  label: 'Your location',
+                  child: const _LocationPuck(),
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
         const RichAttributionWidget(
           alignment: AttributionAlignment.bottomLeft,
           attributions: [TextSourceAttribution('OpenStreetMap contributors')],
@@ -604,9 +609,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       markers.add(_destinationPin(context, session, pal));
     }
 
-    // Time/signal bubbles pop in last, one after another.
+    // Time/signal bubbles pop in last, one after another. Each sits where
+    // its route splits away from the others, on the outer side, with a
+    // little tail touching the line, so they never stack.
     final routes = session.catalog.routes;
-    const anchors = [0.42, 0.6, 0.5];
+    final anchors = bubbleAnchors([for (final r in routes) r.points]);
     for (var i = 0; i < routes.length; i++) {
       final r = routes[i];
       final start = (900 + 90 * i) / 1500;
@@ -616,22 +623,29 @@ class _MapScreenState extends ConsumerState<MapScreen>
         curve: Motion.enter,
       ).transform(_reveal.value);
       if (p <= 0) continue;
+      final east = anchors[i].east;
       markers.add(
         Marker(
-          point: pointAlong(r.points, anchors[i % anchors.length]),
-          width: 210,
-          height: 40,
-          child: Opacity(
-            opacity: p,
-            child: Transform.scale(
-              scale: 0.82 + 0.18 * p,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: RouteBubble(
-                  duration: formatDuration(r.durationMin),
-                  lowMinutes: lowSignalMinutes(r, op),
-                  selected: r.id == route.id,
-                  onTap: () => _selectRoute(r.id),
+          point: anchors[i].point,
+          width: 140,
+          height: 48,
+          alignment: east ? Alignment.centerRight : Alignment.centerLeft,
+          child: Align(
+            alignment: east ? Alignment.centerLeft : Alignment.centerRight,
+            child: Opacity(
+              opacity: p,
+              child: Transform.scale(
+                scale: 0.82 + 0.18 * p,
+                alignment: east ? Alignment.centerLeft : Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: RouteBubble(
+                    duration: formatDuration(r.durationMin),
+                    lowMinutes: lowSignalMinutes(r, op),
+                    selected: r.id == route.id,
+                    pointLeft: east,
+                    onTap: () => _selectRoute(r.id),
+                  ),
                 ),
               ),
             ),
@@ -640,7 +654,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       );
     }
 
-    // Callout where the selected route first loses signal.
+    // A small amber marker where the selected route first loses signal.
+    // The bubble already says how long; this just shows where.
     final slices = splitByWeight(
       route.points,
       route.segments.map((s) => s.km).toList(),
@@ -656,49 +671,38 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final none = seg.levelFor(op) == 'none';
       markers.add(
         Marker(
-          point: slices[gap][slices[gap].length ~/ 2],
-          width: 170,
-          height: 34,
-          alignment: Alignment.centerRight,
+          point: slices[gap].first,
+          width: 48,
+          height: 48,
           child: Opacity(
             opacity: cp,
-            child: Semantics(
-              label:
-                  '${seg.min} min ${none ? 'no-signal' : 'weak-signal'} section',
-              excludeSemantics: true,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: pal.warningContainer,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: softShadow(context),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        PhosphorIconsRegular.wifiSlash,
-                        size: 13,
-                        color: pal.onWarningContainer,
+            child: Transform.scale(
+              scale: 0.6 + 0.4 * cp,
+              child: Semantics(
+                label:
+                    '${none ? 'No signal' : 'Weak signal'} starts here, '
+                    'for about ${seg.min} min',
+                excludeSemantics: true,
+                child: Tooltip(
+                  message: none
+                      ? 'No signal for ${seg.min} min'
+                      : 'Weak signal for ${seg.min} min',
+                  child: Center(
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: pal.moderate,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: softShadow(context),
                       ),
-                      const SizedBox(width: 5),
-                      Text(
-                        none
-                            ? 'No signal for ${seg.min} min'
-                            : 'Weak signal for ${seg.min} min',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: pal.onWarningContainer,
-                        ),
+                      child: const Icon(
+                        PhosphorIconsBold.wifiSlash,
+                        size: 12,
+                        color: Colors.white,
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -708,6 +712,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
       );
     }
     return markers;
+  }
+
+  /// Estimated signal at your location for your network, for the Explore
+  /// chip. Null until both your network and a location fix are known.
+  String? _hereLevel(Session session) {
+    if (!ref.watch(networkKnownProvider)) return null;
+    final fix = ref.watch(userLocationProvider.select((l) => l.fix));
+    if (fix == null) return null;
+    return ref.watch(signalProvider)?.levelAt(fix, session.preferredOperator);
   }
 
   bool _isLow(String level) => level == 'none' || level == 'weak';
@@ -743,6 +756,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
             categoryIcon(place.category),
             semanticLabel: place.name,
             onTap: () => _placeSheet(context, place),
+            // With a route up, the route is the story: help points shrink
+            // to small dots. Signal-recovery points stay full size.
+            compact: directions && place.category != 'recovery',
           ),
         );
       }
@@ -832,7 +848,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     IconData icon, {
     required String semanticLabel,
     VoidCallback? onTap,
+    bool compact = false,
   }) {
+    final size = compact ? 18.0 : 26.0;
     return Marker(
       point: point,
       width: 48,
@@ -844,16 +862,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
           child: Center(
-            child: Container(
-              width: 26,
-              height: 26,
+            child: AnimatedContainer(
+              duration: Motion.of(context, Motion.standard),
+              curve: Motion.enter,
+              width: size,
+              height: size,
               decoration: BoxDecoration(
                 color: color,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
+                border: Border.all(
+                  color: Colors.white,
+                  width: compact ? 1.5 : 2,
+                ),
                 boxShadow: softShadow(context),
               ),
-              child: Icon(icon, size: 13, color: Colors.white),
+              child: Icon(icon, size: compact ? 9 : 13, color: Colors.white),
             ),
           ),
         ),
@@ -1086,7 +1109,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final route = session.route;
     final ops = [...currentRegion().operatorIds]
       ..sort(
-        (a, b) => lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
+        (a, b) =>
+            lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
       );
     showStagedSheet<void>(
       context: context,
@@ -1465,15 +1489,13 @@ class _LayerTile extends StatelessWidget {
                 curve: Motion.enter,
                 decoration: BoxDecoration(
                   color: on
-                      ? (dark ? pal.secondaryContainer : const Color(0xFFDCE7FD))
+                      ? (dark
+                            ? pal.secondaryContainer
+                            : const Color(0xFFDCE7FD))
                       : (dark ? pal.elevated : const Color(0xFFF0F2F5)),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(
-                  icon,
-                  size: 24,
-                  color: on ? pal.beacon : pal.muted,
-                ),
+                child: Icon(icon, size: 24, color: on ? pal.beacon : pal.muted),
               ),
             ),
             const SizedBox(height: 6),
