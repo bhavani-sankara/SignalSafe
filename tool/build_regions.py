@@ -86,11 +86,14 @@ def sha(b: bytes) -> str:
 def brand_key(brand: str, country: str) -> str:
     """'Verizon Wireless' and 'Verizon', 'AirTel' and 'Airtel', 'O2 (UK)' and
     'O2' are one network."""
-    s = brand.lower()
-    s = re.sub(r'\(.*?\)', '', s)
-    s = s.replace(country.lower(), '')
-    s = re.sub(r'\b(wireless|mobile|mobility|cellular|telecom|ltd|inc)\b', '', s)
-    return re.sub(r'[^a-z0-9&+]', '', s)
+    def key(s: str) -> str:
+        s = re.sub(r'\b(wireless|mobile|mobility|cellular|telecom|ltd|inc)\b', '', s)
+        return re.sub(r'[^a-z0-9&+]', '', s)
+
+    s = re.sub(r'\(.*?\)', '', brand.lower())
+    # 'China Mobile' minus 'China' minus 'mobile' is nothing: then the whole
+    # name is the brand ('China Mobile' and 'China Telecom' stay apart).
+    return key(s.replace(country.lower(), '')) or re.sub(r'[^a-z0-9&+]', '', s)
 
 
 def clean_name(brand: str) -> str:
@@ -124,6 +127,14 @@ def build_networks(rows, towers, overrides):
     out = {}
     for cc, groups in by_country.items():
         ov = overrides.get('networks', {}).get(cc, {})
+        # OpenCellID has no recent 4G/5G cells for some countries (India
+        # included). There the tower counts say nothing, so the country keeps
+        # the stand-in ranking instead of losing every network.
+        counted = bool(towers) and any(
+            towers.get(_num_code(*c.split('-')), 0)
+            for codes in groups.values()
+            for c, _, _ in codes
+        )
         drop = set(ov.get('drop', []))
         nets = []
         for key, codes in groups.items():
@@ -139,13 +150,14 @@ def build_networks(rows, towers, overrides):
             has5g = any(re.search(r'5G|\bNR\b', b) for _, _, b in codes)
             score = (
                 sum(towers.get(_num_code(*c.split('-')), 0) for c, _, _ in codes)
-                if towers
+                if counted
                 else (100 if has5g else 0) + bands
             )
-            if towers and score == 0:
-                continue
-            if not towers and modern == 0:
-                continue  # 2G/3G only: gone or going in most countries
+            if modern == 0 and not (counted and score):
+                continue  # 2G/3G only and no 4G/5G towers: gone or going
+            # A 4G network with no towers counted still goes in, last, so its
+            # SIM codes keep mapping to it (towers.csv is a sample, not a
+            # census).
             main_code = next(
                 (c for c, _, b in codes if re.search(r'LTE|5G|NR', b)), codes[0][0]
             )
@@ -162,9 +174,9 @@ def build_networks(rows, towers, overrides):
                 }
             )
         nets.sort(key=lambda n: -n['_score'])
-        # Without tower counts, a sourced order from overrides.json wins (ids
-        # listed first, in order). Real tower counts make it unnecessary.
-        order = [] if towers else ov.get('order', [])
+        # Without tower counts for this country, a sourced order from
+        # overrides.json wins (ids listed first, in order).
+        order = [] if counted else ov.get('order', [])
         nets.sort(key=lambda n: order.index(n['id']) if n['id'] in order else len(order))
         nets = nets[:MAX_NETWORKS]
         for n in nets:
