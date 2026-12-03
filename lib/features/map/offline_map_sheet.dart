@@ -27,6 +27,8 @@ Future<bool> showOfflineMapSheet(
 }) async {
   final ok = await showModalBottomSheet<bool>(
     context: context,
+    // Over the floating tab bar, not under it.
+    useRootNavigator: true,
     showDragHandle: true,
     isDismissible: true,
     builder: (_) =>

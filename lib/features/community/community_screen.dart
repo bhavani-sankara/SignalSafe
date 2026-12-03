@@ -238,7 +238,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   nearLabel(session.catalog.places, report.point),
                   '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
                   agoLabel(report.minutesAgo),
-                ]),
+                  // Wraps instead of cutting "3h ago" to "3h a…".
+                ], maxLines: 2),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -335,6 +336,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     final ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      // Over the floating tab bar, not under it.
+      useRootNavigator: true,
       showDragHandle: true,
       builder: (ctx) {
         return SafeArea(
