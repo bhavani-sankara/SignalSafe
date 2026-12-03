@@ -11,18 +11,20 @@ import 'package:signalsafe/maps/offline_maps.dart';
 // driven frame by frame.
 class FakeMaps extends OfflineMaps {
   FakeMaps({this.failPlan = false, this.failDownload = false})
-    : super(worldUrl: 'fake', folder: () async => Directory('/nonexistent'));
+    : super(tilesUrl: 'fake', folder: () async => Directory('/nonexistent'));
 
   bool failPlan;
   bool failDownload;
+  bool tooLong = false;
+  MapPackPlan next = plan1;
   final saves = <String, SavedMap>{};
 
   static const plan1 = MapPackPlan(
     tileIds: [1, 2, 3, 4],
-    bytes: 38 * 1024 * 1024,
-    missing: 0,
+    estimatedBytes: 38 * 1024 * 1024,
     minZoom: 0,
     maxZoom: 14,
+    fullDetail: true,
     west: 78,
     south: 16,
     east: 79,
@@ -36,7 +38,8 @@ class FakeMaps extends OfflineMaps {
     int maxZoom = defaultMaxZoom,
   }) async {
     if (failPlan) throw const SocketException('no signal');
-    return plan1;
+    if (tooLong) throw const MapTooBig();
+    return next;
   }
 
   @override
@@ -94,7 +97,7 @@ void main() {
   ) async {
     final maps = FakeMaps();
     await open(tester, maps);
-    expect(find.text('38 MB download'), findsOneWidget);
+    expect(find.text('About 38 MB download'), findsOneWidget);
     expect(find.text(mapAttribution), findsOneWidget);
     expect(tripMapId('a', 'b', 'c'), 'trip_a_b_c');
 
@@ -158,5 +161,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('Nothing was saved'), findsOneWidget);
     expect(maps.saves, isEmpty);
+  });
+
+  testWidgets('a long trip says it saves less street detail', (tester) async {
+    final maps = FakeMaps()
+      ..next = const MapPackPlan(
+        tileIds: [1, 2],
+        estimatedBytes: 12 * 1024 * 1024,
+        minZoom: 0,
+        maxZoom: 12,
+        fullDetail: false,
+        west: 70,
+        south: 10,
+        east: 80,
+        north: 20,
+      );
+    await open(tester, maps);
+    expect(find.text('About 12 MB download'), findsOneWidget);
+    expect(
+      find.textContaining('closest street detail is left out'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a trip too long for one download says so, no retry', (
+    tester,
+  ) async {
+    final maps = FakeMaps()..tooLong = true;
+    await open(tester, maps);
+    expect(find.textContaining('too long to save'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
   });
 }

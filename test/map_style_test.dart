@@ -19,53 +19,36 @@ SavedMap _saved(String id, MapBounds bounds) => SavedMap(
 void main() {
   final trip = _saved('trip', (west: 78, south: 16, east: 79, north: 17.5));
 
+  const online = 'https://tiles.example.org/planet';
+
   group('pickTiles', () {
     test('uses the trip map on the phone when it covers the view', () async {
       final tiles = await pickTiles(
         center: const LatLng(16.8, 78.5),
         saved: [trip],
-        worldUrl: 'https://maps.example.com/world.pmtiles',
+        onlineUrl: online,
       );
-      expect(tiles, isA<VectorTiles>());
-      tiles as VectorTiles;
       expect(tiles.onDevice, isTrue);
-      expect(tiles.pmtilesUrl, 'file:///maps/trip.pmtiles');
+      expect(tiles.url, 'file:///maps/trip.pmtiles');
+      expect(tiles.sourceUrl, 'pmtiles://file:///maps/trip.pmtiles');
     });
 
-    test('uses the world map online outside saved trips', () async {
+    test('uses OpenFreeMap online outside saved trips', () async {
       final tiles = await pickTiles(
         center: const LatLng(28.6, 77.2),
         saved: [trip],
-        worldUrl: 'https://maps.example.com/world.pmtiles',
+        onlineUrl: online,
       );
-      expect(
-        tiles,
-        const MapTiles.vector('https://maps.example.com/world.pmtiles'),
-      );
+      expect(tiles, const MapTiles.online(online));
+      expect(tiles.onDevice, isFalse);
+      // The style points straight at the TileJSON.
+      expect(tiles.sourceUrl, online);
     });
 
-    test(
-      'falls back to development tiles only when no world map is set',
-      () async {
-        expect(
-          await pickTiles(
-            center: const LatLng(28.6, 77.2),
-            saved: [],
-            worldUrl: '',
-          ),
-          isA<DevelopmentTiles>(),
-        );
-        // A saved trip still wins where it covers the view.
-        expect(
-          await pickTiles(
-            center: const LatLng(16.8, 78.5),
-            saved: [trip],
-            worldUrl: '',
-          ),
-          isA<VectorTiles>(),
-        );
-      },
-    );
+    test('online tiles are OpenFreeMap unless a build says otherwise', () {
+      expect(const MapTiles.online().url, openFreeMapUrl);
+      expect(mapTilesUrl, openFreeMapUrl);
+    });
 
     test('skips a trip map with nothing at the view, inside its box', () async {
       // The box round a diagonal trip is mostly empty: only the strip along
@@ -73,13 +56,10 @@ void main() {
       final tiles = await pickTiles(
         center: const LatLng(16.8, 78.5),
         saved: [trip],
-        worldUrl: 'https://maps.example.com/world.pmtiles',
+        onlineUrl: online,
         hasDetail: (_, _) async => false,
       );
-      expect(
-        tiles,
-        const MapTiles.vector('https://maps.example.com/world.pmtiles'),
-      );
+      expect(tiles, const MapTiles.online(online));
     });
 
     test('takes the next saved trip that has map at the view', () async {
@@ -87,10 +67,10 @@ void main() {
       final tiles = await pickTiles(
         center: const LatLng(16.8, 78.5),
         saved: [trip, other],
-        worldUrl: 'https://maps.example.com/world.pmtiles',
+        onlineUrl: online,
         hasDetail: (m, _) async => m.id == 'other',
       );
-      expect((tiles as VectorTiles).pmtilesUrl, 'file:///maps/other.pmtiles');
+      expect(tiles.url, 'file:///maps/other.pmtiles');
     });
   });
 
@@ -111,9 +91,9 @@ void main() {
       final style = jsonDecode(
         File('assets/map/style-${look.name}.json').readAsStringSync(),
       ) as Map<String, dynamic>;
-      expect(style['glyphs'], '{{GLYPHS}}');
+      expect(style['glyphs'], '{{GLYPHS}}/{fontstack}/{range}.pbf');
       expect(style['sprite'], '{{SPRITES}}/${look.name}');
-      expect(style['sources']['protomaps']['url'], '{{TILES}}');
+      expect(style['sources']['openmaptiles']['url'], '{{TILES}}');
       final fonts = <String>{};
       void collect(Object? v) {
         if (v is String && v.startsWith('NotoSans')) fonts.add(v);
@@ -135,6 +115,42 @@ void main() {
         File('assets/map/sprites/${look.name}@2x.png').existsSync(),
         isTrue,
       );
+    });
+  }
+
+  for (final look in MapLook.values) {
+    test('the ${look.name} style only uses icons the app ships', () {
+      final style = jsonDecode(
+        File('assets/map/style-${look.name}.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final icons = (jsonDecode(
+        File('assets/map/sprites/${look.name}.json').readAsStringSync(),
+      ) as Map<String, dynamic>).keys.toSet();
+      final big = (jsonDecode(
+        File('assets/map/sprites/${look.name}@2x.json').readAsStringSync(),
+      ) as Map<String, dynamic>).keys.toSet();
+      expect(big, icons);
+
+      final used = <String>{};
+      for (final layer in style['layers'] as List) {
+        final image = (layer['layout'] as Map?)?['icon-image'];
+        if (image is String) used.add(image);
+        // ['match', ['get', 'class'], in, out, in, out, …, fallback]
+        if (image is List && image.first == 'match') {
+          for (var i = 3; i < image.length; i += 2) {
+            used.add(image[i] as String);
+          }
+          used.add(image.last as String);
+        }
+        // Road number shields: one icon per number length.
+        if (image is List && image.first == 'concat') {
+          for (var n = 1; n <= 5; n++) {
+            used.add('generic_shield-${n}char');
+          }
+        }
+      }
+      expect(used, containsAll(['hospital', 'police', 'fuel', 'pharmacy']));
+      expect(icons, containsAll(used));
     });
   }
 }

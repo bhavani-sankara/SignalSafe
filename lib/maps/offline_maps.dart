@@ -1,21 +1,28 @@
 // Offline maps for a trip, anywhere in the world.
 //
-// The whole planet lives on the server as one PMTiles file (Protomaps'
-// OpenStreetMap build, ~120 GB). The phone never downloads all of it. Before a
-// trip it works out which map squares (tiles) sit along the route, asks the
-// server for just those bytes, and packs them into a small PMTiles file of its
-// own. With no signal, the map reads that file instead of the server.
+// Online, the map draws OpenFreeMap's free vector tiles of the whole planet
+// (https://openfreemap.org): no account, no key, no cost. Before a trip, the
+// phone works out which map squares (tiles) sit along the route, downloads
+// just those from OpenFreeMap, and packs them into one small PMTiles file of
+// its own. With no signal, the map reads that file instead.
 //
-// The map widget (lib/maps/app_map.dart) draws these files with MapLibre;
+// OpenFreeMap allows offline downloads like this as long as each one is at
+// most 3,000 tiles and 50 MB, uses at most 4 requests at a time, and names
+// the app in its User-Agent. The limits below keep every download inside
+// those rules.
+//
+// The map widget (lib/maps/app_map.dart) draws these tiles with MapLibre;
 // this file is only about getting the right tiles onto the phone.
-// Setup and hosting: docs/offline-maps.md
+// More: docs/offline-maps.md
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pmtiles/pmtiles.dart';
@@ -23,49 +30,73 @@ import 'package:pmtiles/pmtiles.dart';
 import 'pmtiles_writer.dart';
 import 'tile_math.dart';
 
-/// Must be shown on any map drawn from these tiles (OpenStreetMap's licence).
-const mapAttribution = '© OpenStreetMap contributors · Protomaps';
+/// Must be shown on any map drawn from these tiles (OpenFreeMap's terms and
+/// OpenStreetMap's licence).
+const mapAttribution = 'OpenFreeMap © OpenMapTiles · Data from OpenStreetMap';
 
-/// Where the world map file lives. Set it at build time:
-///
-///     flutter run --dart-define=MAP_TILES_URL=https://maps.example.com/world.pmtiles
-///
-/// Empty means offline maps are switched off.
-const mapTilesUrl = String.fromEnvironment('MAP_TILES_URL');
+/// OpenFreeMap's description of its planet tiles (a TileJSON document).
+const openFreeMapUrl = 'https://tiles.openfreemap.org/planet';
 
-/// Protomaps' basemap stops at zoom 15; 14 is street level and keeps trip
-/// downloads small. The map can still zoom in further by stretching z14.
+/// Where the online tiles come from: OpenFreeMap unless a build says
+/// otherwise, for example a self-hosted copy:
+///
+///     flutter run --dart-define=MAP_TILES_URL=https://maps.example.com/planet
+const mapTilesUrl = String.fromEnvironment(
+  'MAP_TILES_URL',
+  defaultValue: openFreeMapUrl,
+);
+
+/// How the app introduces itself to the tile server. OpenFreeMap asks every
+/// app that downloads tiles for offline use to send its own User-Agent.
+const mapUserAgent =
+    'SignalSafe/1.0 (+https://github.com/bhavani-sankara/SignalSafe)';
+
+/// OpenFreeMap's limits for one offline download.
+const maxTilesPerDownload = 3000;
+const maxBytesPerDownload = 50 * 1024 * 1024;
+const maxParallelRequests = 4;
+
+/// Street level. OpenFreeMap's tiles stop at 14; the map can still zoom in
+/// further by stretching them.
 const defaultMaxZoom = 14;
+
+/// The least detail a trip map is allowed to drop to so a long trip fits in
+/// one download. Below this the streets are gone, so it's not worth saving.
+const minDetailZoom = 12;
 
 /// What a trip download would contain, worked out before downloading.
 class MapPackPlan {
   const MapPackPlan({
     required this.tileIds,
-    required this.bytes,
-    required this.missing,
+    required this.estimatedBytes,
     required this.minZoom,
     required this.maxZoom,
+    required this.fullDetail,
     required this.west,
     required this.south,
     required this.east,
     required this.north,
+    this.sample = const {},
   });
 
-  /// Tiles that exist on the server, sorted.
+  /// Tiles to download, sorted.
   final List<int> tileIds;
 
-  /// Download size in bytes. Slightly more than the saved file, because
-  /// repeated tiles (open sea, empty fields) are only stored once.
-  final int bytes;
-
-  /// Tiles along the route that the server doesn't have (rare: usually the
-  /// edge of the map).
-  final int missing;
+  /// Roughly how much will be downloaded, from a few tiles fetched while
+  /// planning (they are kept, so they aren't downloaded twice).
+  final int estimatedBytes;
   final int minZoom, maxZoom;
+
+  /// False when the trip was too long for street-level detail everywhere
+  /// within one download, so [maxZoom] was lowered to fit.
+  final bool fullDetail;
   final double west, south, east, north;
 
-  /// "38 MB", for the download button.
-  String get sizeLabel => formatBytes(bytes);
+  /// Tiles already fetched while planning: tile id to compressed bytes.
+  final Map<int, List<int>> sample;
+
+  /// "About 38 MB", for the download button.
+  String get sizeLabel => 'About ${formatBytes(estimatedBytes)}';
 }
 
 /// A trip map already on the phone.
@@ -118,64 +149,173 @@ class MapDownloadCancelled implements Exception {
   String toString() => 'Map download cancelled';
 }
 
-typedef OpenArchive = Future<PmTilesArchive> Function(String pathOrUrl);
+/// The trip is too long to save as one offline map within the tile server's
+/// limits, even with less detail.
+class MapTooBig implements Exception {
+  const MapTooBig();
+  @override
+  String toString() => 'Map too big for one download';
+}
+
+/// The tile server couldn't be reached or kept failing.
+class MapServerError implements Exception {
+  const MapServerError(this.message);
+  final String message;
+  @override
+  String toString() => 'Map server error: $message';
+}
+
+typedef OpenArchive = Future<PmTilesArchive> Function(String path);
+
+/// What the tile server says about its tiles (the useful parts of TileJSON).
+class _TileSource {
+  _TileSource(this.template, this.minZoom, this.maxZoom, this.vectorLayers);
+
+  final String template;
+  final int minZoom, maxZoom;
+  final Object? vectorLayers;
+
+  Uri url(int z, int x, int y) => Uri.parse(
+    template
+        .replaceAll('{z}', '$z')
+        .replaceAll('{x}', '$x')
+        .replaceAll('{y}', '$y'),
+  );
+}
 
 class OfflineMaps {
-  OfflineMaps({required this.worldUrl, required this.folder, OpenArchive? open})
-    : _open = open ?? PmTilesArchive.from;
+  OfflineMaps({
+    required this.tilesUrl,
+    required this.folder,
+    http.Client? client,
+    OpenArchive? open,
+    this.retryDelay = const Duration(seconds: 1),
+  }) : _client = client ?? http.Client(),
+       _open = open ?? ((path) => PmTilesArchive.fromFile(File(path)));
 
-  /// The world map: an https URL, or a file path in tests.
-  final String worldUrl;
+  /// The tile server's TileJSON URL (OpenFreeMap's planet by default).
+  final String tilesUrl;
 
   /// The folder trip maps are saved in.
   final Future<Directory> Function() folder;
+
+  /// Wait before retrying a failed tile; doubles each time.
+  final Duration retryDelay;
+
+  final http.Client _client;
   final OpenArchive _open;
-  Future<PmTilesArchive>? _world;
+  Future<_TileSource>? _source;
   final _changes = StreamController<void>.broadcast();
 
   /// Fires after a trip map is saved or deleted, so maps on screen can switch
   /// to (or away from) it straight away.
   Stream<void> get changes => _changes.stream;
 
-  Future<PmTilesArchive> _worldArchive() {
-    return _world ??= _open(worldUrl).catchError((Object e) {
-      _world = null; // try again next time, e.g. once signal is back
-      throw e;
-    });
+  static const _headers = {'User-Agent': mapUserAgent};
+
+  Future<_TileSource> _tileSource() {
+    return _source ??=
+        () async {
+          final res = await _client
+              .get(Uri.parse(tilesUrl), headers: _headers)
+              .timeout(const Duration(seconds: 20));
+          if (res.statusCode != 200) {
+            throw MapServerError('TileJSON ${res.statusCode}');
+          }
+          final j = jsonDecode(res.body) as Map<String, dynamic>;
+          final tiles = (j['tiles'] as List?)?.cast<String>() ?? const [];
+          if (tiles.isEmpty) {
+            throw const MapServerError('TileJSON has no tiles');
+          }
+          return _TileSource(
+            tiles.first,
+            (j['minzoom'] as num?)?.toInt() ?? 0,
+            (j['maxzoom'] as num?)?.toInt() ?? defaultMaxZoom,
+            j['vector_layers'],
+          );
+        }().catchError((Object e) {
+          _source = null; // try again next time, e.g. once signal is back
+          throw e;
+        });
   }
 
-  /// Works out which tiles a trip along [route] needs and how big they are,
-  /// without downloading any tile data (only the small index pages).
+  /// Fetches one tile, gzipped as the saved file stores it. Null when the
+  /// server has no tile there (open sea, the edge of the map).
+  Future<List<int>?> _fetch(_TileSource src, int tileId) async {
+    final t = ZXY.fromTileId(tileId);
+    var wait = retryDelay;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final res = await _client
+            .get(src.url(t.z, t.x, t.y), headers: _headers)
+            .timeout(const Duration(seconds: 30));
+        if (res.statusCode == 200) {
+          final body = res.bodyBytes;
+          if (body.isEmpty) return null;
+          // Already gzipped if the HTTP layer left it so; otherwise pack it.
+          final gz = body.length > 2 && body[0] == 0x1f && body[1] == 0x8b;
+          return gz ? body : gzip.encode(body);
+        }
+        if (res.statusCode == 204 || res.statusCode == 404) return null;
+        if (attempt >= 3 || (res.statusCode < 500 && res.statusCode != 429)) {
+          throw MapServerError('tile ${t.z}/${t.x}/${t.y}: ${res.statusCode}');
+        }
+      } on MapServerError {
+        rethrow;
+      } on Exception catch (e) {
+        if (attempt >= 3) throw MapServerError('$e');
+      }
+      await Future<void>.delayed(wait);
+      wait *= 2;
+    }
+  }
+
+  /// Works out which tiles a trip along [route] needs and roughly how big the
+  /// download is. Keeps under the server's per-download limits by lowering
+  /// the most detailed zoom for long trips; throws [MapTooBig] if even that
+  /// isn't enough.
   Future<MapPackPlan> plan(
     List<LatLng> route, {
     double corridorKm = 5,
     int maxZoom = defaultMaxZoom,
   }) async {
     if (route.isEmpty) throw ArgumentError('route is empty');
-    final world = await _worldArchive();
-    final top = math.min(maxZoom, world.header.maxZoom);
-    final bottom = math.min(world.header.minZoom, top);
-    final ids = corridorTiles(
-      route,
-      corridorKm: corridorKm,
-      minZoom: bottom,
-      maxZoom: top,
-    ).map((t) => ZXY(t.z, t.x, t.y).toTileId()).toList()..sort();
+    final src = await _tileSource();
+    final top = math.min(maxZoom, src.maxZoom);
+    final bottom = math.min(src.minZoom, top);
 
-    final found = <int>[];
-    var bytes = 0;
-    // Look tiles up in batches, in id order, so neighbouring tiles share the
-    // index pages the archive has already fetched.
-    for (var i = 0; i < ids.length; i += 256) {
-      final batch = ids.sublist(i, math.min(i + 256, ids.length));
-      final entries = await Future.wait(batch.map(world.lookup));
-      for (var j = 0; j < batch.length; j++) {
-        final e = entries[j];
-        if (e == null || e.isLeaf) continue;
-        found.add(batch[j]);
-        bytes += e.length;
+    List<int>? ids;
+    var z = top;
+    for (; z >= math.min(minDetailZoom, top); z--) {
+      final found = corridorTiles(
+        route,
+        corridorKm: corridorKm,
+        minZoom: bottom,
+        maxZoom: z,
+      );
+      if (found.length <= maxTilesPerDownload) {
+        ids = found.map((t) => ZXY(t.z, t.x, t.y).toTileId()).toList()..sort();
+        break;
       }
     }
+    if (ids == null) throw const MapTooBig();
+
+    // Fetch a few of the most detailed tiles, spread along the route, to
+    // estimate the size. They're the bulk of any trip map.
+    final deepest = ids.where((id) => ZXY.fromTileId(id).z == z).toList();
+    final pick = <int>{
+      for (var i = 0; i < 6 && deepest.isNotEmpty; i++)
+        deepest[(i * (deepest.length - 1) / 5).round()],
+    };
+    final sample = <int, List<int>>{};
+    var sampled = 0;
+    for (final id in pick) {
+      final bytes = await _fetch(src, id);
+      sampled += bytes?.length ?? 0;
+      if (bytes != null) sample[id] = bytes;
+    }
+    final average = pick.isEmpty ? 0 : sampled / pick.length;
+    final estimate = (average * ids.length).round();
 
     final dLat = corridorKm / 111.32;
     final lats = route.map((p) => p.latitude);
@@ -185,11 +325,12 @@ class OfflineMaps {
         corridorKm /
         (111.32 * math.max(0.01, math.cos(midLat * math.pi / 180)));
     return MapPackPlan(
-      tileIds: found,
-      bytes: bytes,
-      missing: ids.length - found.length,
+      tileIds: ids,
+      estimatedBytes: estimate,
       minZoom: bottom,
-      maxZoom: top,
+      maxZoom: z,
+      fullDetail: z == top,
+      sample: sample,
       west: math.max(-180, lngs.reduce(math.min) - dLng),
       south: math.max(-maxMapLatitude, lats.reduce(math.min) - dLat),
       east: math.min(180, lngs.reduce(math.max) + dLng),
@@ -199,7 +340,8 @@ class OfflineMaps {
 
   /// Downloads the tiles in [plan] into one file on the phone, saved as [id].
   /// Downloading the same [id] again replaces the old map once the new one is
-  /// complete. [onProgress] gets (tiles done, tiles total).
+  /// complete. [onProgress] gets (tiles done, tiles total). Nothing is saved
+  /// if a tile keeps failing, or if the download would pass 50 MB.
   Future<SavedMap> download(
     MapPackPlan plan, {
     required String id,
@@ -208,37 +350,57 @@ class OfflineMaps {
     bool Function()? isCancelled,
     DateTime? now,
   }) async {
+    if (plan.tileIds.length > maxTilesPerDownload) throw const MapTooBig();
     final safeId = _safeId(id);
     final dir = await folder();
-    final world = await _worldArchive();
+    final src = await _tileSource();
     final writer = await PmTilesWriter.create(
       File('${dir.path}/$safeId.scratch'),
     );
     final total = plan.tileIds.length;
     var done = 0;
+    var bytes = 0;
+    var next = 0;
+    var stop = false;
+    Object? failure;
+    // The writer appends to one scratch file, so tiles go in one at a time.
+    var writing = Future<void>.value();
     try {
-      for (var i = 0; i < total; i += 512) {
-        if (isCancelled?.call() ?? false) throw const MapDownloadCancelled();
-        final batch = plan.tileIds.sublist(i, math.min(i + 512, total));
-        await for (final tile in world.tiles(batch)) {
-          try {
-            await writer.add(tile.id, tile.compressedBytes());
-          } on Exception {
-            // A tile that vanished or came back broken: skip it rather than
-            // lose the whole download. The map shows a blank square there.
+      // A few workers share one queue: at most [maxParallelRequests] tiles
+      // are in flight at once, as OpenFreeMap asks.
+      Future<void> worker() async {
+        while (!stop && next < total) {
+          if (isCancelled?.call() ?? false) throw const MapDownloadCancelled();
+          final tileId = plan.tileIds[next++];
+          final tile = plan.sample[tileId] ?? await _fetch(src, tileId);
+          if (stop) return;
+          if (tile != null) {
+            bytes += tile.length;
+            if (bytes > maxBytesPerDownload) throw const MapTooBig();
+            await (writing = writing.then((_) => writer.add(tileId, tile)));
           }
           done++;
+          onProgress?.call(done, total);
         }
-        onProgress?.call(done, total);
       }
+
+      // Wait for every worker to stop before deciding, so none is still
+      // writing when a failed download is cleaned up.
+      await Future.wait([
+        for (var i = 0; i < math.min(maxParallelRequests, total); i++)
+          worker().catchError((Object e) {
+            failure ??= e;
+            stop = true;
+          }),
+      ]);
+      if (failure != null) throw failure!;
       final file = File('${dir.path}/$safeId.pmtiles');
       final savedAt = (now ?? DateTime.now()).toUtc();
-      final raw = world.header.data;
       await writer.finish(
         file,
         PmTilesInfo(
-          tileCompression: raw.getUint8(0x62),
-          tileType: raw.getUint8(0x63),
+          tileCompression: 2, // gzip
+          tileType: 1, // Mapbox vector tiles
           minZoom: plan.minZoom,
           maxZoom: plan.maxZoom,
           west: plan.west,
@@ -251,8 +413,8 @@ class OfflineMaps {
             'attribution': mapAttribution,
             'signalsafe:id': id,
             'signalsafe:savedAt': savedAt.toIso8601String(),
-            'signalsafe:source': worldUrl,
-            ...await _sourceLayers(world),
+            'signalsafe:source': tilesUrl,
+            if (src.vectorLayers != null) 'vector_layers': src.vectorLayers,
           },
         ),
       );
@@ -357,24 +519,8 @@ class OfflineMaps {
 
   Future<void> close() async {
     await _changes.close();
-    final w = _world;
-    _world = null;
-    if (w != null) await (await w).close();
+    _client.close();
   }
-}
-
-/// Keeps the style's layer list, so a renderer can style the trip file the
-/// same way as the world file.
-Future<Map<String, Object?>> _sourceLayers(PmTilesArchive world) async {
-  try {
-    final meta = await world.metadata;
-    if (meta is Map && meta['vector_layers'] != null) {
-      return {'vector_layers': meta['vector_layers']};
-    }
-  } on Exception {
-    // No metadata is fine.
-  }
-  return const {};
 }
 
 String _safeId(String id) {
@@ -392,11 +538,11 @@ String formatBytes(int bytes) {
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
 }
 
-/// Null when no world map URL was set at build time.
+/// Null on the web: trip maps are files on a phone.
 final offlineMapsProvider = Provider<OfflineMaps?>((ref) {
-  if (mapTilesUrl.isEmpty) return null;
+  if (kIsWeb) return null;
   final maps = OfflineMaps(
-    worldUrl: mapTilesUrl,
+    tilesUrl: mapTilesUrl,
     folder: () async {
       final base = await getApplicationSupportDirectory();
       return Directory('${base.path}/maps');
@@ -410,7 +556,7 @@ final offlineMapsProvider = Provider<OfflineMaps?>((ref) {
 /// Always empty on the web, where the map only reads online.
 final savedMapsProvider = FutureProvider<List<SavedMap>>((ref) async {
   final maps = ref.watch(offlineMapsProvider);
-  if (maps == null || kIsWeb) return const [];
+  if (maps == null) return const [];
   final sub = maps.changes.listen((_) => ref.invalidateSelf());
   ref.onDispose(sub.cancel);
   return maps.saved();
