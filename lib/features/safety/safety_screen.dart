@@ -13,6 +13,7 @@ import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/staged_sheet.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
 import '../sos/sos_logic.dart';
@@ -59,14 +60,22 @@ class SafetyScreen extends ConsumerWidget {
                 ),
 
                 // ── Emergency contacts ─────────────────────────────────
+                // Bottom-aligned so "Add" sits on the heading's line, not
+                // above it. With no contacts the empty card already has the
+                // add buttons, so this one stays out of the way.
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     const Expanded(child: SectionHeading('Emergency contacts')),
-                    TextButton.icon(
-                      onPressed: () => _editContact(context, ref, null),
-                      icon: const Icon(PhosphorIconsRegular.plus, size: 16),
-                      label: const Text('Add'),
-                    ),
+                    if (session.contacts.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: TextButton.icon(
+                          onPressed: () => _editContact(context, ref, null),
+                          icon: const Icon(PhosphorIconsRegular.plus, size: 16),
+                          label: const Text('Add'),
+                        ),
+                      ),
                   ],
                 ),
 
@@ -297,97 +306,107 @@ class SafetyScreen extends ConsumerWidget {
     EmergencyContact contact,
   ) async {
     final ctx = context;
-    await showModalBottomSheet<void>(
+    // Same sheet as the rest of the app: opens over the tab bar (so nothing
+    // hides behind it), with the name as the title and the number under it.
+    await showStagedSheet<void>(
       context: context,
-      showDragHandle: true,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(
-                contact.name,
-                style: Theme.of(context).textTheme.titleMedium,
+      title: contact.name,
+      subtitle: contact.phone,
+      builder: (sheetCtx) => ListTileTheme(
+        data: const ListTileThemeData(
+          contentPadding: EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+          minLeadingWidth: 24,
+          horizontalTitleGap: 16,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(PhosphorIconsRegular.phoneCall),
+                title: const Text('Call contact'),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await _callContact(ctx, contact);
+                },
               ),
-            ),
-            ListTile(
-              leading: const Icon(PhosphorIconsRegular.phoneCall),
-              title: const Text('Call contact'),
-              onTap: () async {
-                Navigator.pop(sheetCtx);
-                await _callContact(ctx, contact);
-              },
-            ),
-            ListTile(
-              leading: Icon(
-                contact.preferred
-                    ? PhosphorIconsFill.star
-                    : PhosphorIconsRegular.star,
-              ),
-              title: Text(
-                contact.preferred ? 'Called first' : 'Call this person first',
-              ),
-              onTap: () {
-                ref
-                    .read(sessionProvider.notifier)
-                    .update(
-                      (s) => s.copyWith(
-                        contacts: [
-                          for (final c in s.contacts)
-                            c.id == contact.id
-                                ? c.copyWith(preferred: true)
-                                : c.copyWith(preferred: false),
-                        ],
-                      ),
-                    );
-                Navigator.pop(sheetCtx);
-              },
-            ),
-            ListTile(
-              leading: const Icon(PhosphorIconsRegular.pencilSimple),
-              title: const Text('Edit'),
-              onTap: () {
-                Navigator.pop(sheetCtx);
-                _editContact(ctx, ref, contact);
-              },
-            ),
-            ListTile(
-              leading: const Icon(PhosphorIconsRegular.trash),
-              title: const Text('Remove'),
-              onTap: () async {
-                Navigator.pop(sheetCtx);
-                final confirmed = await showDialog<bool>(
-                  context: ctx,
-                  builder: (d) => AlertDialog(
-                    title: const Text('Remove emergency contact?'),
-                    content: Text('${contact.name} will be removed.'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(d, false),
-                        child: const Text('Keep'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(d, true),
-                        child: const Text('Remove'),
-                      ),
-                    ],
-                  ),
-                );
-                if (confirmed == true) {
+              ListTile(
+                leading: Icon(
+                  contact.preferred
+                      ? PhosphorIconsFill.star
+                      : PhosphorIconsRegular.star,
+                ),
+                title: Text(
+                  contact.preferred ? 'Called first' : 'Call this person first',
+                ),
+                onTap: () {
                   ref
                       .read(sessionProvider.notifier)
                       .update(
                         (s) => s.copyWith(
-                          contacts: s.contacts
-                              .where((c) => c.id != contact.id)
-                              .toList(),
+                          contacts: [
+                            for (final c in s.contacts)
+                              c.id == contact.id
+                                  ? c.copyWith(preferred: true)
+                                  : c.copyWith(preferred: false),
+                          ],
                         ),
                       );
-                }
-              },
-            ),
-          ],
+                  Navigator.pop(sheetCtx);
+                },
+              ),
+              ListTile(
+                leading: const Icon(PhosphorIconsRegular.pencilSimple),
+                title: const Text('Edit'),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _editContact(ctx, ref, contact);
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  PhosphorIconsRegular.trash,
+                  color: Theme.of(sheetCtx).colorScheme.error,
+                ),
+                title: Text(
+                  'Remove',
+                  style: TextStyle(color: Theme.of(sheetCtx).colorScheme.error),
+                ),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  final confirmed = await showDialog<bool>(
+                    context: ctx,
+                    builder: (d) => AlertDialog(
+                      title: const Text('Remove emergency contact?'),
+                      content: Text('${contact.name} will be removed.'),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(d, false),
+                          child: const Text('Keep'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(d, true),
+                          child: const Text('Remove'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true) {
+                    ref
+                        .read(sessionProvider.notifier)
+                        .update(
+                          (s) => s.copyWith(
+                            contacts: s.contacts
+                                .where((c) => c.id != contact.id)
+                                .toList(),
+                          ),
+                        );
+                  }
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -676,6 +695,12 @@ class _HoldSosButtonState extends State<_HoldSosButton>
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
+    // In dark mode the theme's error red is a pale salmon with maroon text,
+    // which made the most important button look washed out. Keep it a
+    // deep, solid red with white text in both themes.
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fill = dark ? sosDarkFill : pal.sos;
+    final fg = dark ? Colors.white : Theme.of(context).colorScheme.onError;
     return Semantics(
       button: true,
       label: 'Emergency SOS',
@@ -688,7 +713,7 @@ class _HoldSosButtonState extends State<_HoldSosButton>
           onPointerUp: (_) => _cancelHold(),
           onPointerCancel: (_) => _cancelHold(),
           child: Material(
-            color: pal.sos,
+            color: fill,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(16),
             ),
@@ -717,16 +742,12 @@ class _HoldSosButtonState extends State<_HoldSosButton>
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      PhosphorIconsFill.siren,
-                      color: Theme.of(context).colorScheme.onError,
-                      size: 20,
-                    ),
+                    Icon(PhosphorIconsFill.siren, color: fg, size: 20),
                     const SizedBox(width: 10),
                     Text(
                       'Hold for SOS',
                       style: TextStyle(
-                        color: Theme.of(context).colorScheme.onError,
+                        color: fg,
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
                       ),
@@ -834,3 +855,7 @@ class _ContactDialogState extends ConsumerState<_ContactDialog> {
     );
   }
 }
+
+/// Fill of the Hold for SOS button in dark mode: white text on it passes
+/// WCAG AA (about 5:1).
+const sosDarkFill = Color(0xFFD32F2F);
