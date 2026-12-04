@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import {
   isPoint,
   nearFirst,
+  wantsJoinedRetry,
+  withJoined,
   placesFromGeoapify,
   placesFromPelias,
   routesFromOrs,
@@ -165,4 +167,30 @@ console.log("straightKm ok");
     "LuLu Capital Mall",
   ]);
   assert.deepEqual(nearFirst([{ lat: 1, lng: 1 }], undefined), [{ lat: 1, lng: 1 }]);
+}
+
+// "sri sailam" → retry as "srisailam" (Rehaan's real search, 2026-12-04).
+{
+  const hyd = { lat: 17.44, lng: 78.35 };
+  const lanka = { id: "g:lk", name: "Poonewa Sri Sailamaya Viharasthanay", lat: 8.5, lng: 80.4 };
+  const town = { id: "g:ss", name: "Srisailam", lat: 16.07, lng: 78.87 };
+  const project = { id: "g:sp", name: "Srisailam Project", lat: 16.09, lng: 78.9 };
+  assert.equal(wantsJoinedRetry("sri sailam", [lanka], hyd), true);
+  assert.equal(wantsJoinedRetry("sri sailam", [], undefined), true);
+  assert.equal(wantsJoinedRetry("srisailam", [], hyd), false); // no space
+  assert.equal(
+    wantsJoinedRetry("inorbit mall", [{ name: "Inorbit Mall", lat: 17.43, lng: 78.38 }], hyd),
+    false,
+  );
+  assert.deepEqual(
+    withJoined([lanka], [town, project], "sri sailam", hyd, 8).map((p) => p.id),
+    ["g:ss", "g:sp", "g:lk"],
+  );
+  // Joined answers that don't hold the query are ignored.
+  assert.deepEqual(
+    withJoined([lanka], [{ id: "g:x", name: "Somewhere Else", lat: 17.4, lng: 78.3 }], "sri sailam", hyd, 8)
+      .map((p) => p.id),
+    ["g:lk"],
+  );
+  console.log("joined retry ok");
 }

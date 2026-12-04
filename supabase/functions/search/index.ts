@@ -33,6 +33,8 @@ import {
   type PlaceHit,
   placesFromGeoapify,
   placesFromPelias,
+  wantsJoinedRetry,
+  withJoined,
 } from "../_shared/shape.ts";
 
 const GEOAPIFY = Deno.env.get("GEOAPIFY_URL") ?? "https://api.geoapify.com";
@@ -147,7 +149,25 @@ Deno.serve(async (req) => {
       const near = ask.lat !== undefined && ask.lng !== undefined
         ? { lat: ask.lat, lng: ask.lng }
         : undefined;
-      const places = nearFirst(await t.time(name, search(ask)), near);
+      let places = await t.time(name, search(ask));
+      // "sri sailam" → also try "srisailam" (see wantsJoinedRetry). One
+      // more call from the same budget, only when the first found nothing
+      // useful; if it fails or the budget's gone, the first answer stands.
+      if (wantsJoinedRetry(ask.q, places, near)) {
+        const spent = await t.time("limits", take(db, [quota]));
+        if (!spent) {
+          try {
+            const joined = await t.time(
+              `${name}-joined`,
+              search({ ...ask, q: ask.q.replace(/\s+/g, "") }),
+            );
+            places = withJoined(places, joined, ask.q, near, ask.limit);
+          } catch (e) {
+            console.error(`${name} retry failed:`, String(e).slice(0, 300));
+          }
+        }
+      }
+      places = nearFirst(places, near);
       return json({ places, source: name }, 200, t.header());
     } catch (e) {
       // Never log the query itself: it can be someone's home address.
