@@ -427,7 +427,9 @@ class SessionSync {
       onServer.add(_digits(c.phone));
     }
     for (final t in local?.trips ?? const <SavedTrip>[]) {
-      if (!isServerId(t.id)) await _trips.save(tripToRow(t, catalog));
+      if (isServerId(t.id)) continue;
+      final row = tripToRow(t, catalog);
+      if (row != null) await _trips.save(row);
     }
 
     final profile = await _profile.mine();
@@ -642,23 +644,15 @@ class SessionSync {
     for (final t in d.added) {
       if (isServerId(t.id)) continue;
       _run(() async {
-        final saved = await _trips.save(tripToRow(t, await _catalog()));
+        final row = tripToRow(t, await _catalog());
+        if (row == null) return;
+        final saved = await _trips.save(row);
         _serverIds[t.id] = saved.id!;
         _apply(
           (s) => s.copyWith(
             trips: [
               for (final x in s.trips)
-                x.id == t.id
-                    ? SavedTrip(
-                        id: saved.id!,
-                        name: x.name,
-                        routeId: x.routeId,
-                        originId: x.originId,
-                        destinationId: x.destinationId,
-                        offlinePrepared: x.offlinePrepared,
-                        kind: x.kind,
-                      )
-                    : x,
+                x.id == t.id ? x.copyWith(id: saved.id!) : x,
             ],
           ),
         );

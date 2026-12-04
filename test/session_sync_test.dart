@@ -315,7 +315,7 @@ void main() {
           kind: 'saved',
         ),
         catalog,
-      ).copyWithId(_uuid()),
+      )!.copyWithId(_uuid()),
     );
     await signIn();
 
@@ -375,8 +375,10 @@ void main() {
     expect(
       log,
       contains(
-        'trip.save Gachibowli to Srisailam '
-        '{originId: gachibowli, destinationId: srisailam}',
+        startsWith(
+          'trip.save Gachibowli to Srisailam '
+          '{originId: gachibowli, destinationId: srisailam, origin: {id: gachibowli',
+        ),
       ),
     );
     final id = session().trips.single.id;

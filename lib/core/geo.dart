@@ -96,3 +96,33 @@ String nearLabel(List<Place> places, LatLng p) {
       .trim();
   return 'Near $name';
 }
+
+/// [points] with neighbours closer than about [total length / maxPoints]
+/// dropped (never under [minGapMeters]), keeping the first and last point.
+/// Spacing stays roughly even, so anything that maps "share of the points"
+/// to "share of the distance" still lines up.
+List<LatLng> thinLine(
+  List<LatLng> points, {
+  int maxPoints = 1000,
+  double minGapMeters = 15,
+}) {
+  if (points.length <= 2) return List.of(points);
+  var total = 0.0;
+  for (var i = 1; i < points.length; i++) {
+    total += distance(points[i - 1], points[i]);
+  }
+  final gap = total / maxPoints < minGapMeters
+      ? minGapMeters
+      : total / maxPoints;
+  final out = <LatLng>[points.first];
+  var since = 0.0;
+  for (var i = 1; i < points.length - 1; i++) {
+    since += distance(points[i - 1], points[i]);
+    if (since >= gap) {
+      out.add(points[i]);
+      since = 0;
+    }
+  }
+  out.add(points.last);
+  return out;
+}

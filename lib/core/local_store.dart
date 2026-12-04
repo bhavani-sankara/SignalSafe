@@ -175,6 +175,9 @@ Map<String, dynamic> tripToJson(SavedTrip t) => {
   'destinationId': t.destinationId,
   'offlinePrepared': t.offlinePrepared,
   'kind': t.kind,
+  'origin': ?t.origin?.toJson(),
+  'destination': ?t.destination?.toJson(),
+  'route': ?t.route?.toJson(),
 };
 
 SavedTrip tripFromJson(Map<String, dynamic> j) => SavedTrip(
@@ -185,7 +188,33 @@ SavedTrip tripFromJson(Map<String, dynamic> j) => SavedTrip(
   destinationId: j['destinationId'] as String,
   offlinePrepared: j['offlinePrepared'] as bool? ?? false,
   kind: j['kind'] as String? ?? 'saved',
+  origin: _placeOrNull(j['origin']),
+  destination: _placeOrNull(j['destination']),
+  route: routeSnapshotOrNull(j['route']),
 );
+
+Place? _placeOrNull(Object? j) {
+  if (j is! Map) return null;
+  try {
+    return Place.fromJson(j.cast<String, dynamic>());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// A route copy from storage or the account, or null if it's missing or
+/// from a shape this version can't read.
+JourneyRoute? routeSnapshotOrNull(Object? j) {
+  if (j is! Map) return null;
+  try {
+    return JourneyRoute.fromJson(j.cast<String, dynamic>());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// [place] as stored with a trip, for the account copy.
+Place? tripPlaceFromJson(Object? j) => _placeOrNull(j);
 
 /// Overridden in `main()` with the phone's real storage. Tests get an empty
 /// in-memory one unless they override it.

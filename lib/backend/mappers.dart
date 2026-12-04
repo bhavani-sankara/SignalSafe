@@ -6,6 +6,7 @@
 
 import 'package:latlong2/latlong.dart';
 
+import '../core/local_store.dart' show routeSnapshotOrNull, tripPlaceFromJson;
 import '../core/models.dart';
 import 'rows.dart';
 
@@ -37,11 +38,19 @@ ContactRow contactToRow(EmergencyContact c) => ContactRow(
 // ── Trips ───────────────────────────────────────────────────────────────────
 
 /// The app's trips point at places by id ('gachibowli'), but the database
-/// stores names and coordinates so trips survive catalog changes. The ids
-/// ride along in route_snapshot so we can map them back exactly.
-TripRow tripToRow(SavedTrip t, Catalog catalog) {
-  final from = catalog.place(t.originId);
-  final to = catalog.place(t.destinationId);
+/// stores names and coordinates so trips survive catalog changes. The ids,
+/// the trip's own copies of both places and its route ride along in
+/// route_snapshot, so a trip shows the route that was saved, not whatever
+/// was searched last. The route's line is stored as GeoJSON-style
+/// `[[lng, lat], …]` under `line`, which the push alerts read too.
+///
+/// Null for a trip from an older version whose places are gone (it pointed
+/// at a search result and kept no copy): there's nothing true to save.
+TripRow? tripToRow(SavedTrip t, Catalog catalog) {
+  final from = t.originIn(catalog);
+  final to = t.destinationIn(catalog);
+  if (from == null || to == null) return null;
+  final route = t.routeIn(catalog);
   return TripRow(
     id: isServerId(t.id) ? t.id : null,
     name: t.name,
@@ -51,44 +60,84 @@ TripRow tripToRow(SavedTrip t, Catalog catalog) {
     destinationName: to.name,
     destination: to.point,
     routeId: t.routeId,
-    routeSnapshot: {'originId': t.originId, 'destinationId': t.destinationId},
+    routeSnapshot: {
+      'originId': t.originId,
+      'destinationId': t.destinationId,
+      'origin': from.toJson(),
+      'destination': to.toJson(),
+      if (route != null) ...{
+        'route': route.toJson()..remove('points'),
+        'line': [
+          for (final p in route.points) [p.longitude, p.latitude],
+        ],
+      },
+    },
     offlinePrepared: t.offlinePrepared,
   );
 }
 
-/// Null when the trip's places aren't in this version of the catalog.
+/// The trip in [row]. Its places come from the snapshot when it has them,
+/// else from the catalog, else from the row's own names and coordinates.
 SavedTrip? tripFromRow(TripRow row, Catalog catalog) {
-  String? placeId(String key, String name, LatLng point) {
-    final saved = row.routeSnapshot?[key];
-    if (saved is String && catalog.places.any((p) => p.id == saved)) {
-      return saved;
+  final snap = row.routeSnapshot ?? const <String, dynamic>{};
+
+  Place resolve(String key, String name, LatLng point, String side) {
+    final own = tripPlaceFromJson(snap[key.replaceAll('Id', '')]);
+    if (own != null) return own;
+    final saved = snap[key];
+    if (saved is String) {
+      final p = catalog.placeOrNull(saved);
+      if (p != null) return p;
     }
     // Older rows without the snapshot: match by name, then by position.
     for (final p in catalog.places) {
-      if (p.name == name) return p.id;
+      if (p.name == name) return p;
     }
     const near = Distance();
     for (final p in catalog.places) {
-      if (near(p.point, point) < 200) return p.id;
+      if (near(p.point, point) < 200) return p;
     }
-    return null;
+    return Place(
+      id: saved is String ? saved : 'trip:${row.id}:$side',
+      name: name,
+      category: 'place',
+      point: point,
+      subtitle: '',
+    );
   }
 
-  final origin = placeId('originId', row.originName, row.origin);
-  final destination = placeId(
+  final origin = resolve('originId', row.originName, row.origin, 'from');
+  final destination = resolve(
     'destinationId',
     row.destinationName,
     row.destination,
+    'to',
   );
-  if (origin == null || destination == null) return null;
+
+  JourneyRoute? route;
+  final r = snap['route'];
+  final line = snap['line'];
+  if (r is Map && line is List) {
+    route = routeSnapshotOrNull({
+      ...r.cast<String, dynamic>(),
+      'points': [
+        for (final p in line)
+          if (p is List && p.length >= 2) [p[1], p[0]],
+      ],
+    });
+  }
+
   return SavedTrip(
     id: row.id!,
     name: row.name,
-    routeId: row.routeId ?? catalog.routes.first.id,
-    originId: origin,
-    destinationId: destination,
+    routeId: route?.id ?? row.routeId ?? catalog.routes.first.id,
+    originId: origin.id,
+    destinationId: destination.id,
     offlinePrepared: row.offlinePrepared,
     kind: row.kind,
+    origin: origin,
+    destination: destination,
+    route: route,
   );
 }
 
@@ -181,17 +230,18 @@ SignalReport reportFromJson(Map<String, dynamic> j) => SignalReport(
 
 // ── Saved places ────────────────────────────────────────────────────────────
 //
-// The app's screens still pick places from the catalog by id, so a saved
-// place from the database is matched to the nearest catalog place. When
-// search returns real places, this matching goes away.
+// The screens show saved places as chips ({'id', 'label'}) that point at a
+// place by id. A place you found by searching isn't in the bundled catalog,
+// so the chip also carries its own name and coordinates ('name', 'lat',
+// 'lng') and the catalog adds it back (Catalog.withSavedPlaces).
 
 const _distance = Distance();
 
-/// The chip the screens show ({'id', 'label'}), or null when no catalog
-/// place is within 2 km.
+/// The chip for [row]: the catalog place at the same spot if there is one
+/// (within 150 m), else the saved place itself.
 Map<String, String>? savedPlaceFromRow(SavedPlaceRow row, Catalog catalog) {
   Place? best;
-  var bestM = 2000.0;
+  var bestM = 150.0;
   for (final p in catalog.places) {
     final m = _distance(p.point, row.point);
     if (m <= bestM) {
@@ -199,19 +249,28 @@ Map<String, String>? savedPlaceFromRow(SavedPlaceRow row, Catalog catalog) {
       best = p;
     }
   }
-  if (best == null) return null;
+  final name = best?.name ?? row.name;
   final label = switch (row.listType) {
-    'home' => 'Home · ${row.customName ?? best.name}',
-    'work' => 'Work · ${row.customName ?? best.name}',
-    _ => row.customName ?? best.name,
+    'home' => 'Home · ${row.customName ?? name}',
+    'work' => 'Work · ${row.customName ?? name}',
+    _ => row.customName ?? name,
   };
-  return {'id': best.id, 'label': label};
+  if (best != null) return {'id': best.id, 'label': label};
+  return {
+    'id': 'saved:${row.id ?? '${row.point.latitude},${row.point.longitude}'}',
+    'label': label,
+    'name': row.name,
+    'lat': '${row.point.latitude}',
+    'lng': '${row.point.longitude}',
+  };
 }
 
 /// The other way: a chip from the screens → a row to save. "Home · …" and
 /// "Work · …" become Home and Work; anything else is a favourite.
 SavedPlaceRow? savedPlaceToRow(Map<String, String> chip, Catalog catalog) {
-  final place = catalog.places.where((p) => p.id == chip['id']).firstOrNull;
+  final place =
+      catalog.places.where((p) => p.id == chip['id']).firstOrNull ??
+      savedChipPlace(chip);
   if (place == null) return null;
   final label = chip['label'] ?? place.name;
   final type = label.startsWith('Home')

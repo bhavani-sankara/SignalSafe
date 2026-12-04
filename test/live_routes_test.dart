@@ -196,7 +196,7 @@ void main() {
 
       final s = container.read(sessionProvider)!;
       expect(s.destination.name, 'Mallela Theertham');
-      expect(s.catalog.routes.single.id, 'live-0');
+      expect(s.catalog.routes.single.id, startsWith('live-'));
       expect(s.route.name, 'Via NH765');
       expect(s.route.distanceKm, 152.4);
       expect(s.recents.first, 'Mallela Theertham');
