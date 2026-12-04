@@ -47,5 +47,8 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
+# Supabase CLI working files (project ref, CLI version)
+supabase/.temp/
+
 # Map style generator
 tool/map-style/node_modules/
