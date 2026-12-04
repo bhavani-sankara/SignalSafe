@@ -8,6 +8,7 @@ import 'package:signalsafe/features/assistant/assistant_screen.dart';
 import 'package:signalsafe/features/map/map_screen.dart';
 import 'package:signalsafe/maps/app_map.dart';
 import 'package:signalsafe/theme/app_theme.dart';
+import 'package:signalsafe/widgets/pills.dart';
 import 'package:signalsafe/widgets/spring_sheet.dart';
 
 Future<ProviderContainer> _pumpMap(
@@ -244,6 +245,30 @@ void main() {
       find.byKey(ValueKey('picked-${pharmacy.latitude},${pharmacy.longitude}')),
       findsOneWidget,
     );
+
+    // Google-style actions, no photos/ratings/directory.
+    for (final pill in ['Directions', 'Start', 'Share']) {
+      expect(find.text(pill), findsOneWidget, reason: pill);
+    }
+    // The row scrolls sideways, like Google's.
+    await tester.dragUntilVisible(
+      find.text('Save'),
+      find.byType(PillRow),
+      const Offset(-120, 0),
+    );
+    expect(find.text('Save'), findsOneWidget);
+    tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(PillRow),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position
+        .jumpTo(0);
+    await tester.pump();
+    // One spot's signal isn't shown: what matters is along the route.
+    expect(find.textContaining('signal here'), findsNothing);
 
     // Directions (offline here) plans the trip to it.
     await tester.tap(find.text('Directions'));

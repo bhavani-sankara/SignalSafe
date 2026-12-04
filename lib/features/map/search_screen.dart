@@ -148,42 +148,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// "Add place" in Trips: keeps [place] as a saved place (with its own
   /// name and spot, so it's still there after a restart) and goes back.
   Future<void> _save(Place place) async {
-    if (!await requireAccount(
-          context,
-          ref,
-          'Sign in to save places. They\'re backed up to your account.',
-        ) ||
-        !mounted) {
-      return;
-    }
-    var already = false;
-    ref.read(sessionProvider.notifier).update((s) {
-      final have = s.catalog.savedPlaces;
-      already = have.any((c) => c['id'] == place.id);
-      if (already) return s;
-      return s.copyWith(
-        catalog: s.catalog.withLive(place: place).withSavedPlaces([
-          ...have,
-          {
-            'id': place.id,
-            'label': place.name.split(',').first,
-            'name': place.name,
-            'lat': '${place.point.latitude}',
-            'lng': '${place.point.longitude}',
-          },
-        ]),
-      );
-    });
+    final already = await savePlace(context, ref, place);
+    if (already == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     context.pop();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          already
-              ? '${place.name.split(',').first} is already saved'
-              : 'Saved ${place.name.split(',').first}',
-        ),
-      ),
+      SnackBar(content: Text(savedPlaceText(place, already))),
     );
   }
 
@@ -631,6 +601,49 @@ class _SearchCredit extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Keeps [place] as a saved place (with its own name and spot, so it's still
+/// there after a restart). Needs an account. Returns whether it was already
+/// saved, or null when the person didn't sign in.
+Future<bool?> savePlace(
+  BuildContext context,
+  WidgetRef ref,
+  Place place,
+) async {
+  if (!await requireAccount(
+        context,
+        ref,
+        'Sign in to save places. They\'re backed up to your account.',
+      ) ||
+      !context.mounted) {
+    return null;
+  }
+  var already = false;
+  ref.read(sessionProvider.notifier).update((s) {
+    final have = s.catalog.savedPlaces;
+    already = have.any((c) => c['id'] == place.id);
+    if (already) return s;
+    return s.copyWith(
+      catalog: s.catalog.withLive(place: place).withSavedPlaces([
+        ...have,
+        {
+          'id': place.id,
+          'label': place.name.split(',').first,
+          'name': place.name,
+          'lat': '${place.point.latitude}',
+          'lng': '${place.point.longitude}',
+        },
+      ]),
+    );
+  });
+  return already;
+}
+
+/// "Saved Apollo Pharmacy" / "Apollo Pharmacy is already saved".
+String savedPlaceText(Place place, bool already) {
+  final name = place.name.split(',').first;
+  return already ? '$name is already saved' : 'Saved $name';
 }
 
 /// Routes start from "Your location" unless another start was picked.

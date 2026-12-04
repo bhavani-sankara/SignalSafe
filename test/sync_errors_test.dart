@@ -38,8 +38,19 @@ void main() {
 
   test('a clear refusal is permanent', () {
     for (final code in [
-      '23514', '23503', '23502', '22P02', '42501', '42703', 'P0001',
-      'PGRST116', 'PGRST204', '400', '403', '404', '409',
+      '23514',
+      '23503',
+      '23502',
+      '22P02',
+      '42501',
+      '42703',
+      'P0001',
+      'PGRST116',
+      'PGRST204',
+      '400',
+      '403',
+      '404',
+      '409',
     ]) {
       expect(classifySyncError(pg(code)), SyncFailure.permanent, reason: code);
     }

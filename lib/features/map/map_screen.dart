@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/places_and_routes.dart' show placesAndRoutesProvider;
@@ -25,6 +26,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/location_sheet.dart';
 import '../../widgets/map_motion.dart';
+import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
 import '../../widgets/staged_sheet.dart';
@@ -34,7 +36,8 @@ import 'live_routes.dart' show LiveCatalog, planLiveTrip;
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 import 'offline_map_sheet.dart';
-import 'search_screen.dart' show ensureRouteStart, routeFailureText;
+import 'search_screen.dart'
+    show ensureRouteStart, routeFailureText, savePlace, savedPlaceText;
 
 /// Explore = looking around (search pill + chips + "around you" sheet).
 /// Directions = a route between two places is on screen.
@@ -1139,7 +1142,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final km = distance(session.here, place.point) / 1000;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final inCatalog = session.catalog.places.any((p) => p.id == place.id);
-    var planning = false;
+    String? busy; // 'directions' or 'start' while routes load
     return showStagedSheet<void>(
       context: context,
       title: place.name,
@@ -1180,74 +1183,106 @@ class _MapScreenState extends ConsumerState<MapScreen>
             // No "signal here" line: one spot's signal doesn't help you
             // decide anything. Signal along the way shows once you tap
             // Directions, where it matters.
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  if (!inCatalog)
-                    StatefulBuilder(
-                      builder: (context, setButton) => FilledButton.icon(
-                        onPressed: planning
-                            ? null
-                            : () async {
-                                setButton(() => planning = true);
-                                final ok = await _directionsTo(
-                                  sheetContext,
-                                  place,
-                                );
-                                if (!sheetContext.mounted) return;
-                                if (ok) {
-                                  Navigator.of(sheetContext).pop();
-                                } else {
-                                  setButton(() => planning = false);
-                                }
-                              },
-                        icon: planning
-                            ? const SizedBox.square(
-                                dimension: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(
-                                PhosphorIconsFill.arrowBendUpRight,
-                                size: 18,
-                              ),
-                        label: Text(planning ? 'Finding routes' : 'Directions'),
-                      ),
-                    )
-                  else
-                    FilledButton.icon(
-                      onPressed: () {
-                        Navigator.of(sheetContext).pop();
-                        ref.read(sessionProvider.notifier).update((s) {
-                          final recent = [
-                            place.name,
-                            ...s.recents.where((r) => r != place.name),
-                          ].take(8).toList();
-                          return s.copyWith(
-                            destinationId: place.id,
-                            recents: recent,
-                          );
-                        });
-                        _enterDirections(ref.read(sessionProvider)!);
-                      },
-                      icon: const Icon(
-                        PhosphorIconsFill.arrowBendUpRight,
-                        size: 18,
-                      ),
-                      label: const Text('Directions'),
+            const SizedBox(height: 14),
+            // Like Google Maps' place sheet: Directions, Start, Share, Save.
+            StatefulBuilder(
+              builder: (context, setPills) {
+                Future<void> go({required bool start}) async {
+                  if (busy != null) return;
+                  setPills(() => busy = start ? 'start' : 'directions');
+                  final ok = await _directionsTo(
+                    sheetContext,
+                    place,
+                    inCatalog: inCatalog,
+                  );
+                  if (!sheetContext.mounted) return;
+                  if (!ok) {
+                    setPills(() => busy = null);
+                    return;
+                  }
+                  Navigator.of(sheetContext).pop();
+                  if (start && context.mounted) {
+                    _start(context, ref.read(sessionProvider)!);
+                  }
+                }
+
+                return PillRow(
+                  children: [
+                    ActionPill(
+                      icon: PhosphorIconsFill.arrowBendUpRight,
+                      label: busy == 'directions'
+                          ? 'Finding routes…'
+                          : 'Directions',
+                      tone: PillTone.filled,
+                      onTap: () => go(start: false),
                     ),
-                ],
-              ),
+                    ActionPill(
+                      icon: PhosphorIconsRegular.navigationArrow,
+                      label: busy == 'start' ? 'Finding routes…' : 'Start',
+                      onTap: () => go(start: true),
+                    ),
+                    ActionPill(
+                      icon: PhosphorIconsRegular.shareNetwork,
+                      label: 'Share',
+                      onTap: () => _sharePlace(sheetContext, place),
+                    ),
+                    ActionPill(
+                      icon: PhosphorIconsRegular.bookmarkSimple,
+                      label: 'Save',
+                      onTap: () async {
+                        final already = await savePlace(
+                          sheetContext,
+                          ref,
+                          place,
+                        );
+                        if (already == null || !sheetContext.mounted) return;
+                        ScaffoldMessenger.of(sheetContext).showSnackBar(
+                          SnackBar(
+                            content: Text(savedPlaceText(place, already)),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),
       ),
     );
+  }
+
+  /// Opens the phone's share sheet with the place's name and a map link
+  /// anyone can open, whatever maps app they use.
+  Future<void> _sharePlace(BuildContext context, Place place) async {
+    final p = place.point;
+    final at =
+        '${p.latitude.toStringAsFixed(6)},${p.longitude.toStringAsFixed(6)}';
+    final text = [
+      place.name,
+      if (place.subtitle.isNotEmpty) place.subtitle,
+      'https://www.google.com/maps/search/?api=1&query=$at',
+    ].join('\n');
+    final box = context.findRenderObject() as RenderBox?;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: text,
+          subject: place.name,
+          sharePositionOrigin: box == null
+              ? null
+              : box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
+    } on Object {
+      // No share sheet (some desktop browsers): copy it instead.
+      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Link copied')));
+      }
+    }
   }
 
   String _categoryWord(String c) => switch (c) {
@@ -1405,8 +1440,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// Directions to a place picked on the map. Online, real routes are fetched
   /// first, exactly like picking it in search. False (with a note on screen)
   /// when that didn't work, so the sheet stays open.
-  Future<bool> _directionsTo(BuildContext context, Place place) async {
-    final online = ref.read(placesAndRoutesProvider) != null;
+  Future<bool> _directionsTo(
+    BuildContext context,
+    Place place, {
+    bool inCatalog = false,
+  }) async {
+    // A place the app already knows (a help point, your destination) has
+    // its routes: just switch to it.
+    final online = !inCatalog && ref.read(placesAndRoutesProvider) != null;
     if (online && !await ensureRouteStart(context, ref)) return false;
     if (online) {
       try {
@@ -1427,7 +1468,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ...s.recents.where((r) => r != place.name),
       ].take(8).toList();
       return s.copyWith(
-        catalog: s.catalog.withLive(place: place),
+        catalog: inCatalog ? s.catalog : s.catalog.withLive(place: place),
         destinationId: place.id,
         recents: recent,
       );
