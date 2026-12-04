@@ -233,7 +233,8 @@ class PlacesAndRoutes {
     // 0.001° is about 100 m: GPS wobble at the start still finds the route.
     String r(LatLng p) =>
         '${p.latitude.toStringAsFixed(3)},${p.longitude.toStringAsFixed(3)}';
-    return '${r(from)}>${r(to)}|${bike ? 'bike' : 'car'}|${alts ? 'alt' : 'one'}';
+    // v2: drive times became realistic (2026-12-04); don't reuse old ones.
+    return '${r(from)}>${r(to)}|${bike ? 'bike' : 'car'}|${alts ? 'alt' : 'one'}|v2';
   }
 
   /// Suggestions already in memory for exactly this search, or null. Lets

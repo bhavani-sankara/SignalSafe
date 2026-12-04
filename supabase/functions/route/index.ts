@@ -108,7 +108,10 @@ Deno.serve(async (req) => {
     }
     const routes = await t.time(
       "shape",
-      async () => routesFromOrs(await res.json()),
+      async () =>
+        routesFromOrs(await res.json(), 400, {
+          driving: profile === "driving-car",
+        }),
     );
     return json({ routes }, 200, {
       "Cache-Control": "private, max-age=600",
