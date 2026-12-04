@@ -298,6 +298,15 @@ final sessionProvider = NotifierProvider<SessionController, Session?>(
   SessionController.new,
 );
 
+/// Where the person really is, for "x km from you" and for ranking search
+/// results. Online that's the phone's GPS [fix], or null before there is
+/// one: [Session.here] then still holds the bundled catalog's demo spot
+/// (Gachibowli), which is nowhere near most people, so distances from it
+/// would be made up. Demo mode keeps the demo spot, since its whole world is
+/// built around it.
+LatLng? whereYouAre(Session s, {required bool online, required LatLng? fix}) =>
+    online ? fix : s.here;
+
 extension GpsCatalog on Catalog {
   /// The catalog with the phone at [fix]. The start-of-trip place (category
   /// "origin") becomes "Your location" at that point, so every route

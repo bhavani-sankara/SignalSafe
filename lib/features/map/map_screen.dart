@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart' hide Path;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../backend/backend.dart' show backendEnabledProvider;
+import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
 import '../../core/location.dart';
 import '../../core/models.dart';
@@ -31,6 +32,7 @@ import '../auth/require_account.dart';
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 import 'offline_map_sheet.dart';
+import 'search_screen.dart' show searchAreaProvider;
 
 /// Explore = looking around (search pill + chips + "around you" sheet).
 /// Directions = a route between two places is on screen.
@@ -815,6 +817,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     Session session,
     String mode,
   ) async {
+    // Before there's a GPS fix, search ranks results around what's on
+    // screen rather than nowhere in particular.
+    ref.read(searchAreaProvider.notifier).set(_map.center);
     final picked = await context.push<String>('/search?mode=$mode');
     if (!mounted || picked == null) return;
     final s = ref.read(sessionProvider);
@@ -1100,7 +1105,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _placeSheet(BuildContext context, Place place) {
     final pal = context.palette;
     final session = ref.read(sessionProvider)!;
-    final km = distance(session.here, place.point) / 1000;
+    final you = whereYouAre(
+      session,
+      online: ref.read(backendEnabledProvider),
+      fix: ref.read(userLocationProvider).fix,
+    );
+    final api = ref.read(placesAndRoutesProvider);
+    // The real drive, same ask as Directions makes from here, so tapping
+    // Directions next reuses this answer instead of a second call.
+    final drive = (api == null || you == null)
+        ? null
+        : api
+              .route(you, place.point)
+              .timeout(const Duration(seconds: 20))
+              .then((r) => r.isEmpty ? null : r.first)
+              .catchError((Object _) => null);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final op = session.preferredOperator;
     final level = ref.read(signalProvider)?.levelAt(place.point, op) ?? 'none';
@@ -1128,10 +1147,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: MetaLine([
-                _categoryWord(place.category),
-                '${km.toStringAsFixed(km < 10 ? 1 : 0)} km from you',
-              ]),
+              child: _DriveLine(
+                category: _categoryWord(place.category),
+                you: you,
+                place: place.point,
+                drive: drive,
+              ),
             ),
             const SizedBox(height: 10),
             Padding(
@@ -1535,4 +1556,44 @@ class _HeadingConePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_HeadingConePainter old) => old.color != color;
+}
+
+/// "Hospital · 12 km by road · 25 min drive" under a place's name. Shows the
+/// straight-line distance while the road route loads (or if it can't be
+/// had), and nothing at all about distance before we know where you are.
+class _DriveLine extends StatelessWidget {
+  const _DriveLine({
+    required this.category,
+    required this.you,
+    required this.place,
+    required this.drive,
+  });
+
+  final String category;
+  final LatLng? you;
+  final LatLng place;
+  final Future<PlannedRoute?>? drive;
+
+  static String _km(double km) => '${km.toStringAsFixed(km < 10 ? 1 : 0)} km';
+
+  @override
+  Widget build(BuildContext context) {
+    final from = you;
+    if (from == null) return MetaLine([category]);
+    final straight = distance(from, place) / 1000;
+    return FutureBuilder<PlannedRoute?>(
+      future: drive,
+      builder: (context, snap) {
+        final r = snap.data;
+        return MetaLine([
+          category,
+          if (r != null) ...[
+            '${_km(r.distanceKm)} by road',
+            '${formatDuration(r.durationMin)} drive',
+          ] else
+            '${_km(straight)} away',
+        ]);
+      },
+    );
+  }
 }
