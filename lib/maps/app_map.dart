@@ -80,6 +80,41 @@ class MapMarker {
   final Alignment alignment;
 }
 
+/// A named thing the map itself draws: a shop, hospital or bus stop icon,
+/// or a town or neighbourhood name. Comes from the map tiles, not the app.
+@immutable
+class MapFeature {
+  const MapFeature({
+    required this.name,
+    required this.kind,
+    required this.point,
+    required this.isPlaceName,
+  });
+
+  final String name;
+
+  /// The OpenMapTiles class: `hospital`, `fuel`, `cafe`… for a point of
+  /// interest; `city`, `town`, `suburb`… for a place name.
+  final String kind;
+
+  /// Where the map draws it (the icon, or the middle of the name).
+  final LatLng point;
+
+  /// A town, village or neighbourhood name rather than a single place.
+  final bool isPlaceName;
+}
+
+/// Style layers (see tool/map-style) whose labels open something on a tap.
+const _poiLayers = ['poi', 'airport-label'];
+const _placeLayers = [
+  'place-neighbourhood',
+  'place-village',
+  'place-town',
+  'place-city',
+  'place-state',
+  'place-country',
+];
+
 /// MapLibre counts zoom on 512-pixel tiles, so its zoom 12 shows what
 /// Google Maps and OpenStreetMap call zoom 13. The app speaks the usual
 /// (256-pixel) zoom everywhere; only the MapLibre calls convert.
@@ -164,6 +199,27 @@ class AppMapController {
 
   /// Where [point] is on screen, or null before the map is on screen.
   Offset? toScreen(LatLng point) => _camera?.toScreen([point]).first;
+
+  /// The closest town or neighbourhood name the map shows around [point],
+  /// such as "Gachibowli", within [radius] logical pixels. Read from the
+  /// tiles on screen, so it works offline and costs no lookup. Null when
+  /// no name is drawn nearby.
+  Future<String?> placeNameNear(LatLng point, {double radius = 260}) async {
+    final c = _camera;
+    if (c == null) return null;
+    final at = c.toScreen([point]).first;
+    final hits = await c.features(
+      Rect.fromCircle(center: at, radius: radius),
+      _placeLayers.take(4).toList(),
+    );
+    if (hits.isEmpty) return null;
+    final near = c.toScreen([for (final h in hits) h.point]);
+    var best = 0;
+    for (var i = 1; i < hits.length; i++) {
+      if ((near[i] - at).distance < (near[best] - at).distance) best = i;
+    }
+    return hits[best].name;
+  }
 }
 
 /// The map. See the top of this file.
@@ -181,6 +237,7 @@ class AppMap extends ConsumerStatefulWidget {
     this.onTap,
     this.onLongPress,
     this.onLineTap,
+    this.onFeatureTap,
     this.onUserMove,
     this.onReady,
     this.interactive = true,
@@ -203,6 +260,10 @@ class AppMap extends ConsumerStatefulWidget {
   /// A tap within reach of a line with a [MapLine.tapValue].
   final void Function(String value)? onLineTap;
 
+  /// A tap on a place the map draws: a shop or hospital icon, a town name.
+  /// Wins over [onLineTap] and [onTap].
+  final void Function(MapFeature feature)? onFeatureTap;
+
   /// The user started dragging, pinching or flinging the map.
   final VoidCallback? onUserMove;
 
@@ -219,6 +280,9 @@ class AppMap extends ConsumerStatefulWidget {
   /// is no map engine in the test environment. Pins still lay out at their
   /// spots, so tests can find and tap them.
   static bool debugUseStandIn = false;
+
+  /// Places the stand-in map "draws", so tests can tap them.
+  static List<MapFeature> debugStandInFeatures = const [];
 
   @override
   ConsumerState<AppMap> createState() => _AppMapState();
@@ -295,7 +359,28 @@ class _AppMapState extends ConsumerState<AppMap> {
     }
   }
 
-  void _handleTap(LatLng point, Offset screen) {
+  /// Bumped on every tap, so a slow feature lookup can't answer an old one.
+  int _tapRun = 0;
+
+  Future<void> _handleTap(LatLng point, Offset screen) async {
+    final run = ++_tapRun;
+    final onFeatureTap = widget.onFeatureTap;
+    final camera = widget.controller._camera;
+    if (onFeatureTap != null && camera != null) {
+      // A finger is wide: look in a small box, and take the label nearest
+      // the touch.
+      final hits = await camera.features(
+        Rect.fromCircle(center: screen, radius: 14),
+        [..._poiLayers, ..._placeLayers],
+      );
+      if (!mounted || run != _tapRun) return;
+      if (hits.isNotEmpty) {
+        // Single places (a pharmacy) before area names (the town around it).
+        final pois = hits.where((h) => !h.isPlaceName).toList();
+        onFeatureTap((pois.isNotEmpty ? pois : hits).first);
+        return;
+      }
+    }
     final onLineTap = widget.onLineTap;
     if (onLineTap != null) {
       final hit = _hitLine(screen);
@@ -512,6 +597,10 @@ abstract class _Camera {
   void stop();
 
   List<Offset> toScreen(List<LatLng> points);
+
+  /// Named features drawn by [layers] inside [box] (screen pixels), nearest
+  /// the box's centre first, one per name.
+  Future<List<MapFeature>> features(Rect box, List<String> layers);
 }
 
 class _NativeCamera implements _Camera {
@@ -629,6 +718,58 @@ class _NativeCamera implements _Camera {
   @override
   List<Offset> toScreen(List<LatLng> points) =>
       map.toScreenLocations([for (final p in points) _geo(p)]);
+
+  @override
+  Future<List<MapFeature>> features(Rect box, List<String> layers) async {
+    final List<ml.RenderedFeature> raw;
+    try {
+      raw = await map.queryRenderedFeatures(
+        ml.QueryGeometry.rect(box),
+        layerIds: layers,
+      );
+    } on Object {
+      return const [];
+    }
+    final out = <MapFeature>[];
+    final seen = <String>{};
+    for (final f in raw) {
+      final feature = _toFeature(f);
+      if (feature == null || !seen.add('${feature.kind}|${feature.name}')) {
+        continue;
+      }
+      out.add(feature);
+    }
+    if (out.length > 1) {
+      final at = toScreen([for (final f in out) f.point]);
+      final dist = {
+        for (var i = 0; i < out.length; i++)
+          out[i]: (at[i] - box.center).distance,
+      };
+      out.sort((a, b) => dist[a]!.compareTo(dist[b]!));
+    }
+    return out;
+  }
+}
+
+/// A tile feature as a [MapFeature], or null when it has no usable name or
+/// spot. Names follow the style: English, then Latin letters, then local.
+MapFeature? _toFeature(ml.RenderedFeature f) {
+  final p = f.properties;
+  final name = [p['name:en'], p['name_en'], p['name:latin'], p['name']]
+      .whereType<String>()
+      .map((n) => n.trim())
+      .where((n) => n.isNotEmpty)
+      .firstOrNull;
+  final geometry = f.geometry;
+  if (name == null || geometry is! ml.Point) return null;
+  final pos = geometry.position;
+  return MapFeature(
+    name: name,
+    kind: (p['class'] ?? p['subclass'] ?? '').toString(),
+    point: LatLng(pos.y, pos.x),
+    isPlaceName:
+        f.sourceLayer == 'place' || f.layerId?.startsWith('place-') == true,
+  );
 }
 
 /// Flat Web Mercator maths, for the test stand-in.
@@ -672,6 +813,18 @@ class _StandInCamera implements _Camera {
     return [
       for (final p in points)
         _world(p, zoom) - c + Offset(size.width / 2, size.height / 2),
+    ];
+  }
+
+  @override
+  Future<List<MapFeature>> features(Rect box, List<String> layers) async {
+    final places = layers.any((l) => l.startsWith('place-'));
+    final pois = layers.any((l) => !l.startsWith('place-'));
+    return [
+      for (final f in AppMap.debugStandInFeatures)
+        if ((f.isPlaceName ? places : pois) &&
+            box.contains(toScreen([f.point]).first))
+          f,
     ];
   }
 
@@ -746,7 +899,7 @@ class _StandInMap extends StatefulWidget {
   final double initialZoom;
   final Color background;
   final List<MapMarker> markers;
-  final void Function(LatLng, Offset) onTap;
+  final Future<void> Function(LatLng, Offset) onTap;
   final void Function(LatLng)? onLongPress;
   final VoidCallback? onReady;
 

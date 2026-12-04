@@ -105,23 +105,23 @@ const dark = {
   highwayCasing: '#1B2838',
   tunnel: '#2A3A50',
   tunnelHighway: '#3A4E6C',
-  roadLabel: '#A9B8CC',
-  minorRoadLabel: '#8FA0B8',
+  roadLabel: '#D2DCE9',
+  minorRoadLabel: '#B4C2D4',
   halo: '#1B2838',
-  waterLabel: '#5C7A99',
-  placeLabel: '#C9D4E3',
-  subplaceLabel: '#8FA0B8',
-  stateLabel: '#6E7F96',
-  countryLabel: '#8FA0B8',
-  addressLabel: '#6E7F96',
+  waterLabel: '#8DB4DC',
+  placeLabel: '#F1F5FA',
+  subplaceLabel: '#BCC9DA',
+  stateLabel: '#A3B3C8',
+  countryLabel: '#C9D5E4',
+  addressLabel: '#9DADC2',
   poi: {
-    food: '#E8A96B',
-    health: '#F28B82',
-    safety: '#8AB4F8',
-    transport: '#8AB4F8',
-    nature: '#81C995',
-    shop: '#C3A6F0',
-    other: '#9AA7B8',
+    food: '#FFC48A',
+    health: '#FFA9A1',
+    safety: '#AECBFF',
+    transport: '#AECBFF',
+    nature: '#A3E0B4',
+    shop: '#D6C0FA',
+    other: '#C4CFDC',
   },
 };
 
@@ -267,7 +267,12 @@ const poiMatch = (pick, fallback) => [
 ];
 
 function style(look, c) {
-  const textHalo = { 'text-halo-color': c.halo, 'text-halo-width': 1.4, 'text-halo-blur': 0.3 };
+  const textHalo = {
+    'text-halo-color': c.halo,
+    // A touch wider in dark, so bright text keeps a clean edge on roads.
+    'text-halo-width': look === 'dark' ? 1.6 : 1.4,
+    'text-halo-blur': 0.3,
+  };
   const layers = [
     { id: 'background', type: 'background', paint: { 'background-color': c.background } },
 

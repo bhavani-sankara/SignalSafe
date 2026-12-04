@@ -115,7 +115,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Future<void> _choose(Place place, bool origin) async {
     if (widget.mode == 'save') return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
-    if (online && !origin && !await _haveStart()) return;
+    if (online && !origin && !await ensureRouteStart(context, ref)) return;
     if (!mounted) return;
     if (online) {
       setState(() => _planning = place.id);
@@ -185,35 +185,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         ),
       ),
     );
-  }
-
-  /// Routes start from "Your location" unless another start was picked.
-  /// Makes sure we know where that is, asking for location if needed.
-  /// False (with a note on screen) when we can't.
-  Future<bool> _haveStart() async {
-    final s = ref.read(sessionProvider);
-    if (s == null || s.origin.category != 'origin') return true;
-    if (ref.read(userLocationProvider).fix != null) return true;
-    final fix = await ensureLocation(context, ref, why: LocationWhy.route);
-    if (fix != null || !mounted) return fix != null;
-    final blocked =
-        ref.read(userLocationProvider).access == LocationAccess.blocked;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(
-          'Routes start from your location. Allow location to plan one, '
-          'or open Directions and choose a start point.',
-        ),
-        action: blocked
-            ? SnackBarAction(
-                label: 'Settings',
-                onPressed: () =>
-                    ref.read(userLocationProvider.notifier).openSettings(),
-              )
-            : null,
-      ),
-    );
-    return false;
   }
 
   /// The "Your location" row when choosing a start: needs location, and
@@ -660,6 +631,35 @@ class _SearchCredit extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Routes start from "Your location" unless another start was picked.
+/// Makes sure we know where that is, asking for location if needed.
+/// False (with a note on screen) when we can't.
+Future<bool> ensureRouteStart(BuildContext context, WidgetRef ref) async {
+  final s = ref.read(sessionProvider);
+  if (s == null || s.origin.category != 'origin') return true;
+  if (ref.read(userLocationProvider).fix != null) return true;
+  final fix = await ensureLocation(context, ref, why: LocationWhy.route);
+  if (fix != null || !context.mounted) return fix != null;
+  final blocked =
+      ref.read(userLocationProvider).access == LocationAccess.blocked;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: const Text(
+        'Routes start from your location. Allow location to plan one, '
+        'or open Directions and choose a start point.',
+      ),
+      action: blocked
+          ? SnackBarAction(
+              label: 'Settings',
+              onPressed: () =>
+                  ref.read(userLocationProvider.notifier).openSettings(),
+            )
+          : null,
+    ),
+  );
+  return false;
 }
 
 /// The snackbar text when routes can't be loaded. Only blames the person's

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
@@ -153,4 +154,50 @@ void main() {
       expect(icons, containsAll(used));
     });
   }
+
+  group('label colours', () {
+    double luminance(String hex) {
+      final v = int.parse(hex.substring(1), radix: 16);
+      double c(int x) {
+        final s = x / 255;
+        return s <= 0.03928
+            ? s / 12.92
+            : math.pow((s + 0.055) / 1.055, 2.4).toDouble();
+      }
+
+      return 0.2126 * c(v >> 16 & 0xFF) +
+          0.7152 * c(v >> 8 & 0xFF) +
+          0.0722 * c(v & 0xFF);
+    }
+
+    Map<String, dynamic> layer(String look, String id) {
+      final style = jsonDecode(
+        File('assets/map/style-$look.json').readAsStringSync(),
+      );
+      return (style['layers'] as List).cast<Map<String, dynamic>>().firstWhere(
+        (l) => l['id'] == id,
+      );
+    }
+
+    test('dark map place names stand out from the navy (contrast 12:1+)', () {
+      final bg = luminance(
+        layer('dark', 'background')['paint']['background-color'] as String,
+      );
+      for (final id in ['place-city', 'place-town', 'place-village']) {
+        final text = luminance(
+          layer('dark', id)['paint']['text-color'] as String,
+        );
+        expect((text + 0.05) / (bg + 0.05), greaterThan(12), reason: id);
+      }
+      final hood = luminance(
+        layer('dark', 'place-neighbourhood')['paint']['text-color'] as String,
+      );
+      expect((hood + 0.05) / (bg + 0.05), greaterThan(7));
+    });
+
+    test('light map labels are unchanged', () {
+      expect(layer('light', 'place-city')['paint']['text-color'], '#3C4043');
+      expect(layer('light', 'place-city')['paint']['text-halo-width'], 1.4);
+    });
+  });
 }
