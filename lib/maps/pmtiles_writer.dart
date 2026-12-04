@@ -6,8 +6,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// Writes a PMTiles v3 file: many map tiles packed into one file with an
 /// index at the front, so any single tile can be found without unpacking the
-/// rest. It's the same format as the world map on the server, which means the
-/// phone reads a downloaded trip map exactly like it reads the online one.
+/// rest. MapLibre reads it straight from the phone, so a downloaded trip map
+/// draws exactly like the online tiles it was copied from.
 ///
 /// Spec: https://github.com/protomaps/PMTiles/blob/main/spec/v3/spec.md
 ///

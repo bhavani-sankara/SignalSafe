@@ -68,6 +68,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       });
       return;
     }
+    // Searched this before (say, after a backspace): show it right away,
+    // no waiting for typing to pause and no call.
+    final known = api.searchedBefore(q, near: ref.read(sessionProvider)?.here);
+    if (known != null) {
+      _searchSeq++; // anything still on its way is for older text
+      setState(() {
+        _hits = known;
+        _hitsFor = q;
+        _searching = false;
+        _searchFailed = false;
+      });
+      return;
+    }
     setState(() => _searching = true);
     // Ask once typing pauses, not on every letter.
     _debounce = Timer(const Duration(milliseconds: 350), () async {
@@ -209,24 +222,26 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         final pal = context.palette;
         final q = _query.text.trim().toLowerCase();
         final settingOrigin = widget.mode == 'origin';
-        final results = session.catalog.places.where((place) {
-          // Dead zones and signal points are map features, not places you
-          // drive to; your own location gets its own row.
-          if (const {'blackspot', 'recovery'}.contains(place.category)) {
-            return false;
-          }
-          if (place.category == 'origin') return false;
-          // Before you type, only what's actually around you: a first-time
-          // user shouldn't see a list of far-off towns they never picked.
-          if (q.isEmpty) return distance(session.here, place.point) < 25000;
-          return place.name.toLowerCase().contains(q) ||
-              place.subtitle.toLowerCase().contains(q) ||
-              place.category.contains(q);
-        }).toList()
-          ..sort(
-            (a, b) => distance(session.here, a.point)
-                .compareTo(distance(session.here, b.point)),
-          );
+        final results =
+            session.catalog.places.where((place) {
+              // Dead zones and signal points are map features, not places you
+              // drive to; your own location gets its own row.
+              if (const {'blackspot', 'recovery'}.contains(place.category)) {
+                return false;
+              }
+              if (place.category == 'origin') return false;
+              // Before you type, only what's actually around you: a first-time
+              // user shouldn't see a list of far-off towns they never picked.
+              if (q.isEmpty) return distance(session.here, place.point) < 25000;
+              return place.name.toLowerCase().contains(q) ||
+                  place.subtitle.toLowerCase().contains(q) ||
+                  place.category.contains(q);
+            }).toList()..sort(
+              (a, b) => distance(
+                session.here,
+                a.point,
+              ).compareTo(distance(session.here, b.point)),
+            );
         if (q.isEmpty && results.length > 6) {
           results.removeRange(6, results.length);
         }
@@ -372,8 +387,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                   tint: pal.elevated,
                                   iconColor: pal.muted,
                                   title: searchFailureText(_searchFailure),
-                                  subtitle:
-                                      'Tap to try again. Places saved in the app are below.',
+                                  subtitle: 'Tap to try again. Places saved in the app are below.',
                                   onTap: _onQuery,
                                 ),
                               for (final (i, place) in [

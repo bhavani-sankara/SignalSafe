@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +8,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
+import '../../backend/places_and_routes.dart';
 import '../../core/region.dart';
 import '../../core/local_store.dart';
 import '../../core/session.dart';
@@ -226,6 +229,7 @@ class ProfileScreen extends ConsumerWidget {
   Future<void> _signOut(BuildContext context, WidgetRef ref) async {
     try {
       await ref.read(authRepositoryProvider)?.signOut();
+      _forgetLookups(ref);
     } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -233,6 +237,13 @@ class ProfileScreen extends ConsumerWidget {
         );
       }
     }
+  }
+
+  /// The phone's copy of recent searches and routes goes with the account,
+  /// so the next person on this phone doesn't inherit them.
+  void _forgetLookups(WidgetRef ref) {
+    unawaited(ref.read(searchCacheProvider).clear());
+    unawaited(ref.read(routeCacheProvider).clear());
   }
 
   Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
@@ -265,6 +276,7 @@ class ProfileScreen extends ConsumerWidget {
     if (ok != true) return;
     try {
       await ref.read(authRepositoryProvider)?.deleteAccount();
+      _forgetLookups(ref);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Your account was deleted.')),

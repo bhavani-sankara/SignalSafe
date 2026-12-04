@@ -7,7 +7,7 @@ import 'package:signalsafe/features/safety/safety_screen.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 
 void main() {
-  testWidgets('dark SOS action uses the theme error foreground', (
+  testWidgets('dark SOS action is a solid red with white text', (
     tester,
   ) async {
     final darkTheme = AppTheme.of(Brightness.dark);
@@ -32,12 +32,12 @@ void main() {
     final label = tester.widget<Text>(
       find.text('Hold for SOS'),
     );
-    expect(label.style?.color, darkTheme.colorScheme.onError);
+    expect(label.style?.color, Colors.white);
     final sirenIcons = tester.widgetList<Icon>(
       find.byIcon(PhosphorIconsFill.siren),
     );
     expect(
-      sirenIcons.every((icon) => icon.color == darkTheme.colorScheme.onError),
+      sirenIcons.every((icon) => icon.color == Colors.white),
       isTrue,
     );
   });

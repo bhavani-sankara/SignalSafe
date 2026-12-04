@@ -16,6 +16,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'backend.dart';
+import 'lookup_cache.dart';
 
 /// One search suggestion.
 class PlaceHit {
@@ -155,17 +156,99 @@ CallFailure callFailure(Object error) {
 
 /// Talks to the two functions. Throws when they can't be reached, so the
 /// caller can fall back to what it has (the demo catalog, a cached route).
+///
+/// With caches given, answers are remembered (see lookup_cache.dart):
+///   • Searches for [searchMaxAge]: places rarely move. Keyed by the text
+///     (lower-cased, spaces tidied) and a ~5 km square around you, so
+///     "station" in Hyderabad and in Delhi stay apart.
+///   • Routes for [routeMaxAge]. openrouteservice has no live traffic, so the
+///     same trip gives the same answer; the limit only catches road changes.
+///     Keyed by start and end rounded to ~100 m, and car or bike.
+/// The same question asked twice while the first is still on its way shares
+/// that one call.
 class PlacesAndRoutes {
-  PlacesAndRoutes(this._call);
+  PlacesAndRoutes(this._call, {this.searches, this.routes});
 
   /// The function call, swappable in tests.
   final Future<dynamic> Function(String name, Map<String, dynamic> body) _call;
 
-  factory PlacesAndRoutes.supabase(SupabaseClient db) =>
-      PlacesAndRoutes((name, body) async {
-        final res = await db.functions.invoke(name, body: body);
-        return res.data;
-      });
+  final LookupCache? searches;
+  final LookupCache? routes;
+
+  static const searchMaxAge = Duration(days: 3);
+  static const routeMaxAge = Duration(days: 1);
+
+  final _inFlight = <String, Future<dynamic>>{};
+
+  factory PlacesAndRoutes.supabase(
+    SupabaseClient db, {
+    LookupCache? searches,
+    LookupCache? routes,
+  }) => PlacesAndRoutes(
+    (name, body) async {
+      final res = await db.functions.invoke(name, body: body);
+      return res.data;
+    },
+    searches: searches,
+    routes: routes,
+  );
+
+  /// Asks [name] once per [key] at a time, through [cache] if there is one.
+  Future<dynamic> _ask(
+    String name,
+    Map<String, dynamic> body, {
+    required String key,
+    required LookupCache? cache,
+    required Duration maxAge,
+    required bool Function(dynamic data) worthKeeping,
+  }) async {
+    final hit = await cache?.get(key, maxAge);
+    if (hit != null) return hit;
+    final pending = _inFlight[key];
+    if (pending != null) return pending;
+    final call = _call(name, body);
+    _inFlight[key] = call;
+    try {
+      final data = await call;
+      if (cache != null && data is Map && worthKeeping(data)) {
+        cache.put(key, data);
+      }
+      return data;
+    } finally {
+      _inFlight.remove(key);
+    }
+  }
+
+  static String _searchKey(String q, LatLng? near, int limit, String? lang) {
+    final text = q.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    // 0.05° is about 5 km.
+    String r(double v) => (v * 20).round().toString();
+    final area = near == null
+        ? 'anywhere'
+        : '${r(near.latitude)},${r(near.longitude)}';
+    return '$text|$area|$limit|${lang ?? ''}';
+  }
+
+  static String _routeKey(LatLng from, LatLng to, bool bike, bool alts) {
+    // 0.001° is about 100 m: GPS wobble at the start still finds the route.
+    String r(LatLng p) =>
+        '${p.latitude.toStringAsFixed(3)},${p.longitude.toStringAsFixed(3)}';
+    return '${r(from)}>${r(to)}|${bike ? 'bike' : 'car'}|${alts ? 'alt' : 'one'}';
+  }
+
+  /// Suggestions already in memory for exactly this search, or null. Lets
+  /// the search screen show them on the keystroke itself, with no wait.
+  List<PlaceHit>? searchedBefore(
+    String query, {
+    LatLng? near,
+    int limit = 8,
+    String? lang,
+  }) {
+    final q = query.trim();
+    if (q.length < 2) return null;
+    final data = searches?.peek(_searchKey(q, near, limit, lang), searchMaxAge);
+    return data == null ? null : _places(data);
+  }
 
   /// Suggestions for [query], nearest to [near] first. Works in any
   /// country. Call it ~300 ms after the last keystroke, not on every letter.
@@ -177,18 +260,29 @@ class PlacesAndRoutes {
   }) async {
     final q = query.trim();
     if (q.length < 2) return const [];
-    final data = await _call('search', {
-      'q': q,
-      'limit': limit,
-      'lat': ?near?.latitude,
-      'lng': ?near?.longitude,
-      'lang': ?lang,
-    });
+    final data = await _ask(
+      'search',
+      {
+        'q': q,
+        'limit': limit,
+        'lat': ?near?.latitude,
+        'lng': ?near?.longitude,
+        'lang': ?lang,
+      },
+      key: _searchKey(q, near, limit, lang),
+      cache: searches,
+      maxAge: searchMaxAge,
+      worthKeeping: (d) => d['places'] is List,
+    );
+    return _places(data);
+  }
+
+  static List<PlaceHit> _places(dynamic data) {
     final list = (data as Map)['places'] as List? ?? const [];
     final source = data['source'] as String?;
     return [
       for (final p in list)
-        PlaceHit.fromJson(p as Map<String, dynamic>, source: source),
+        PlaceHit.fromJson(Map<String, dynamic>.from(p as Map), source: source),
     ];
   }
 
@@ -199,15 +293,25 @@ class PlacesAndRoutes {
     bool bike = false,
     bool alternatives = true,
   }) async {
-    final data = await _call('route', {
-      'from': {'lat': from.latitude, 'lng': from.longitude},
-      'to': {'lat': to.latitude, 'lng': to.longitude},
-      'mode': bike ? 'bike' : 'car',
-      'alternatives': alternatives,
-    });
+    final data = await _ask(
+      'route',
+      {
+        'from': {'lat': from.latitude, 'lng': from.longitude},
+        'to': {'lat': to.latitude, 'lng': to.longitude},
+        'mode': bike ? 'bike' : 'car',
+        'alternatives': alternatives,
+      },
+      key: _routeKey(from, to, bike, alternatives),
+      cache: routes,
+      maxAge: routeMaxAge,
+      // "No route" isn't kept: it may be a hiccup worth asking again.
+      worthKeeping: (d) =>
+          d['routes'] is List && (d['routes'] as List).isNotEmpty,
+    );
     final list = (data as Map)['routes'] as List? ?? const [];
     return [
-      for (final r in list) PlannedRoute.fromJson(r as Map<String, dynamic>),
+      for (final r in list)
+        PlannedRoute.fromJson(Map<String, dynamic>.from(r as Map)),
     ];
   }
 }
@@ -233,8 +337,25 @@ extension NearestHelp on PlacesAndRoutes {
   }
 }
 
+/// Recent searches (about 100, a few hundred KB at most).
+final searchCacheProvider = Provider<LookupCache>(
+  (ref) => LookupCache(file: SupportCacheFile('searches.v1.json')),
+);
+
+/// Recent routes (each is up to three lines of 400 points, ~30 KB).
+final routeCacheProvider = Provider<LookupCache>(
+  (ref) =>
+      LookupCache(file: SupportCacheFile('routes.v1.json'), maxEntries: 20),
+);
+
 /// Null in demo mode: screens keep using the catalog then.
 final placesAndRoutesProvider = Provider<PlacesAndRoutes?>((ref) {
   final db = ref.watch(supabaseProvider);
-  return db == null ? null : PlacesAndRoutes.supabase(db);
+  return db == null
+      ? null
+      : PlacesAndRoutes.supabase(
+          db,
+          searches: ref.watch(searchCacheProvider),
+          routes: ref.watch(routeCacheProvider),
+        );
 });

@@ -9,7 +9,6 @@ import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
-import '../../widgets/skeleton.dart';
 import '../../widgets/pills.dart';
 import '../assistant/assistant_screen.dart' show signalCheckIdeas;
 import 'map_widgets.dart';
@@ -120,6 +119,7 @@ class ExploreBody extends StatelessWidget {
   final bool networkKnown;
   final ScrollController scroll;
   final ScrollPhysics physics;
+
   /// Opens Signal Check; null opens it empty, a string asks that question.
   final void Function([String? question]) onAsk;
   final ValueChanged<Place> onPlace;
@@ -760,7 +760,9 @@ class _DestinationRow extends StatelessWidget {
                       TextSpan(
                         children: [
                           if (place.subtitle.isNotEmpty)
-                            TextSpan(text: '${place.subtitle.split(' · ').first}  ·  '),
+                            TextSpan(
+                              text: '${place.subtitle.split(' · ').first}  ·  ',
+                            ),
                           TextSpan(
                             text: arrivalLevel == 'none'
                                 ? 'No ${operatorLabel(op)} signal on arrival'
@@ -805,7 +807,6 @@ class DirectionsBody extends StatelessWidget {
     required this.session,
     required this.scroll,
     required this.physics,
-    required this.loading,
     required this.onDestination,
     required this.onSelectRoute,
     required this.onCompare,
@@ -818,34 +819,16 @@ class DirectionsBody extends StatelessWidget {
   final Session session;
   final ScrollController scroll;
   final ScrollPhysics physics;
-  final bool loading;
   final VoidCallback onDestination;
   final ValueChanged<String> onSelectRoute;
 
   /// Opens the "other networks on this trip" sheet.
   final VoidCallback onCompare;
 
+  // Routes are always fetched before this sheet opens, so it shows them
+  // straight away: no placeholder pretending to load.
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: Motion.of(context, Motion.standard),
-      switchInCurve: Motion.enter,
-      switchOutCurve: Motion.exit,
-      child: loading
-          ? ListView(
-              key: const ValueKey('skeleton'),
-              controller: scroll,
-              physics: physics,
-              children: const [
-                SizedBox(height: 14),
-                RouteSheetSkeleton(label: 'Finding the best-signal route…'),
-              ],
-            )
-          : _content(context),
-    );
-  }
-
-  Widget _content(BuildContext context) {
     final pal = context.palette;
     final route = session.route;
     final op = session.operatorFilter;
@@ -859,7 +842,9 @@ class DirectionsBody extends StatelessWidget {
         : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal, '
               'starting ${gapKm.toStringAsFixed(0)} km in';
     final all = session.catalog.routes;
-    final fastest = all.reduce((a, b) => a.durationMin <= b.durationMin ? a : b);
+    final fastest = all.reduce(
+      (a, b) => a.durationMin <= b.durationMin ? a : b,
+    );
     final mostSignal = all.reduce(
       (a, b) => lowSignalMinutes(a, op) <= lowSignalMinutes(b, op) ? a : b,
     );
@@ -923,7 +908,8 @@ class DirectionsBody extends StatelessWidget {
                         ),
                       ),
                       TextSpan(
-                        text: '  (${route.distanceKm.toStringAsFixed(0)} km)'
+                        text:
+                            '  (${route.distanceKm.toStringAsFixed(0)} km)'
                             '${routeTag == null ? '' : '  ·  $routeTag'}',
                         style: TextStyle(color: pal.muted, fontSize: 16),
                       ),
@@ -993,7 +979,9 @@ class DirectionsBody extends StatelessWidget {
             items: [
               (
                 ready,
-                ready ? 'Route saved for offline' : 'Save this route for offline',
+                ready
+                    ? 'Route saved for offline'
+                    : 'Save this route for offline',
               ),
               (
                 session.contacts.isNotEmpty,
@@ -1117,7 +1105,10 @@ class _OtherRouteRow extends StatelessWidget {
                 ),
                 Text(
                   formatDuration(route.durationMin),
-                  style: TextStyle(fontWeight: FontWeight.w600, color: pal.text),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: pal.text,
+                  ),
                 ),
               ],
             ),

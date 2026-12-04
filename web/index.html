@@ -41,6 +41,14 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <!-- The map engine for the web build, served with the app instead of a CDN
+       (maplibre-gl 6.20.0, pmtiles 4.5.0). -->
+  <script>
+    window.flutterMapLibre = {
+      maplibreGlBaseUrl: 'maplibre/',
+      pmtilesBaseUrl: 'maplibre/',
+    };
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

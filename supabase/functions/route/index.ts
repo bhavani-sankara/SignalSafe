@@ -7,7 +7,7 @@
 // function's secrets (ORS_API_KEY), never in the app. Routes come back as
 // plain lines: colouring them by signal is the signal provider's job.
 
-import { json, cors, tooMany } from "../_shared/http.ts";
+import { json, cors, stepTimer, tooMany } from "../_shared/http.ts";
 import {
   budget,
   budgets,
@@ -73,23 +73,27 @@ Deno.serve(async (req) => {
 
   // Shared limits: 20 a minute and 300 a day per address, and the day's
   // openrouteservice budget for everyone.
-  const over = await take(dbFromEnv(), [
-    ...callerChecks("route", req.headers, 20, 300),
-    budget("ors-directions", budgets.orsDirections),
-  ]);
-  if (over) return json({ error: limitMessage(over) }, 429);
+  const t = stepTimer();
+  const over = await t.time(
+    "limits",
+    take(dbFromEnv(), [
+      ...callerChecks("route", req.headers, 20, 300),
+      budget("ors-directions", budgets.orsDirections),
+    ]),
+  );
+  if (over) return json({ error: limitMessage(over) }, 429, t.header());
 
   const wantAlternatives = body.alternatives !== false &&
     straightKm(from, to) <= ALTERNATIVES_MAX_KM;
 
   try {
-    let res = await ask(wantAlternatives);
+    let res = await t.time("openrouteservice", ask(wantAlternatives));
     // Safety net if the limit changes on their side: a 400 that only came
     // from the alternatives option gets one retry without it. Other errors
     // (quota, bad key, server down) would fail the same way again.
     if (res.status === 400 && wantAlternatives) {
       console.error("ORS refused alternatives:", (await res.text()).slice(0, 300));
-      res = await ask(false);
+      res = await t.time("openrouteservice-retry", ask(false));
     }
     if (!res.ok) {
       const detail = (await res.text()).slice(0, 300);
@@ -102,8 +106,14 @@ Deno.serve(async (req) => {
       console.error("ORS", res.status, detail);
       return json({ error: "No route found" }, res.status === 404 ? 404 : 502);
     }
-    const routes = routesFromOrs(await res.json());
-    return json({ routes }, 200, { "Cache-Control": "private, max-age=600" });
+    const routes = await t.time(
+      "shape",
+      async () => routesFromOrs(await res.json()),
+    );
+    return json({ routes }, 200, {
+      "Cache-Control": "private, max-age=600",
+      ...t.header(),
+    });
   } catch (e) {
     console.error("ORS unreachable", e);
     return json({ error: "Routing service unreachable" }, 502);

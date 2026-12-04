@@ -435,11 +435,12 @@ class SectionLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8, top: 4),
       child: Text(
-        text.toUpperCase(),
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: context.palette.beacon,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.8,
+        // Sentence case in the body text colour, like every other heading
+        // in the app (it used to be small blue capitals).
+        text,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: context.palette.text,
+              fontWeight: FontWeight.w600,
             ),
       ),
     );

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' hide Path;
@@ -15,6 +14,8 @@ import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../core/sim.dart' show networkKnownProvider;
+import '../../maps/app_map.dart';
+import '../../maps/map_style.dart' show MapLook;
 import '../../maps/offline_maps.dart' show offlineMapsProvider;
 import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
@@ -59,20 +60,16 @@ class MapScreen extends ConsumerStatefulWidget {
 
 class _MapScreenState extends ConsumerState<MapScreen>
     with TickerProviderStateMixin {
-  final _map = MapController();
-  late final _camera = MapCameraAnimator(map: _map, vsync: this);
+  final _map = AppMapController();
   final _sheet = SpringSheetController();
-  final _routeHit = LayerHitNotifier<String>(null);
 
   /// 0 → 1 over the staged directions reveal: routes draw, then bubbles pop.
   late final AnimationController _reveal = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1500),
+    duration: Motion.reveal,
   );
 
   late MapMode _mode = widget.initialMode;
-  bool _loadingRoutes = false;
-  Timer? _loadingTimer;
 
   String? _category;
   bool _essentials = true;
@@ -102,7 +99,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// My location: centre on the phone, asking for location if needed.
   Future<void> _locate(Session session) async {
     if (!ref.read(backendEnabledProvider)) {
-      _camera.moveTo(
+      _map.moveTo(
         session.here,
         13,
         duration: Motion.of(context, Motion.recenter),
@@ -112,20 +109,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // Centre on what we know right away, then on the fresh fix.
     final known = ref.read(userLocationProvider).fix;
     if (known != null) {
-      _camera.moveTo(known, 15, duration: Motion.of(context, Motion.recenter));
+      _map.moveTo(known, 15, duration: Motion.of(context, Motion.recenter));
     }
     final fix = await ensureLocation(context, ref, why: LocationWhy.locate);
     if (!mounted || fix == null) return;
-    _camera.moveTo(fix, 15, duration: Motion.of(context, Motion.recenter));
+    _map.moveTo(fix, 15, duration: Motion.of(context, Motion.recenter));
   }
 
   @override
   void dispose() {
-    _loadingTimer?.cancel();
-    _camera.dispose();
     _reveal.dispose();
     _sheet.dispose();
-    _routeHit.dispose();
     super.dispose();
   }
 
@@ -138,7 +132,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final reduced = Motion.reduced(context);
     setState(() {
       _mode = MapMode.directions;
-      _loadingRoutes = !reduced;
       _category = null;
     });
     // The Drive sheet is about your own network.
@@ -148,10 +141,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
           .update((s) => s.copyWith(operatorFilter: s.preferredOperator));
     }
     _sheet.snapTo(SheetDetent.half);
-    _loadingTimer?.cancel();
-    _loadingTimer = Timer(Motion.skeletonHold, () {
-      if (mounted) setState(() => _loadingRoutes = false);
-    });
     if (reduced) {
       _reveal.value = 1;
     } else {
@@ -161,14 +150,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _exitDirections(Session session) {
-    _loadingTimer?.cancel();
-    setState(() {
-      _mode = MapMode.explore;
-      _loadingRoutes = false;
-    });
+    setState(() => _mode = MapMode.explore);
     _reveal.value = 0;
     _sheet.snapTo(SheetDetent.peek);
-    _camera.moveTo(
+    _map.moveTo(
       session.here,
       11.5,
       duration: Motion.of(context, Motion.recenter),
@@ -177,8 +162,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   void _fitRoutes(Session session) {
     final all = [for (final r in session.catalog.routes) ...r.points];
-    _camera.fitBounds(
-      LatLngBounds.fromPoints(all),
+    _map.fitPoints(
+      all,
       // Wide side margins so time bubbles on the outer routes stay on
       // screen.
       padding: EdgeInsets.fromLTRB(
@@ -211,7 +196,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // The first fix of this run: fly there, unless a route is on screen.
     ref.listen(userLocationProvider.select((l) => l.fix), (prev, fix) {
       if (prev == null && fix != null && _mode == MapMode.explore) {
-        _camera.moveTo(fix, 13, duration: Motion.of(context, Motion.recenter));
+        _map.moveTo(fix, 13, duration: Motion.of(context, Motion.recenter));
       }
     });
     return SessionGate(
@@ -305,7 +290,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           session: session,
                           scroll: scroll,
                           physics: physics,
-                          loading: _loadingRoutes,
                           onDestination: () =>
                               _placeSheet(context, session.destination),
                           onSelectRoute: _selectRoute,
@@ -396,8 +380,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   CategoryChips(
-                                    onAssistant: () =>
-                                        _openAssistant(session),
+                                    onAssistant: () => _openAssistant(session),
                                     selected: _category,
                                     onSelected: (c) => setState(() {
                                       _category = c;
@@ -423,102 +406,73 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Widget _buildMap(BuildContext context, Session session) {
     final pal = context.palette;
     final directions = _mode == MapMode.directions;
-    return FlutterMap(
-      mapController: _map,
-      options: MapOptions(
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Online, the blue dot means "the phone is here": without a fix
+    // there's nothing honest to show.
+    final showPuck =
+        !ref.watch(backendEnabledProvider) ||
+        ref.watch(userLocationProvider.select((l) => l.fix != null));
+    return AnimatedBuilder(
+      animation: _reveal,
+      builder: (context, _) => AppMap(
+        controller: _map,
         initialCenter: session.here,
         initialZoom: directions ? 8.4 : 11.5,
-        // Standard OSM land colour, so tiles that are still downloading
-        // read as map instead of grey holes. Tiles are shown unfiltered in
-        // both themes, like the original app.
-        backgroundColor: const Color(0xFFF2EFE9),
-        onMapReady: () {
+        look: dark ? MapLook.dark : MapLook.light,
+        onReady: () {
           if (directions) _fitRoutes(session);
         },
-        onPositionChanged: (_, hasGesture) {
-          if (hasGesture && _camera.isAnimating) _camera.stop();
+        onUserMove: () {
+          if (_map.isAnimating) _map.stop();
         },
-        onLongPress: (_, pt) => _droppedPin(context, session, pt),
-        // Tapping the map in Drive tucks the sheet down to its header and
-        // pill row, like Maps.
+        onLongPress: (pt) => _droppedPin(context, session, pt),
         // Tapping empty map tucks the sheet back down (Drive keeps its
         // header and pill row; Explore keeps the area strip).
-        onTap: (_, _) {
+        onTap: (_) {
           if (_sheet.detent != SheetDetent.peek) {
             _sheet.snapTo(SheetDetent.peek);
           }
         },
-      ),
-      children: [
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.signalsafe.app',
-          // Keep more already-loaded tiles around (and fetch a ring past the
-          // viewport) so camera glides land on painted map, not blanks.
-          keepBuffer: 5,
-          panBuffer: 2,
-          tileDisplay: const TileDisplay.fadeIn(
-            duration: Duration(milliseconds: 220),
-          ),
-        ),
-        if (_blackspots)
-          PolygonLayer(
-            polygons: [
-              for (final spot in session.catalog.blackspots)
-                Polygon(
-                  points: spot.points,
-                  color: pal.moderate.withValues(alpha: 0.12),
-                  borderColor: pal.moderate.withValues(alpha: 0.45),
-                  borderStrokeWidth: 1.2,
-                ),
-            ],
-          ),
-        if (directions)
-          AnimatedBuilder(
-            animation: _reveal,
-            builder: (context, _) => _routeLayer(context, session, pal),
-          ),
-        MarkerLayer(markers: _poiMarkers(context, session, pal)),
-        if (directions)
-          AnimatedBuilder(
-            animation: _reveal,
-            builder: (context, _) =>
-                MarkerLayer(markers: _routeMarkers(context, session, pal)),
-          ),
-        // Online, the blue dot means "the phone is here": without a fix
-        // there's nothing honest to show.
-        if (!ref.watch(backendEnabledProvider) ||
-            ref.watch(userLocationProvider.select((l) => l.fix != null)))
-        MarkerLayer(
-          markers: [
-            Marker(
+        // Tapping an alternate route on the map makes it the chosen one.
+        onLineTap: _selectRoute,
+        areas: [
+          if (_blackspots)
+            for (final spot in session.catalog.blackspots)
+              MapArea(
+                points: spot.points,
+                fill: pal.moderate.withValues(alpha: 0.12),
+                outline: pal.moderate.withValues(alpha: 0.45),
+              ),
+        ],
+        lines: directions ? _routeLines(session, pal) : const [],
+        markers: [
+          ..._poiMarkers(context, session, pal),
+          if (directions) ..._routeMarkers(context, session, pal),
+          if (showPuck)
+            MapMarker(
+              key: const ValueKey('you'),
               point: session.here,
-              width: 84,
-              height: 84,
+              size: const Size(84, 84),
               child: Semantics(
                 label: 'Your location',
                 child: const _LocationPuck(),
               ),
             ),
-          ],
-        ),
-        const RichAttributionWidget(
-          alignment: AttributionAlignment.bottomLeft,
-          attributions: [TextSourceAttribution('OpenStreetMap contributors')],
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  double get _drawT => const Interval(
-    0.25,
-    0.62,
+  /// Lines draw with the camera, over [Motion.routeDraw].
+  double get _drawT => Interval(
+    0,
+    Motion.routeDraw.inMilliseconds / Motion.reveal.inMilliseconds,
     curve: Curves.easeInOut,
   ).transform(_reveal.value);
 
-  Widget _routeLayer(BuildContext context, Session session, SignalPalette pal) {
+  List<MapLine> _routeLines(Session session, SignalPalette pal) {
     final t = _drawT;
-    if (t <= 0) return const SizedBox.shrink();
+    if (t <= 0) return const [];
     final route = session.route;
     final op = session.operatorFilter;
     final slices = splitByWeight(
@@ -527,10 +481,32 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final alternates = session.catalog.routes.where((r) => r.id != route.id);
 
+    // Alternates underneath, pale, and tappable.
+    final lines = <MapLine>[
+      for (final r in alternates) ...[
+        MapLine(
+          points: trimPolyline(r.points, t),
+          color: Colors.white,
+          width: 9,
+          tapValue: r.id,
+        ),
+        MapLine(
+          points: trimPolyline(r.points, t),
+          color: Color.alphaBlend(
+            pal.route.withValues(alpha: 0.4),
+            pal.surface,
+          ),
+          width: 5.5,
+          tapValue: r.id,
+        ),
+      ],
+    ];
+
     // Selected route drawn progressively: slices are trimmed so the whole
-    // line grows from start to end.
+    // line grows from start to end. One white casing under all of it, then
+    // each slice in blue, or dashed amber where your signal is weak.
     final totalSlices = slices.length;
-    final selected = <Polyline<String>>[];
+    final drawn = <(List<LatLng>, bool)>[];
     for (var i = 0; i < totalSlices; i++) {
       final sliceStart = i / totalSlices;
       final sliceEnd = (i + 1) / totalSlices;
@@ -539,64 +515,33 @@ class _MapScreenState extends ConsumerState<MapScreen>
         0.0,
         1.0,
       );
-      final pts = trimPolyline(slices[i], local);
-      final low = _isLow(route.segments[i].levelFor(op));
-      selected
-        ..add(Polyline(points: pts, color: Colors.white, strokeWidth: 12))
-        ..add(
-          Polyline(
-            points: pts,
-            color: low ? pal.moderate : pal.route,
-            strokeWidth: 7,
-            pattern: low
-                ? const StrokePattern.dotted(spacingFactor: 1.6)
-                : const StrokePattern.solid(),
-          ),
-        );
+      drawn.add((
+        trimPolyline(slices[i], local),
+        _isLow(route.segments[i].levelFor(op)),
+      ));
     }
-
-    return MouseRegion(
-      hitTestBehavior: HitTestBehavior.deferToChild,
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: () {
-          final hit = _routeHit.value?.hitValues;
-          if (hit != null && hit.isNotEmpty) _selectRoute(hit.first);
-        },
-        child: PolylineLayer<String>(
-          hitNotifier: _routeHit,
-          minimumHitbox: 18,
-          polylines: [
-            for (final r in alternates) ...[
-              Polyline(
-                points: trimPolyline(r.points, t),
-                color: Colors.white,
-                strokeWidth: 9,
-                hitValue: r.id,
-              ),
-              Polyline(
-                points: trimPolyline(r.points, t),
-                color: Color.alphaBlend(
-                  pal.route.withValues(alpha: 0.4),
-                  pal.surface,
-                ),
-                strokeWidth: 5.5,
-                hitValue: r.id,
-              ),
-            ],
-            ...selected,
-          ],
+    for (final (pts, _) in drawn) {
+      lines.add(MapLine(points: pts, color: Colors.white, width: 12));
+    }
+    for (final (pts, low) in drawn) {
+      lines.add(
+        MapLine(
+          points: pts,
+          color: low ? pal.moderate : pal.route,
+          width: 7,
+          dashed: low,
         ),
-      ),
-    );
+      );
+    }
+    return lines;
   }
 
-  List<Marker> _routeMarkers(
+  List<MapMarker> _routeMarkers(
     BuildContext context,
     Session session,
     SignalPalette pal,
   ) {
-    final markers = <Marker>[];
+    final markers = <MapMarker>[];
     final route = session.route;
     final op = session.operatorFilter;
 
@@ -609,7 +554,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     const anchors = [0.42, 0.6, 0.5];
     for (var i = 0; i < routes.length; i++) {
       final r = routes[i];
-      final start = (900 + 90 * i) / 1500;
+      final start =
+          (Motion.bubbleDelay + Motion.bubbleStagger * i).inMilliseconds /
+          Motion.reveal.inMilliseconds;
       final p = Interval(
         start.clamp(0.0, 1.0),
         (start + 0.2).clamp(0.0, 1.0),
@@ -617,10 +564,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ).transform(_reveal.value);
       if (p <= 0) continue;
       markers.add(
-        Marker(
+        MapMarker(
+          key: ValueKey('bubble-${r.id}'),
           point: pointAlong(r.points, anchors[i % anchors.length]),
-          width: 210,
-          height: 40,
+          size: const Size(210, 40),
           child: Opacity(
             opacity: p,
             child: Transform.scale(
@@ -647,7 +594,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
     final gap = route.segments.indexWhere((s) => _isLow(s.levelFor(op)));
     final cp = const Interval(
-      0.85,
+      0.75,
       1,
       curve: Motion.enter,
     ).transform(_reveal.value);
@@ -655,11 +602,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
       final seg = route.segments[gap];
       final none = seg.levelFor(op) == 'none';
       markers.add(
-        Marker(
+        MapMarker(
+          key: const ValueKey('signal-gap'),
           point: slices[gap][slices[gap].length ~/ 2],
-          width: 170,
-          height: 34,
-          alignment: Alignment.centerRight,
+          size: const Size(170, 34),
+          alignment: Alignment.centerLeft,
           child: Opacity(
             opacity: cp,
             child: Semantics(
@@ -712,12 +659,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   bool _isLow(String level) => level == 'none' || level == 'weak';
 
-  List<Marker> _poiMarkers(
+  List<MapMarker> _poiMarkers(
     BuildContext context,
     Session session,
     SignalPalette pal,
   ) {
-    final markers = <Marker>[];
+    final markers = <MapMarker>[];
     final directions = _mode == MapMode.directions;
 
     if (_essentials) {
@@ -753,10 +700,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         if (session.flaggedIds.contains(report.id)) continue;
         if (report.operator != session.preferredOperator) continue;
         markers.add(
-          Marker(
+          MapMarker(
+            key: ValueKey('report-${report.id}'),
             point: report.point,
-            width: 48,
-            height: 48,
+            size: const Size(48, 48),
             child: Semantics(
               button: true,
               label:
@@ -790,16 +737,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
     return markers;
   }
 
-  Marker _destinationPin(
+  MapMarker _destinationPin(
     BuildContext context,
     Session session,
     SignalPalette pal,
   ) {
-    return Marker(
+    return MapMarker(
+      key: const ValueKey('destination'),
       point: session.destination.point,
-      width: 48,
-      height: 56,
-      alignment: Alignment.topCenter,
+      size: const Size(48, 56),
+      alignment: Alignment.bottomCenter,
       child:
           Semantics(
             button: true,
@@ -826,17 +773,17 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   /// Small glyph pin with a 48dp tap target.
-  Marker _pin(
+  MapMarker _pin(
     LatLng point,
     Color color,
     IconData icon, {
     required String semanticLabel,
     VoidCallback? onTap,
   }) {
-    return Marker(
+    return MapMarker(
+      key: ValueKey('pin-$semanticLabel-${point.latitude},${point.longitude}'),
       point: point,
-      width: 48,
-      height: 48,
+      size: const Size(48, 48),
       child: Semantics(
         button: onTap != null,
         label: semanticLabel,
@@ -1086,7 +1033,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final route = session.route;
     final ops = [...currentRegion().operatorIds]
       ..sort(
-        (a, b) => lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
+        (a, b) =>
+            lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
       );
     showStagedSheet<void>(
       context: context,
@@ -1465,15 +1413,13 @@ class _LayerTile extends StatelessWidget {
                 curve: Motion.enter,
                 decoration: BoxDecoration(
                   color: on
-                      ? (dark ? pal.secondaryContainer : const Color(0xFFDCE7FD))
+                      ? (dark
+                            ? pal.secondaryContainer
+                            : const Color(0xFFDCE7FD))
                       : (dark ? pal.elevated : const Color(0xFFF0F2F5)),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(
-                  icon,
-                  size: 24,
-                  color: on ? pal.beacon : pal.muted,
-                ),
+                child: Icon(icon, size: 24, color: on ? pal.beacon : pal.muted),
               ),
             ),
             const SizedBox(height: 6),

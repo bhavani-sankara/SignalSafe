@@ -34,10 +34,13 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
-  flutter_map: ^8.3.2
+  # The map: MapLibre draws our vector tiles online and offline.
+  maplibre: ^0.4.0
   latlong2: ^0.10.1
-  # Offline maps: reads the world PMTiles file, saves trip maps on the phone.
+  # Offline maps: downloads trip tiles from OpenFreeMap, saves them on the
+  # phone as one PMTiles file, and reads it back.
   pmtiles: ^2.2.0
+  http: ^1.5.0
   path_provider: ^2.1.6
   flutter_riverpod: ^3.5.0
   go_router: ^18.1.3
@@ -77,6 +80,12 @@ flutter:
   assets:
     - assets/mock/
     - assets/regions.json
+    # The map's look, fonts and icons (lib/maps/map_style.dart).
+    - assets/map/
+    - assets/map/sprites/
+    - assets/map/fonts/NotoSans-Regular/
+    - assets/map/fonts/NotoSans-Medium/
+    - assets/map/fonts/NotoSans-Italic/
     - assets/fonts/dm_sans/OFL.txt
 
   # DM Sans ships inside the app, so text looks right on first launch with

@@ -1,0 +1,10 @@
+{
+  "name": "signalsafe-map-style",
+  "private": true,
+  "type": "module",
+  "description": "Builds the app's MapLibre styles for OpenMapTiles vector tiles (OpenFreeMap).",
+  "scripts": {
+    "build": "node build_map_style.mjs && gl-style-validate ../../assets/map/style-light.json ../../assets/map/style-dark.json"
+  },
+  "devDependencies": { "@maplibre/maplibre-gl-style-spec": "26.8.0" }
+}
