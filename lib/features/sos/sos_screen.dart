@@ -243,6 +243,7 @@ class _SosScreenState extends ConsumerState<SosScreen> {
                       backgroundColor: pal.sos,
                       foregroundColor: Colors.white,
                       textStyle: const TextStyle(
+                        fontFamily: dmSans,
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
                       ),

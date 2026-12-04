@@ -30,12 +30,12 @@ abstract final class Motion {
   static const recenter = Duration(milliseconds: 1100);
 
   // ── Staging for the directions reveal ──────────────────────────────────
-  /// Sheet shows skeletons immediately, the camera starts, then routes draw,
-  /// then the time/signal bubbles pop in last.
-  static const routeDrawDelay = Duration(milliseconds: 380);
-  static const bubbleDelay = Duration(milliseconds: 900);
+  /// The routes are already loaded when this starts, so nothing waits: the
+  /// sheet shows them at once, the lines draw while the camera glides, then
+  /// the time/signal bubbles pop in, then the "signal drops here" callout.
+  static const reveal = Duration(milliseconds: 1200);
+  static const bubbleDelay = Duration(milliseconds: 500);
   static const bubbleStagger = Duration(milliseconds: 90);
-  static const skeletonHold = Duration(milliseconds: 750);
 
   // ── Curves ──────────────────────────────────────────────────────────────
   /// Things arriving: fast start, long soft settle.

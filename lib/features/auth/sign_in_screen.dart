@@ -422,7 +422,9 @@ class _HeroCopy extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   minimumSize: const Size(0, 40),
                   shape: const StadiumBorder(),
+                  // Button text styles replace the theme font, so name it.
                   textStyle: const TextStyle(
+                    fontFamily: dmSans,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -491,7 +493,9 @@ class _ModeSwitch extends StatelessWidget {
           child: Center(
             child: AnimatedDefaultTextStyle(
               duration: Motion.quick,
+              // Replaces the inherited style outright, so name the font.
               style: TextStyle(
+                fontFamily: dmSans,
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: signUp == up ? pal.text : pal.muted,
@@ -774,7 +778,11 @@ class _PrimaryButton extends StatelessWidget {
           shape: const StadiumBorder(),
           backgroundColor: pal.beacon,
           disabledBackgroundColor: pal.beacon.withValues(alpha: 0.6),
-          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          textStyle: const TextStyle(
+            fontFamily: dmSans,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         child: AnimatedSwitcher(
           duration: Motion.quick,
