@@ -42,9 +42,7 @@ GoRouter _router() {
         branches: [
           for (final name in ['map', 'trips', 'safety', 'community', 'profile'])
             StatefulShellBranch(
-              routes: [
-                GoRoute(path: '/$name', builder: (c, s) => page(name)),
-              ],
+              routes: [GoRoute(path: '/$name', builder: (c, s) => page(name))],
             ),
         ],
       ),

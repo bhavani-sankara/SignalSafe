@@ -7,9 +7,7 @@ import 'package:signalsafe/features/safety/safety_screen.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 
 void main() {
-  testWidgets('dark SOS action is a solid red with white text', (
-    tester,
-  ) async {
+  testWidgets('dark SOS action is a solid red with white text', (tester) async {
     final darkTheme = AppTheme.of(Brightness.dark);
     final container = ProviderContainer();
     addTearDown(container.dispose);
@@ -29,16 +27,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    final label = tester.widget<Text>(
-      find.text('Hold for SOS'),
-    );
+    final label = tester.widget<Text>(find.text('Hold for SOS'));
     expect(label.style?.color, Colors.white);
     final sirenIcons = tester.widgetList<Icon>(
       find.byIcon(PhosphorIconsFill.siren),
     );
-    expect(
-      sirenIcons.every((icon) => icon.color == Colors.white),
-      isTrue,
-    );
+    expect(sirenIcons.every((icon) => icon.color == Colors.white), isTrue);
   });
 }

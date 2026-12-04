@@ -137,7 +137,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Future<void> _choose(Place place, bool origin) async {
     if (widget.mode == 'save') return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
-    if (online && !origin && !await _haveStart()) return;
+    if (online && !origin && !await ensureRouteStart(context, ref)) return;
     if (!mounted) return;
     if (online) {
       setState(() => _planning = place.id);
@@ -170,72 +170,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// "Add place" in Trips: keeps [place] as a saved place (with its own
   /// name and spot, so it's still there after a restart) and goes back.
   Future<void> _save(Place place) async {
-    if (!await requireAccount(
-          context,
-          ref,
-          'Sign in to save places. They\'re backed up to your account.',
-        ) ||
-        !mounted) {
-      return;
-    }
-    var already = false;
-    ref.read(sessionProvider.notifier).update((s) {
-      final have = s.catalog.savedPlaces;
-      already = have.any((c) => c['id'] == place.id);
-      if (already) return s;
-      return s.copyWith(
-        catalog: s.catalog.withLive(place: place).withSavedPlaces([
-          ...have,
-          {
-            'id': place.id,
-            'label': place.name.split(',').first,
-            'name': place.name,
-            'lat': '${place.point.latitude}',
-            'lng': '${place.point.longitude}',
-          },
-        ]),
-      );
-    });
+    final already = await savePlace(context, ref, place);
+    if (already == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     context.pop();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          already
-              ? '${place.name.split(',').first} is already saved'
-              : 'Saved ${place.name.split(',').first}',
-        ),
-      ),
+      SnackBar(content: Text(savedPlaceText(place, already))),
     );
-  }
-
-  /// Routes start from "Your location" unless another start was picked.
-  /// Makes sure we know where that is, asking for location if needed.
-  /// False (with a note on screen) when we can't.
-  Future<bool> _haveStart() async {
-    final s = ref.read(sessionProvider);
-    if (s == null || s.origin.category != 'origin') return true;
-    if (ref.read(userLocationProvider).fix != null) return true;
-    final fix = await ensureLocation(context, ref, why: LocationWhy.route);
-    if (fix != null || !mounted) return fix != null;
-    final blocked =
-        ref.read(userLocationProvider).access == LocationAccess.blocked;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(
-          'Routes start from your location. Allow location to plan one, '
-          'or open Directions and choose a start point.',
-        ),
-        action: blocked
-            ? SnackBarAction(
-                label: 'Settings',
-                onPressed: () =>
-                    ref.read(userLocationProvider.notifier).openSettings(),
-              )
-            : null,
-      ),
-    );
-    return false;
   }
 
   /// The "Your location" row when choosing a start: needs location, and
@@ -699,6 +640,78 @@ class _SearchCredit extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Keeps [place] as a saved place (with its own name and spot, so it's still
+/// there after a restart). Needs an account. Returns whether it was already
+/// saved, or null when the person didn't sign in.
+Future<bool?> savePlace(
+  BuildContext context,
+  WidgetRef ref,
+  Place place,
+) async {
+  if (!await requireAccount(
+        context,
+        ref,
+        'Sign in to save places. They\'re backed up to your account.',
+      ) ||
+      !context.mounted) {
+    return null;
+  }
+  var already = false;
+  ref.read(sessionProvider.notifier).update((s) {
+    final have = s.catalog.savedPlaces;
+    already = have.any((c) => c['id'] == place.id);
+    if (already) return s;
+    return s.copyWith(
+      catalog: s.catalog.withLive(place: place).withSavedPlaces([
+        ...have,
+        {
+          'id': place.id,
+          'label': place.name.split(',').first,
+          'name': place.name,
+          'lat': '${place.point.latitude}',
+          'lng': '${place.point.longitude}',
+        },
+      ]),
+    );
+  });
+  return already;
+}
+
+/// "Saved Apollo Pharmacy" / "Apollo Pharmacy is already saved".
+String savedPlaceText(Place place, bool already) {
+  final name = place.name.split(',').first;
+  return already ? '$name is already saved' : 'Saved $name';
+}
+
+/// Routes start from "Your location" unless another start was picked.
+/// Makes sure we know where that is, asking for location if needed.
+/// False (with a note on screen) when we can't.
+Future<bool> ensureRouteStart(BuildContext context, WidgetRef ref) async {
+  final s = ref.read(sessionProvider);
+  if (s == null || s.origin.category != 'origin') return true;
+  if (ref.read(userLocationProvider).fix != null) return true;
+  final fix = await ensureLocation(context, ref, why: LocationWhy.route);
+  if (fix != null || !context.mounted) return fix != null;
+  final blocked =
+      ref.read(userLocationProvider).access == LocationAccess.blocked;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: const Text(
+        'Routes start from your location. Allow location to plan one, '
+        'or open Directions and choose a start point.',
+      ),
+      action: blocked
+          ? SnackBarAction(
+              label: 'Settings',
+              onPressed: () =>
+                  ref.read(userLocationProvider.notifier).openSettings(),
+            )
+          : null,
+    ),
+  );
+  return false;
 }
 
 /// The snackbar text when routes can't be loaded. Only blames the person's

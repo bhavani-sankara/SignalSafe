@@ -50,8 +50,18 @@ JourneyRoute _route(String id, double km, int min) => JourneyRoute(
   outlook: '',
   points: [_from.point, const LatLng(17.6, 79.0), _to.point],
   segments: [
-    RouteSegment(label: 'a', km: km / 2, min: min ~/ 2, levels: const {'all': 'good'}),
-    RouteSegment(label: 'b', km: km / 2, min: min ~/ 2, levels: const {'all': 'weak'}),
+    RouteSegment(
+      label: 'a',
+      km: km / 2,
+      min: min ~/ 2,
+      levels: const {'all': 'good'},
+    ),
+    RouteSegment(
+      label: 'b',
+      km: km / 2,
+      min: min ~/ 2,
+      levels: const {'all': 'weak'},
+    ),
   ],
   stats: const {
     'all': {'good': 50, 'moderate': 0, 'weak': 50, 'none': 0},
@@ -192,9 +202,7 @@ void main() {
   });
 
   test('long routes are thinned to a sensible size', () {
-    final line = [
-      for (var i = 0; i <= 20000; i++) LatLng(17 + i * 0.0001, 78),
-    ];
+    final line = [for (var i = 0; i <= 20000; i++) LatLng(17 + i * 0.0001, 78)];
     final thin = thinLine(line);
     expect(thin.length, lessThanOrEqualTo(1001));
     expect(thin.first, line.first);

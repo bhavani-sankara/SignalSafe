@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/assistant/assistant_screen.dart';
 import 'package:signalsafe/features/map/map_screen.dart';
 import 'package:signalsafe/maps/app_map.dart';
 import 'package:signalsafe/theme/app_theme.dart';
+import 'package:signalsafe/widgets/pills.dart';
 import 'package:signalsafe/widgets/spring_sheet.dart';
 
 Future<ProviderContainer> _pumpMap(
@@ -205,6 +207,108 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     expect(body.pixels, greaterThan(atRelease));
     await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('tapping a place the map draws opens it, with a red pin', (
+    tester,
+  ) async {
+    final container = await _pumpMap(tester);
+    final map = tester.widget<AppMap>(find.byType(AppMap));
+    final center = map.controller.center!;
+    final pharmacy = LatLng(center.latitude - 0.03, center.longitude + 0.05);
+    final town = LatLng(center.latitude - 0.05, center.longitude + 0.09);
+    AppMap.debugStandInFeatures = [
+      MapFeature(
+        name: 'Apollo Pharmacy',
+        kind: 'pharmacy',
+        point: pharmacy,
+        isPlaceName: false,
+      ),
+      MapFeature(
+        name: 'Kondapur',
+        kind: 'suburb',
+        point: town,
+        isPlaceName: true,
+      ),
+    ];
+    addTearDown(() => AppMap.debugStandInFeatures = const []);
+
+    await tester.tapAt(map.controller.toScreen(pharmacy)!);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Apollo Pharmacy'), findsOneWidget);
+    // Says what it is and where, from the names on the map: no lookup.
+    expect(find.textContaining('Pharmacy'), findsWidgets);
+    expect(find.text('Near Kondapur'), findsOneWidget);
+    expect(
+      find.byKey(ValueKey('picked-${pharmacy.latitude},${pharmacy.longitude}')),
+      findsOneWidget,
+    );
+
+    // Google-style actions, no photos/ratings/directory.
+    for (final pill in ['Directions', 'Start', 'Share']) {
+      expect(find.text(pill), findsOneWidget, reason: pill);
+    }
+    // The row scrolls sideways, like Google's.
+    await tester.dragUntilVisible(
+      find.text('Save'),
+      find.byType(PillRow),
+      const Offset(-120, 0),
+    );
+    expect(find.text('Save'), findsOneWidget);
+    tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(PillRow),
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position
+        .jumpTo(0);
+    await tester.pump();
+    // One spot's signal isn't shown: what matters is along the route.
+    expect(find.textContaining('signal here'), findsNothing);
+
+    // Directions (offline here) plans the trip to it.
+    await tester.tap(find.text('Directions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    final s = container.read(sessionProvider)!;
+    expect(s.destination.name, 'Apollo Pharmacy');
+    expect(s.destination.point, pharmacy);
+    expect(find.byTooltip('Swap start and destination'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('long-press drops a pin with coordinates', (tester) async {
+    await _pumpMap(tester);
+    final map = tester.widget<AppMap>(find.byType(AppMap));
+    final center = map.controller.center!;
+    final spot = map.controller.toScreen(
+      LatLng(center.latitude - 0.04, center.longitude - 0.06),
+    )!;
+    await tester.longPressAt(spot);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Dropped pin'), findsWidgets);
+    expect(find.byTooltip('Copy coordinates'), findsOneWidget);
+    expect(find.text('Directions'), findsOneWidget);
+
+    // Closing the sheet takes the pin away again.
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Dropped pin'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('picked-'),
+      ),
+      findsNothing,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -14,7 +14,10 @@ void main() {
     // The card says how long you'd be without your network, in minutes,
     // not an unexplained "68 signal" score.
     expect(find.textContaining('Offline plan'), findsNothing);
-    expect(find.textContaining('54m with weak or no Jio signal'), findsOneWidget);
+    expect(
+      find.textContaining('54m with weak or no Jio signal'),
+      findsOneWidget,
+    );
     expect(find.text('Prepared offline'), findsNothing);
     // Recent searches live in search, not here.
     expect(find.text('Recent searches'), findsNothing);

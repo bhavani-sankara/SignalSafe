@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, HapticFeedback;
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:phosphor_icons/phosphor_icons.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/places_and_routes.dart';
@@ -18,21 +21,28 @@ import '../../core/sim.dart' show networkKnownProvider;
 import '../../maps/app_map.dart';
 import '../../maps/map_style.dart' show MapLook;
 import '../../maps/offline_maps.dart' show offlineMapsProvider;
-import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/location_sheet.dart';
 import '../../widgets/map_motion.dart';
+import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/spring_sheet.dart';
 import '../../widgets/staged_sheet.dart';
 import '../assistant/assistant_screen.dart' show assistantShowRoute;
 import '../auth/require_account.dart';
+import 'live_routes.dart' show LiveCatalog, planLiveTrip;
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 import 'offline_map_sheet.dart';
-import 'search_screen.dart' show searchAreaProvider;
+import 'search_screen.dart'
+    show
+        ensureRouteStart,
+        routeFailureText,
+        savePlace,
+        savedPlaceText,
+        searchAreaProvider;
 
 /// Explore = looking around (search pill + chips + "around you" sheet).
 /// Directions = a route between two places is on screen.
@@ -76,6 +86,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
   String? _category;
   bool _essentials = true;
   bool _blackspots = true;
+
+  /// The red pin on a place you tapped on the map, or where you long-pressed.
+  /// Shown while its sheet is open.
+  LatLng? _picked;
 
   @override
   void initState() {
@@ -427,7 +441,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         onUserMove: () {
           if (_map.isAnimating) _map.stop();
         },
-        onLongPress: (pt) => _droppedPin(context, session, pt),
+        // Like Google Maps: tap a place the map draws (a shop, a hospital,
+        // a town name) to open it; long-press anywhere to drop a pin.
+        onFeatureTap: (f) => _mapPlace(context, f),
+        onLongPress: (pt) => _droppedPin(context, pt),
         // Tapping empty map tucks the sheet back down (Drive keeps its
         // header and pill row; Explore keeps the area strip).
         onTap: (_) {
@@ -449,6 +466,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         lines: directions ? _routeLines(session, pal) : const [],
         markers: [
           ..._poiMarkers(context, session, pal),
+          if (_picked case final picked?) _pickedPin(picked, pal),
           if (directions) ..._routeMarkers(context, session, pal),
           if (showPuck)
             MapMarker(
@@ -737,6 +755,25 @@ class _MapScreenState extends ConsumerState<MapScreen>
       }
     }
     return markers;
+  }
+
+  /// The red pin on what you picked on the map. Drops in from above.
+  MapMarker _pickedPin(LatLng point, SignalPalette pal) {
+    return MapMarker(
+      key: ValueKey('picked-${point.latitude},${point.longitude}'),
+      point: point,
+      size: const Size(48, 56),
+      alignment: Alignment.bottomCenter,
+      child: IgnorePointer(
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: Icon(PhosphorIconsFill.mapPin, size: 42, color: pal.sos)
+              .animate()
+              .moveY(begin: -18, end: 0, duration: 260.ms, curve: Motion.enter)
+              .fadeIn(duration: 120.ms),
+        ),
+      ),
+    );
   }
 
   MapMarker _destinationPin(
@@ -1102,7 +1139,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _placeSheet(BuildContext context, Place place) {
+  Future<void> _placeSheet(
+    BuildContext context,
+    Place place, {
+    String? kindWord,
+    bool showCoordinates = false,
+  }) {
     final pal = context.palette;
     final session = ref.read(sessionProvider)!;
     final you = whereYouAre(
@@ -1121,12 +1163,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
               .then((r) => r.isEmpty ? null : r.first)
               .catchError((Object _) => null);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final op = session.preferredOperator;
-    final level = ref.read(signalProvider)?.levelAt(place.point, op) ?? 'none';
-    showStagedSheet<void>(
+    final inCatalog = session.catalog.places.any((p) => p.id == place.id);
+    String? busy; // 'directions' or 'start' while routes load
+    return showStagedSheet<void>(
       context: context,
       title: place.name,
-      subtitle: place.subtitle,
+      subtitle: place.subtitle.isEmpty ? null : place.subtitle,
       leading: Container(
         width: 48,
         height: 48,
@@ -1148,67 +1190,122 @@ class _MapScreenState extends ConsumerState<MapScreen>
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: _DriveLine(
-                category: _categoryWord(place.category),
+                category: kindWord ?? _categoryWord(place.category),
                 you: you,
                 place: place.point,
                 drive: drive,
               ),
             ),
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  SignalBars(level: level),
-                  const SizedBox(width: 8),
-                  Text(
-                    level == 'none'
-                        ? 'No ${operatorLabel(op)} signal here'
-                        : '${operatorLabel(op)}: ${levelWord(level).toLowerCase()} signal here',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: pal.level(level),
-                    ),
-                  ),
-                ],
+            if (showCoordinates) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: _CoordinatesRow(point: place.point),
               ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.of(sheetContext).pop();
-                      ref.read(sessionProvider.notifier).update((s) {
-                        final recent = [
-                          place.name,
-                          ...s.recents.where((r) => r != place.name),
-                        ].take(8).toList();
-                        return s.copyWith(
-                          destinationId: place.id,
-                          recents: recent,
+            ],
+            // No "signal here" line: one spot's signal doesn't help you
+            // decide anything. Signal along the way shows once you tap
+            // Directions, where it matters.
+            const SizedBox(height: 14),
+            // Like Google Maps' place sheet: Directions, Start, Share, Save.
+            StatefulBuilder(
+              builder: (context, setPills) {
+                Future<void> go({required bool start}) async {
+                  if (busy != null) return;
+                  setPills(() => busy = start ? 'start' : 'directions');
+                  final ok = await _directionsTo(
+                    sheetContext,
+                    place,
+                    inCatalog: inCatalog,
+                  );
+                  if (!sheetContext.mounted) return;
+                  if (!ok) {
+                    setPills(() => busy = null);
+                    return;
+                  }
+                  Navigator.of(sheetContext).pop();
+                  if (start && context.mounted) {
+                    _start(context, ref.read(sessionProvider)!);
+                  }
+                }
+
+                return PillRow(
+                  children: [
+                    ActionPill(
+                      icon: PhosphorIconsFill.arrowBendUpRight,
+                      label: busy == 'directions'
+                          ? 'Finding routes…'
+                          : 'Directions',
+                      tone: PillTone.filled,
+                      onTap: () => go(start: false),
+                    ),
+                    ActionPill(
+                      icon: PhosphorIconsRegular.navigationArrow,
+                      label: busy == 'start' ? 'Finding routes…' : 'Start',
+                      onTap: () => go(start: true),
+                    ),
+                    ActionPill(
+                      icon: PhosphorIconsRegular.shareNetwork,
+                      label: 'Share',
+                      onTap: () => _sharePlace(sheetContext, place),
+                    ),
+                    ActionPill(
+                      icon: PhosphorIconsRegular.bookmarkSimple,
+                      label: 'Save',
+                      onTap: () async {
+                        final already = await savePlace(
+                          sheetContext,
+                          ref,
+                          place,
                         );
-                      });
-                      _enterDirections(ref.read(sessionProvider)!);
-                    },
-                    icon: const Icon(
-                      PhosphorIconsFill.arrowBendUpRight,
-                      size: 18,
+                        if (already == null || !sheetContext.mounted) return;
+                        ScaffoldMessenger.of(sheetContext).showSnackBar(
+                          SnackBar(
+                            content: Text(savedPlaceText(place, already)),
+                          ),
+                        );
+                      },
                     ),
-                    label: const Text('Directions'),
-                  ),
-                ],
-              ),
+                  ],
+                );
+              },
             ),
           ],
         ),
       ),
     );
+  }
+
+  /// Opens the phone's share sheet with the place's name and a map link
+  /// anyone can open, whatever maps app they use.
+  Future<void> _sharePlace(BuildContext context, Place place) async {
+    final p = place.point;
+    final at =
+        '${p.latitude.toStringAsFixed(6)},${p.longitude.toStringAsFixed(6)}';
+    final text = [
+      place.name,
+      if (place.subtitle.isNotEmpty) place.subtitle,
+      'https://www.google.com/maps/search/?api=1&query=$at',
+    ].join('\n');
+    final box = context.findRenderObject() as RenderBox?;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: text,
+          subject: place.name,
+          sharePositionOrigin: box == null
+              ? null
+              : box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
+    } on Object {
+      // No share sheet (some desktop browsers): copy it instead.
+      await Clipboard.setData(ClipboardData(text: text));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Link copied')));
+      }
+    }
   }
 
   String _categoryWord(String c) => switch (c) {
@@ -1270,17 +1367,173 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _droppedPin(BuildContext context, Session session, LatLng point) {
-    Place? nearest;
-    var best = double.infinity;
-    for (final place in session.catalog.places) {
-      final m = distance(point, place.point);
-      if (m < best) {
-        best = m;
-        nearest = place;
+  /// A place the map draws was tapped: pin it and open its sheet.
+  Future<void> _mapPlace(BuildContext context, MapFeature f) async {
+    HapticFeedback.selectionClick();
+    setState(() => _picked = f.point);
+    // "Near Gachibowli" under a shop's name; a town needs no "near".
+    final near = f.isPlaceName ? null : await _map.placeNameNear(f.point);
+    if (!context.mounted || _picked != f.point) return;
+    final place = Place(
+      id: _mapPlaceId(f.point),
+      name: f.name,
+      category: _featureCategory(f.kind),
+      point: f.point,
+      subtitle: near == null || near == f.name ? '' : 'Near $near',
+    );
+    await _placeSheet(context, place, kindWord: _featureWord(f));
+    if (mounted && _picked == f.point) setState(() => _picked = null);
+  }
+
+  /// Long-press: drop a pin there, like Google Maps, and show what we know
+  /// about that spot (signal, distance, coordinates) with Directions.
+  Future<void> _droppedPin(BuildContext context, LatLng point) async {
+    HapticFeedback.mediumImpact();
+    setState(() => _picked = point);
+    final near = await _map.placeNameNear(point);
+    if (!context.mounted || _picked != point) return;
+    final place = Place(
+      id: _mapPlaceId(point),
+      name: 'Dropped pin',
+      category: 'destination',
+      point: point,
+      subtitle: near == null ? '' : 'Near $near',
+    );
+    await _placeSheet(
+      context,
+      place,
+      // The title already says "Dropped pin".
+      kindWord: '',
+      showCoordinates: true,
+    );
+    if (mounted && _picked == point) setState(() => _picked = null);
+  }
+
+  /// One id per spot, so picking the same place twice doesn't add it twice.
+  String _mapPlaceId(LatLng p) =>
+      'map_${p.latitude.toStringAsFixed(5)}_${p.longitude.toStringAsFixed(5)}';
+
+  /// The app's own category for a map icon, so the sheet shows our icon.
+  String _featureCategory(String kind) => switch (kind) {
+    'hospital' || 'doctors' || 'dentist' || 'clinic' => 'hospital',
+    'police' => 'police',
+    'fuel' => 'fuel',
+    'lodging' => 'hotel',
+    'restaurant' || 'fast_food' || 'cafe' || 'food_court' => 'restaurant',
+    'bank' || 'atm' => 'atm',
+    _ => 'place',
+  };
+
+  /// "Pharmacy", "Bus stop", "Town": what the tapped thing is, in words.
+  String _featureWord(MapFeature f) {
+    const words = {
+      'fast_food': 'Fast food',
+      'cafe': 'Café',
+      'ice_cream': 'Ice cream',
+      'doctors': 'Doctor',
+      'fire_station': 'Fire station',
+      'fuel': 'Fuel',
+      'bus': 'Bus stop',
+      'railway': 'Station',
+      'ferry_terminal': 'Ferry terminal',
+      'harbor': 'Harbour',
+      'aerodrome': 'Airport',
+      'airport': 'Airport',
+      'campsite': 'Campsite',
+      'college': 'College',
+      'art_gallery': 'Art gallery',
+      'post': 'Post office',
+      'drinking_water': 'Drinking water',
+      'shop': 'Shop',
+      'grocery': 'Grocery',
+      'clothing_store': 'Clothes shop',
+      'books': 'Bookshop',
+      'hairdresser': 'Salon',
+      'lodging': 'Stay',
+      'place_of_worship': 'Place of worship',
+      'isolated_dwelling': 'Settlement',
+    };
+    final known = words[f.kind];
+    if (known != null) return known;
+    if (f.kind.isEmpty) return f.isPlaceName ? 'Area' : 'Place';
+    final w = f.kind.replaceAll('_', ' ');
+    return w[0].toUpperCase() + w.substring(1);
+  }
+
+  /// Directions to a place picked on the map. Online, real routes are fetched
+  /// first, exactly like picking it in search. False (with a note on screen)
+  /// when that didn't work, so the sheet stays open.
+  Future<bool> _directionsTo(
+    BuildContext context,
+    Place place, {
+    bool inCatalog = false,
+  }) async {
+    // A place the app already knows (a help point, your destination) has
+    // its routes: just switch to it.
+    final online = !inCatalog && ref.read(placesAndRoutesProvider) != null;
+    if (online && !await ensureRouteStart(context, ref)) return false;
+    if (online) {
+      try {
+        await planLiveTrip(ref, destination: place);
+      } on Object catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(routeFailureText(e, place.name))),
+          );
+        }
+        return false;
       }
     }
-    if (nearest != null) _placeSheet(context, nearest);
+    if (!mounted) return false;
+    ref.read(sessionProvider.notifier).update((s) {
+      final recent = [
+        place.name,
+        ...s.recents.where((r) => r != place.name),
+      ].take(8).toList();
+      return s.copyWith(
+        catalog: inCatalog ? s.catalog : s.catalog.withLive(place: place),
+        destinationId: place.id,
+        recents: recent,
+      );
+    });
+    setState(() => _picked = null);
+    _enterDirections(ref.read(sessionProvider)!);
+    return true;
+  }
+}
+
+/// "17.44021, 78.34893" with a copy button, for a dropped pin.
+class _CoordinatesRow extends StatelessWidget {
+  const _CoordinatesRow({required this.point});
+
+  final LatLng point;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final text =
+        '${point.latitude.toStringAsFixed(5)}, '
+        '${point.longitude.toStringAsFixed(5)}';
+    return Row(
+      children: [
+        Icon(PhosphorIconsRegular.crosshair, size: 16, color: pal.muted),
+        const SizedBox(width: 6),
+        Text(text, style: dataStyle(context, size: 13)),
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: 'Copy coordinates',
+          visualDensity: VisualDensity.compact,
+          iconSize: 18,
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: text));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('Coordinates copied')));
+          },
+          icon: Icon(PhosphorIconsRegular.copy, color: pal.muted),
+        ),
+      ],
+    );
   }
 }
 
@@ -1579,14 +1832,14 @@ class _DriveLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final from = you;
-    if (from == null) return MetaLine([category]);
+    if (from == null) return MetaLine([if (category.isNotEmpty) category]);
     final straight = distance(from, place) / 1000;
     return FutureBuilder<PlannedRoute?>(
       future: drive,
       builder: (context, snap) {
         final r = snap.data;
         return MetaLine([
-          category,
+          if (category.isNotEmpty) category,
           if (r != null) ...[
             '${_km(r.distanceKm)} by road',
             '${formatDuration(r.durationMin)} drive',

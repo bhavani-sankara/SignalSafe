@@ -7,16 +7,19 @@ import 'package:signalsafe/features/assistant/assistant_screen.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('a new install has not seen the tour; finishing it is remembered',
-      () async {
-    final store = LocalStore(MemoryKeyValue());
-    expect(store.tourSeen(), isFalse);
-    await store.markTourSeen();
-    expect(store.tourSeen(), isTrue);
-  });
+  test(
+    'a new install has not seen the tour; finishing it is remembered',
+    () async {
+      final store = LocalStore(MemoryKeyValue());
+      expect(store.tourSeen(), isFalse);
+      await store.markTourSeen();
+      expect(store.tourSeen(), isTrue);
+    },
+  );
 
-  testWidgets('no trip until a destination is picked, and ideas follow',
-      (tester) async {
+  testWidgets('no trip until a destination is picked, and ideas follow', (
+    tester,
+  ) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     await tester.runAsync(() => container.read(catalogProvider.future));
@@ -38,8 +41,9 @@ void main() {
     expect(signalCheckIdeas(planned).first, contains('Srisailam'));
   });
 
-  testWidgets('an unknown network is "my network", never an assumed name',
-      (tester) async {
+  testWidgets('an unknown network is "my network", never an assumed name', (
+    tester,
+  ) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     await tester.runAsync(() => container.read(catalogProvider.future));
