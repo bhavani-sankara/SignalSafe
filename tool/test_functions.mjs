@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import {
   isPoint,
+  nearFirst,
   placesFromGeoapify,
   placesFromPelias,
   routesFromOrs,
@@ -147,3 +148,21 @@ assert.equal(Math.round(straightKm(gachibowli, srisailam)), 162);
 assert.equal(straightKm(gachibowli, gachibowli), 0);
 assert.ok(straightKm({ lat: 0, lng: 179.9 }, { lat: 0, lng: -179.9 }) < 25);
 console.log("straightKm ok");
+
+// Places around you come first; far ones stay, after them, in provider order.
+{
+  const hyd = { lat: 17.44, lng: 78.35 };
+  const got = nearFirst([
+    { name: "Sarat City Capital Mall", lat: 17.46, lng: 78.36 },
+    { name: "Capital Mall", lat: 24.45, lng: 54.38 }, // Abu Dhabi
+    { name: "LuLu Capital Mall", lat: 24.45, lng: 54.38 },
+    { name: "Capital Mall Kukatpally", lat: 17.49, lng: 78.41 },
+  ], hyd).map((p) => p.name);
+  assert.deepEqual(got, [
+    "Sarat City Capital Mall",
+    "Capital Mall Kukatpally",
+    "Capital Mall",
+    "LuLu Capital Mall",
+  ]);
+  assert.deepEqual(nearFirst([{ lat: 1, lng: 1 }], undefined), [{ lat: 1, lng: 1 }]);
+}

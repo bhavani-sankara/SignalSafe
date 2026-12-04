@@ -28,8 +28,12 @@ import {
   limitMessage,
   take,
 } from "../_shared/limits.ts";
-import { type PlaceHit, placesFromGeoapify, placesFromPelias } from
-  "../_shared/shape.ts";
+import {
+  nearFirst,
+  type PlaceHit,
+  placesFromGeoapify,
+  placesFromPelias,
+} from "../_shared/shape.ts";
 
 const GEOAPIFY = Deno.env.get("GEOAPIFY_URL") ?? "https://api.geoapify.com";
 // openrouteservice's geocoder (Pelias) moved from
@@ -140,7 +144,10 @@ Deno.serve(async (req) => {
       continue;
     }
     try {
-      const places = await t.time(name, search(ask));
+      const near = ask.lat !== undefined && ask.lng !== undefined
+        ? { lat: ask.lat, lng: ask.lng }
+        : undefined;
+      const places = nearFirst(await t.time(name, search(ask)), near);
       return json({ places, source: name }, 200, t.header());
     } catch (e) {
       // Never log the query itself: it can be someone's home address.

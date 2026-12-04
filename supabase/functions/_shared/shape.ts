@@ -128,6 +128,24 @@ export function placesFromGeoapify(reply: any): PlaceHit[] {
   return out;
 }
 
+/**
+ * Puts places within [nearKm] of [near] first, keeping the provider's order
+ * inside each group. The providers treat "near" as a hint only, so a search
+ * for "Sarath City Capital Mall" from Hyderabad came back with Abu Dhabi's
+ * Capital Mall second. Far places stay in the list (someone may mean them),
+ * just after the ones around you.
+ */
+export function nearFirst<T extends LatLng>(
+  places: T[],
+  near: LatLng | undefined,
+  nearKm = 150,
+): T[] {
+  if (!near) return places;
+  const close = places.filter((p) => straightKm(near, p) <= nearKm);
+  const far = places.filter((p) => straightKm(near, p) > nearKm);
+  return [...close, ...far];
+}
+
 // ── OpenRouteService geocoding (Pelias) → our place shape ──────────────────
 
 // The backup when Geoapify is down or out of quota.
