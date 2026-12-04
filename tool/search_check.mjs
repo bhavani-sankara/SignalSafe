@@ -15,9 +15,9 @@
 // in the map data our free search uses (OpenStreetMap), not a bug in the app.
 
 const URL = process.env.SUPABASE_URL ??
-  "https://qklgdscmtmfbgcfstyha.supabase.co";
+  "https://kpuzcbwuhvngebbixgbc.supabase.co";
 const KEY = process.env.SUPABASE_ANON_KEY ??
-  "sb_publishable_SIrZ3U6hkaePHOn155YTuA_VlwmEoml";
+  "sb_publishable_1lxN1b3p6HE0MnnSdJuwcQ_t58j8IT0";
 const [lat, lng] = (process.env.NEAR ?? "17.4401,78.3489").split(",")
   .map(Number);
 

@@ -40,6 +40,14 @@ if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   echo "base=" >> "$out"; everything; exit 0
 fi
 
+# A new target project (PROJECT_REF changed in the workflow) starts empty, so
+# it needs every migration and every function, not just what changed.
+ref_at() { git show "$1:.github/workflows/deploy-supabase.yml" 2>/dev/null | sed -n 's/^ *PROJECT_REF: *//p' | head -1; }
+if [ "$(ref_at "$base")" != "$(ref_at "$head")" ]; then
+  echo "PROJECT_REF changed since $base ($(ref_at "$base") -> $(ref_at "$head")): deploying everything to the new project."
+  echo "base=$base" >> "$out"; everything; exit 0
+fi
+
 echo "base=$base" >> "$out"
 changed="$(git diff --name-only "$base" "$head" -- supabase/)"
 echo "Changed under supabase/ since $base:"; echo "${changed:-  (nothing)}"

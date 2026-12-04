@@ -147,13 +147,13 @@ Bhramaramba temple" for SOS messages, using landmarks in `pois` (imported from O
 Keys stay on the server, never in the app. Setting a key is a one-time step (from the repo folder):
 
 ```sh
-npx supabase secrets set ORS_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
-npx supabase secrets set GEOAPIFY_API_KEY=<your key> --project-ref qklgdscmtmfbgcfstyha
+npx supabase secrets set ORS_API_KEY=<your key> --project-ref kpuzcbwuhvngebbixgbc
+npx supabase secrets set GEOAPIFY_API_KEY=<your key> --project-ref kpuzcbwuhvngebbixgbc
 ```
 
 Deploying the functions themselves happens automatically after a merge (see
 [Automatic deploys](#automatic-deploys)). By hand, if you ever need it:
-`npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha`.
+`npx supabase functions deploy route search nearest-help --project-ref kpuzcbwuhvngebbixgbc`.
 
 These functions take signed-out calls too (`verify_jwt = false` in `config.toml`): people plan
 routes and search before making an account, and the app's publishable key isn't a JWT anyway.
@@ -180,7 +180,7 @@ and landmarks into `pois` (they power "nearest hospital" and the "near X" line i
 ```sh
 pip install osmium requests
 python tool/import_osm_pois.py southern-zone-latest.osm.pbf --dry-run   # just count
-set SUPABASE_URL=https://qklgdscmtmfbgcfstyha.supabase.co
+set SUPABASE_URL=https://kpuzcbwuhvngebbixgbc.supabase.co
 set SUPABASE_SECRET_KEY=sb_secret_...    # Project Settings → API Keys; never commit or share
 python tool/import_osm_pois.py southern-zone-latest.osm.pbf
 ```
@@ -206,8 +206,8 @@ passes within 3 km (if their blackspot alerts are on). To switch it on:
 
 1. Firebase console → create a project → Project settings → Service accounts → **Generate new
    private key** (a JSON file). Keep it secret.
-2. `npx supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)" --project-ref qklgdscmtmfbgcfstyha`
-3. `npx supabase functions deploy push-report-alert --project-ref qklgdscmtmfbgcfstyha`
+2. `npx supabase secrets set FCM_SERVICE_ACCOUNT="$(cat service-account.json)" --project-ref kpuzcbwuhvngebbixgbc`
+3. `npx supabase functions deploy push-report-alert --project-ref kpuzcbwuhvngebbixgbc`
 4. Dashboard → Database → Webhooks → new: table `reports`, event Insert, type Supabase Edge
    Functions, function `push-report-alert`. Keep the **Authorization** header the dashboard
    adds (the service-role key): the function refuses any caller without it, so nobody can

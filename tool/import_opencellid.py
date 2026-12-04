@@ -10,7 +10,7 @@ supabase/migrations/*_signal_coverage.sql). Run it on your computer:
 
     # upload (secret key from Supabase > Project Settings > API keys;
     # keep it in your terminal, never in the app or the repo)
-    export SUPABASE_URL=https://qklgdscmtmfbgcfstyha.supabase.co
+    export SUPABASE_URL=https://kpuzcbwuhvngebbixgbc.supabase.co
     export SUPABASE_SECRET_KEY=...
     python3 tool/import_opencellid.py 404.csv.gz 405.csv.gz --bbox 77,15,81,19 --rebuild
 

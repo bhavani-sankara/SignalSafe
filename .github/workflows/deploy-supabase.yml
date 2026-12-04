@@ -37,7 +37,7 @@ permissions:
   actions: read
 
 env:
-  PROJECT_REF: qklgdscmtmfbgcfstyha
+  PROJECT_REF: kpuzcbwuhvngebbixgbc
 
 jobs:
   deploy:

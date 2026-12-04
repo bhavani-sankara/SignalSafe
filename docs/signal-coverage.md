@@ -37,7 +37,7 @@ Score → level: ≥ 0.75 good, ≥ 0.5 moderate, ≥ 0.25 weak, below that none
 
 ```sh
 python3 tool/import_opencellid.py 404.csv.gz 405.csv.gz --bbox 77,15,81,19 --dry-run
-export SUPABASE_URL=https://qklgdscmtmfbgcfstyha.supabase.co
+export SUPABASE_URL=https://kpuzcbwuhvngebbixgbc.supabase.co
 export SUPABASE_SECRET_KEY=...   # your terminal only, never the app or the repo
 python3 tool/import_opencellid.py 404.csv.gz 405.csv.gz --bbox 77,15,81,19 --rebuild
 ```
