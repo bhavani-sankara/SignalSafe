@@ -77,7 +77,10 @@ jobs:
       - uses: supabase/setup-cli@v1
         if: steps.plan.outputs.migrations == 'true' || steps.plan.outputs.functions != ''
         with:
-          version: latest
+          # Pinned: "latest" makes the action ask GitHub's API for the newest
+          # release without a token, which hits the shared rate limit and
+          # fails the deploy. Bump this by hand when needed.
+          version: 3.5.0
 
       # Migrations go first: new function code may rely on new tables or RPCs.
       - name: Apply new database migrations
