@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart'
     show FunctionsFetchException, FunctionsHttpException;
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:signalsafe/backend/backend.dart' show backendEnabledProvider;
 import 'package:signalsafe/backend/places_and_routes.dart';
 import 'package:signalsafe/core/location.dart';
 import 'package:signalsafe/core/session.dart';
@@ -236,6 +237,79 @@ void main() {
       });
     }
   });
+
+  _searchWithoutGps();
+}
+
+void _searchWithoutGps() {
+  testWidgets(
+    'before a GPS fix: ranks near the map on screen, shows no made-up km',
+    (tester) async {
+      final asked = <Map<String, dynamic>>[];
+      final api = PlacesAndRoutes((name, body) async {
+        asked.add(body);
+        return {
+          'places': [
+            {
+              'id': 'node/7',
+              'name': 'India Gate',
+              'subtitle': 'New Delhi, Delhi, India',
+              'category': 'amenity',
+              'lat': 28.6129,
+              'lng': 77.2295,
+            },
+          ],
+          'source': 'Geoapify',
+        };
+      });
+      const delhi = LatLng(28.61, 77.21);
+      final container = ProviderContainer(
+        overrides: [
+          backendEnabledProvider.overrideWithValue(true),
+          placesAndRoutesProvider.overrideWithValue(api),
+          // Location not allowed: no fix, so the session still sits on the
+          // bundled catalog's Gachibowli spot.
+          locationPlatformProvider.overrideWithValue(_NoGps()),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.runAsync(() => container.read(catalogProvider.future));
+      container.read(searchAreaProvider.notifier).set(delhi);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: SearchScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'india gate');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(asked.single['lat'], delhi.latitude);
+      expect(asked.single['lng'], delhi.longitude);
+      // Not "1,100 km" from a demo spot the person has never been to.
+      expect(find.text('New Delhi, Delhi, India'), findsOneWidget);
+      expect(find.textContaining('km'), findsNothing);
+    },
+  );
+}
+
+class _NoGps implements LocationPlatform {
+  @override
+  Future<bool> servicesOn() async => true;
+  @override
+  Future<LocationAccess> check() async => LocationAccess.denied;
+  @override
+  Future<LocationAccess> request() async => LocationAccess.denied;
+  @override
+  Future<LatLng?> lastKnown() async => null;
+  @override
+  Future<LatLng?> current({Duration timeLimit = Duration.zero}) async => null;
+  @override
+  Future<bool> openAppSettings() async => true;
+  @override
+  Future<bool> openLocationSettings() async => true;
 }
 
 class _Here implements LocationPlatform {
