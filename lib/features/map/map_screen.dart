@@ -20,7 +20,6 @@ import '../../core/sim.dart' show networkKnownProvider;
 import '../../maps/app_map.dart';
 import '../../maps/map_style.dart' show MapLook;
 import '../../maps/offline_maps.dart' show offlineMapsProvider;
-import '../../signal/signal_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
@@ -1139,8 +1138,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final session = ref.read(sessionProvider)!;
     final km = distance(session.here, place.point) / 1000;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final op = session.preferredOperator;
-    final level = ref.read(signalProvider)?.levelAt(place.point, op) ?? 'none';
     final inCatalog = session.catalog.places.any((p) => p.id == place.id);
     var planning = false;
     return showStagedSheet<void>(
@@ -1180,26 +1177,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 child: _CoordinatesRow(point: place.point),
               ),
             ],
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                children: [
-                  SignalBars(level: level),
-                  const SizedBox(width: 8),
-                  Text(
-                    level == 'none'
-                        ? 'No ${operatorLabel(op)} signal here'
-                        : '${operatorLabel(op)}: ${levelWord(level).toLowerCase()} signal here',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: pal.level(level),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            // No "signal here" line: one spot's signal doesn't help you
+            // decide anything. Signal along the way shows once you tap
+            // Directions, where it matters.
             const SizedBox(height: 16),
             SizedBox(
               height: 44,
