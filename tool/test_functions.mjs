@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import {
   isPoint,
   nearFirst,
-  realisticDriveMin,
   wantsJoinedRetry,
   withJoined,
   placesFromGeoapify,
@@ -100,7 +99,7 @@ const byRoad = rankByRoad(pts, {
   distances: [[21000, 6400, null]],
 });
 assert.deepEqual(byRoad.map((p) => p.id), ["b", "a", "c"]);
-assert.equal(byRoad[0].driveMin, 16); // 8 min on empty roads, made realistic
+assert.equal(byRoad[0].driveMin, 8);
 assert.equal(byRoad[0].roadKm, 6.4);
 assert.equal(byRoad[2].driveMin, null);
 // No matrix: straight-line order kept, no drive times.
@@ -194,29 +193,4 @@ console.log("straightKm ok");
     ["g:lk"],
   );
   console.log("joined retry ok");
-}
-
-// Realistic drive times land within ~12% of Google Maps on the six trips
-// they were calibrated on (Rehaan, 2026-12-04, from Gachibowli).
-{
-  const trips = [
-    // [name, ORS km, ORS min, Google min]
-    ["Inorbit Mall", 5.9, 9, 21],
-    ["Charminar", 20.7, 29, 61],
-    ["Secunderabad station", 21, 30, 59],
-    ["Airport", 32.4, 26, 43],
-    ["Warangal", 213.4, 147, 212],
-    ["Srisailam", 223.7, 162, 282],
-  ];
-  for (const [name, km, orsMin, google] of trips) {
-    const ours = realisticDriveMin(km, orsMin * 60);
-    const off = Math.abs(ours - google) / google;
-    assert.ok(off <= 0.12, `${name}: ${ours} min vs Google ${google} (${Math.round(off * 100)}% off)`);
-  }
-  assert.equal(realisticDriveMin(0, 0), 0);
-  // Routes from ORS: realistic only when asked (driving), as-is for bikes.
-  const fc = { features: [{ properties: { summary: { distance: 20700, duration: 1740 }, segments: [] }, geometry: { coordinates: [] } }] };
-  assert.equal(routesFromOrs(fc)[0].durationMin, 29);
-  assert.equal(routesFromOrs(fc, 400, { driving: true })[0].durationMin, 61);
-  console.log("realistic drive times ok");
 }

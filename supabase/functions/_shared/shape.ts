@@ -44,35 +44,6 @@ export const round5 = (n: number) => Math.round(n * 1e5) / 1e5;
 
 // ── OpenRouteService → our route shape ──────────────────────────────────────
 
-/**
- * A realistic drive time in minutes, from openrouteservice's distance and
- * time. ORS assumes empty roads at the speed limit, so in India its times
- * came out roughly half of what people actually take. Calibrated
- * 2026-12-04 against Google Maps (car, leaving at 2 PM on a weekday) for six
- * trips from Gachibowli, Hyderabad:
- *
- *   trip              ORS avg   ORS    Google   ratio
- *   Inorbit Mall      39 km/h    9 m     21 m   2.33
- *   Charminar         43 km/h   29 m     61 m   2.10
- *   Secunderabad stn  42 km/h   30 m     59 m   1.97
- *   Airport (ORR)     75 km/h   26 m     43 m   1.65
- *   Warangal          87 km/h  147 m    212 m   1.44
- *   Srisailam         83 km/h  162 m    282 m   1.74
- *
- * The slower ORS thinks the trip is (city streets), the more it's off. So:
- * ×2.1 up to 45 km/h on average, ×1.55 from 80 km/h (highways), and a
- * straight line between. That lands within ~10% of Google on all six.
- * Driving only: the cycling profile's speeds are a rider's, not traffic's.
- */
-export function realisticDriveMin(distanceKm: number, orsSeconds: number): number {
-  if (!(orsSeconds > 0)) return 0;
-  const avgKmh = distanceKm / (orsSeconds / 3600);
-  const slow = 45, fast = 80, cityFactor = 2.1, highwayFactor = 1.55;
-  const t = Math.min(1, Math.max(0, (avgKmh - slow) / (fast - slow)));
-  const factor = cityFactor + (highwayFactor - cityFactor) * t;
-  return Math.max(1, Math.round((orsSeconds * factor) / 60));
-}
-
 export type Route = {
   distanceKm: number;
   durationMin: number;
@@ -80,12 +51,8 @@ export type Route = {
   steps: { text: string; distanceKm: number }[];
 };
 
-export function routesFromOrs(
-  // deno-lint-ignore no-explicit-any
-  geojson: any,
-  maxPoints = 400,
-  { driving = false }: { driving?: boolean } = {},
-): Route[] {
+// deno-lint-ignore no-explicit-any
+export function routesFromOrs(geojson: any, maxPoints = 400): Route[] {
   const features = Array.isArray(geojson?.features) ? geojson.features : [];
   // deno-lint-ignore no-explicit-any
   return features.map((f: any): Route => {
@@ -97,9 +64,7 @@ export function routesFromOrs(
     );
     return {
       distanceKm: Math.round((summary.distance ?? 0) / 100) / 10,
-      durationMin: driving
-        ? realisticDriveMin((summary.distance ?? 0) / 1000, summary.duration ?? 0)
-        : Math.round((summary.duration ?? 0) / 60),
+      durationMin: Math.round((summary.duration ?? 0) / 60),
       points: thin(coords, maxPoints).map(([lng, lat]) => [
         round5(lat),
         round5(lng),
@@ -298,12 +263,7 @@ export function rankByRoad(
     const m = distances[i];
     return {
       ...p,
-      // The matrix is driving-car: same correction as routes.
-      driveMin: typeof s === "number"
-        ? (typeof m === "number"
-          ? realisticDriveMin(m / 1000, s)
-          : Math.max(1, Math.round(s / 60)))
-        : null,
+      driveMin: typeof s === "number" ? Math.max(1, Math.round(s / 60)) : null,
       roadKm: typeof m === "number" ? Math.round(m / 100) / 10 : null,
     };
   });
