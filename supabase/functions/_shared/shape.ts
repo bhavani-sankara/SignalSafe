@@ -128,6 +128,73 @@ export function placesFromGeoapify(reply: any): PlaceHit[] {
   return out;
 }
 
+/**
+ * Puts places within [nearKm] of [near] first, keeping the provider's order
+ * inside each group. The providers treat "near" as a hint only, so a search
+ * for "Sarath City Capital Mall" from Hyderabad came back with Abu Dhabi's
+ * Capital Mall second. Far places stay in the list (someone may mean them),
+ * just after the ones around you.
+ */
+export function nearFirst<T extends LatLng>(
+  places: T[],
+  near: LatLng | undefined,
+  nearKm = 150,
+): T[] {
+  if (!near) return places;
+  const close = places.filter((p) => straightKm(near, p) <= nearKm);
+  const far = places.filter((p) => straightKm(near, p) > nearKm);
+  return [...close, ...far];
+}
+
+/** Lower-case letters and digits only: "Sri Sailam" and "Srisailam" match. */
+export const compact = (s: string) =>
+  s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * True when a search with spaces found nothing useful, so it's worth asking
+ * again with the spaces taken out. The providers match whole words, and
+ * Indian place names are written both ways ("Sri Sailam" / "Srisailam",
+ * "Hi Tech" / "Hitech"): "sri sailam" found only a temple in Sri Lanka.
+ * Useful = anything within [nearKm] of you, or without a position, any place
+ * whose name holds the whole query.
+ */
+export function wantsJoinedRetry(
+  q: string,
+  places: { name: string; lat: number; lng: number }[],
+  near: LatLng | undefined,
+  nearKm = 150,
+): boolean {
+  if (!/\s/.test(q.trim())) return false;
+  if (places.length === 0) return true;
+  if (near) return !places.some((p) => straightKm(near, p) <= nearKm);
+  const cq = compact(q);
+  return !places.some((p) => compact(p.name).includes(cq));
+}
+
+/**
+ * Adds the without-spaces answers to the first ones. Only places whose name
+ * really holds the query count (so "newyork" can't pull in junk), and they
+ * go first when they're nearer than anything the first search found.
+ */
+export function withJoined<T extends PlaceHit>(
+  first: T[],
+  joined: T[],
+  q: string,
+  near: LatLng | undefined,
+  limit: number,
+): T[] {
+  const cq = compact(q);
+  const good = joined.filter((p) => compact(p.name).includes(cq));
+  if (good.length === 0) return first;
+  const ids = new Set(good.map((p) => p.id));
+  const rest = first.filter((p) => !ids.has(p.id));
+  const nearest = (xs: T[]) =>
+    near ? Math.min(...xs.map((p) => straightKm(near, p))) : Infinity;
+  const goodFirst = !near || rest.length === 0 ||
+    nearest(good) < nearest(rest);
+  return (goodFirst ? [...good, ...rest] : [...rest, ...good]).slice(0, limit);
+}
+
 // ── OpenRouteService geocoding (Pelias) → our place shape ──────────────────
 
 // The backup when Geoapify is down or out of quota.

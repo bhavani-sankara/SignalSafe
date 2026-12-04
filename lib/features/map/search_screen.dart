@@ -7,6 +7,9 @@ import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:latlong2/latlong.dart';
+
+import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
 import '../../core/location.dart';
@@ -20,6 +23,20 @@ import '../../widgets/session_gate.dart';
 import '../auth/require_account.dart';
 import 'live_routes.dart';
 import 'map_widgets.dart';
+
+/// Where the map was looking when search opened. Results are ranked near
+/// the person's GPS position; before there is one, near this instead, the
+/// way other map apps search "this area".
+class SearchArea extends Notifier<LatLng?> {
+  @override
+  LatLng? build() => null;
+
+  void set(LatLng? point) => state = point;
+}
+
+final searchAreaProvider = NotifierProvider<SearchArea, LatLng?>(
+  SearchArea.new,
+);
 
 /// Full-screen search. It cross-fades in over the map (see the router), with
 /// the field in the same pill shape as the map's search bar so it reads as
@@ -55,6 +72,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
+  /// Where online results are ranked from: the phone's real position, else
+  /// the part of the map that was on screen. Never the demo catalog's spot.
+  LatLng? _rankNear() =>
+      ref.read(userLocationProvider).fix ?? ref.read(searchAreaProvider);
+
   void _onQuery() {
     setState(() {});
     final api = ref.read(placesAndRoutesProvider);
@@ -71,7 +93,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
     // Searched this before (say, after a backspace): show it right away,
     // no waiting for typing to pause and no call.
-    final known = api.searchedBefore(q, near: ref.read(sessionProvider)?.here);
+    final known = api.searchedBefore(q, near: _rankNear());
     if (known != null) {
       _searchSeq++; // anything still on its way is for older text
       setState(() {
@@ -86,7 +108,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     // Ask once typing pauses, not on every letter.
     _debounce = Timer(const Duration(milliseconds: 350), () async {
       final seq = ++_searchSeq;
-      final near = ref.read(sessionProvider)?.here;
+      final near = _rankNear();
       try {
         final hits = await api
             .search(q, near: near)
@@ -207,6 +229,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         final pal = context.palette;
         final q = _query.text.trim().toLowerCase();
         final settingOrigin = widget.mode == 'origin';
+        final you = whereYouAre(
+          session,
+          online: ref.watch(backendEnabledProvider),
+          fix: ref.watch(userLocationProvider.select((l) => l.fix)),
+        );
+        final rankFrom = you ?? ref.watch(searchAreaProvider) ?? session.here;
         final results =
             session.catalog.places.where((place) {
               // Dead zones and signal points are map features, not places you
@@ -217,15 +245,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               if (place.category == 'origin') return false;
               // Before you type, only what's actually around you: a first-time
               // user shouldn't see a list of far-off towns they never picked.
-              if (q.isEmpty) return distance(session.here, place.point) < 25000;
+              if (q.isEmpty) {
+                return you != null && distance(you, place.point) < 25000;
+              }
               return place.name.toLowerCase().contains(q) ||
                   place.subtitle.toLowerCase().contains(q) ||
                   place.category.contains(q);
             }).toList()..sort(
               (a, b) => distance(
-                session.here,
+                rankFrom,
                 a.point,
-              ).compareTo(distance(session.here, b.point)),
+              ).compareTo(distance(rankFrom, b.point)),
             );
         if (q.isEmpty && results.length > 6) {
           results.removeRange(6, results.length);
@@ -486,7 +516,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   ) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final km = distance(session.here, place.point) / 1000;
+    // As the crow flies, like other map apps' search lists; the road
+    // distance and drive time come with the routes once a place is picked.
+    // Only from where you really are: before a GPS fix there's no "you".
+    final you = whereYouAre(
+      session,
+      online: ref.read(backendEnabledProvider),
+      fix: ref.read(userLocationProvider).fix,
+    );
+    final km = you == null ? null : distance(you, place.point) / 1000;
     return _row(
       context,
       icon: categoryIcon(place.category),
@@ -494,8 +532,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       iconColor: categoryAccent(place.category, pal),
       title: place.name,
       subtitle: [
-        if (km > 0.05) '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
-        place.subtitle,
+        if (km != null && km > 0.05)
+          '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
+        if (place.subtitle.isNotEmpty) place.subtitle,
       ].join('  ·  '),
       trailing: _planning == place.id
           ? const SizedBox(

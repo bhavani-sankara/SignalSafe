@@ -3,6 +3,9 @@
 import assert from "node:assert/strict";
 import {
   isPoint,
+  nearFirst,
+  wantsJoinedRetry,
+  withJoined,
   placesFromGeoapify,
   placesFromPelias,
   routesFromOrs,
@@ -147,3 +150,47 @@ assert.equal(Math.round(straightKm(gachibowli, srisailam)), 162);
 assert.equal(straightKm(gachibowli, gachibowli), 0);
 assert.ok(straightKm({ lat: 0, lng: 179.9 }, { lat: 0, lng: -179.9 }) < 25);
 console.log("straightKm ok");
+
+// Places around you come first; far ones stay, after them, in provider order.
+{
+  const hyd = { lat: 17.44, lng: 78.35 };
+  const got = nearFirst([
+    { name: "Sarat City Capital Mall", lat: 17.46, lng: 78.36 },
+    { name: "Capital Mall", lat: 24.45, lng: 54.38 }, // Abu Dhabi
+    { name: "LuLu Capital Mall", lat: 24.45, lng: 54.38 },
+    { name: "Capital Mall Kukatpally", lat: 17.49, lng: 78.41 },
+  ], hyd).map((p) => p.name);
+  assert.deepEqual(got, [
+    "Sarat City Capital Mall",
+    "Capital Mall Kukatpally",
+    "Capital Mall",
+    "LuLu Capital Mall",
+  ]);
+  assert.deepEqual(nearFirst([{ lat: 1, lng: 1 }], undefined), [{ lat: 1, lng: 1 }]);
+}
+
+// "sri sailam" → retry as "srisailam" (Rehaan's real search, 2026-12-04).
+{
+  const hyd = { lat: 17.44, lng: 78.35 };
+  const lanka = { id: "g:lk", name: "Poonewa Sri Sailamaya Viharasthanay", lat: 8.5, lng: 80.4 };
+  const town = { id: "g:ss", name: "Srisailam", lat: 16.07, lng: 78.87 };
+  const project = { id: "g:sp", name: "Srisailam Project", lat: 16.09, lng: 78.9 };
+  assert.equal(wantsJoinedRetry("sri sailam", [lanka], hyd), true);
+  assert.equal(wantsJoinedRetry("sri sailam", [], undefined), true);
+  assert.equal(wantsJoinedRetry("srisailam", [], hyd), false); // no space
+  assert.equal(
+    wantsJoinedRetry("inorbit mall", [{ name: "Inorbit Mall", lat: 17.43, lng: 78.38 }], hyd),
+    false,
+  );
+  assert.deepEqual(
+    withJoined([lanka], [town, project], "sri sailam", hyd, 8).map((p) => p.id),
+    ["g:ss", "g:sp", "g:lk"],
+  );
+  // Joined answers that don't hold the query are ignored.
+  assert.deepEqual(
+    withJoined([lanka], [{ id: "g:x", name: "Somewhere Else", lat: 17.4, lng: 78.3 }], "sri sailam", hyd, 8)
+      .map((p) => p.id),
+    ["g:lk"],
+  );
+  console.log("joined retry ok");
+}
