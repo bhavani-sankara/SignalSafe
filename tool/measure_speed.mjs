@@ -21,9 +21,9 @@
 // before that, limits/provider/shape read "-".
 
 const URL = process.env.SUPABASE_URL ??
-  "https://qklgdscmtmfbgcfstyha.supabase.co";
+  "https://kpuzcbwuhvngebbixgbc.supabase.co";
 const KEY = process.env.SUPABASE_ANON_KEY ??
-  "sb_publishable_SIrZ3U6hkaePHOn155YTuA_VlwmEoml";
+  "sb_publishable_1lxN1b3p6HE0MnnSdJuwcQ_t58j8IT0";
 const RUNS = Number(process.argv[2]) || 5;
 
 const headers = {

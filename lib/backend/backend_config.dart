@@ -27,8 +27,8 @@ class BackendConfig {
   );
 
   /// The hosted SignalSafe project (Mumbai).
-  static const defaultUrl = 'https://qklgdscmtmfbgcfstyha.supabase.co';
-  static const defaultKey = 'sb_publishable_SIrZ3U6hkaePHOn155YTuA_VlwmEoml';
+  static const defaultUrl = 'https://kpuzcbwuhvngebbixgbc.supabase.co';
+  static const defaultKey = 'sb_publishable_1lxN1b3p6HE0MnnSdJuwcQ_t58j8IT0';
 
   final String url;
   final String anonKey;

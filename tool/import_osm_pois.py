@@ -23,7 +23,7 @@ Run (from the repo folder):
     # Upload. The service-role key is in Supabase → Project Settings → API
     # Keys → "secret". It stays in your terminal: never put it in the app,
     # in git, or in a chat.
-    set SUPABASE_URL=https://qklgdscmtmfbgcfstyha.supabase.co        (Windows)
+    set SUPABASE_URL=https://kpuzcbwuhvngebbixgbc.supabase.co        (Windows)
     set SUPABASE_SECRET_KEY=sb_secret_...
     python tool/import_osm_pois.py southern-zone-latest.osm.pbf
 

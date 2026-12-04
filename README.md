@@ -62,9 +62,9 @@ The full guide is in [supabase/README.md](supabase/README.md). It covers creatin
 The `search`, `route` and `nearest-help` Edge Functions hold the API keys, so the keys never ship in the app. Set the secrets once, then deploy:
 
 ```sh
-npx supabase secrets set ORS_API_KEY=<key> --project-ref qklgdscmtmfbgcfstyha
-npx supabase secrets set GEOAPIFY_API_KEY=<key> --project-ref qklgdscmtmfbgcfstyha
-npx supabase functions deploy route search nearest-help --project-ref qklgdscmtmfbgcfstyha
+npx supabase secrets set ORS_API_KEY=<key> --project-ref kpuzcbwuhvngebbixgbc
+npx supabase secrets set GEOAPIFY_API_KEY=<key> --project-ref kpuzcbwuhvngebbixgbc
+npx supabase functions deploy route search nearest-help --project-ref kpuzcbwuhvngebbixgbc
 ```
 
 - **`ORS_API_KEY`**: a free key from [account.heigit.org](https://account.heigit.org). openrouteservice moved from `api.openrouteservice.org` to **`api.heigit.org`** (the old host returns 410 Gone since 2026-11-24). Existing keys work on the new host, and the functions already use it. `ORS_URL` / `PELIAS_URL` override the hosts, for example when self-hosting.

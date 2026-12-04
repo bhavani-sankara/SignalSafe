@@ -50,6 +50,7 @@ def main():
         write(repo, "supabase/migrations/001_a.sql")
         write(repo, "supabase/config.toml")
         write(repo, "lib/app.dart")
+        write(repo, ".github/workflows/deploy-supabase.yml", "env:\n  PROJECT_REF: oldref\n")
         base = commit(repo, "start")
 
         # Nothing deployed before -> everything.
@@ -99,6 +100,22 @@ def main():
         # Unknown base (e.g. history rewritten) -> everything, safely.
         p = plan(repo, BASE="0" * 40)
         assert p["base"] == "" and p["functions"] == "nearest-help route", p
+
+        # Moved to a new project (PROJECT_REF changed) -> everything, even
+        # though nothing under supabase/ changed.
+        base5 = git(repo, "rev-parse", "HEAD")
+        write(repo, ".github/workflows/deploy-supabase.yml", "env:\n  PROJECT_REF: newref\n")
+        commit(repo, "new project")
+        p = plan(repo, BASE=base5)
+        assert p == {"base": base5, "migrations": "true",
+                     "functions": "nearest-help route"}, p
+
+        # Same project, workflow edited elsewhere -> back to normal diffing.
+        base6 = git(repo, "rev-parse", "HEAD")
+        write(repo, ".github/workflows/deploy-supabase.yml", "# note\nenv:\n  PROJECT_REF: newref\n")
+        commit(repo, "workflow comment")
+        p = plan(repo, BASE=base6)
+        assert p == {"base": base6, "migrations": "false", "functions": ""}, p
 
     print("supabase_deploy_plan: all checks passed")
 
