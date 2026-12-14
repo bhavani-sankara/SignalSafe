@@ -171,48 +171,70 @@ class SafetyScreen extends ConsumerWidget {
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
+    const inset = 16.0;
+    const iconSize = 40.0;
+    const gap = 12.0;
+    Widget action(
+      IconData icon,
+      String label,
+      VoidCallback onTap, {
+      String? description,
+    }) {
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: inset,
+          vertical: 4,
+        ),
+        horizontalTitleGap: gap,
+        leading: CircleAvatar(
+          radius: iconSize / 2,
+          backgroundColor: pal.secondaryContainer,
+          child: Icon(icon, color: pal.beacon, size: 21),
+        ),
+        title: Text(
+          label,
+          style: TextStyle(
+            color: pal.beacon,
+            fontWeight: FontWeight.w600,
+            fontSize: 15,
+          ),
+        ),
+        subtitle: description == null
+            ? null
+            : Text(
+                description,
+                style: TextStyle(fontSize: 13, color: pal.muted),
+              ),
+        trailing: const Icon(PhosphorIconsRegular.caretRight, size: 16),
+        onTap: onTap,
+      );
+    }
+
     return Material(
       color: pal.surface,
       borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          ListTile(
-            leading: CircleAvatar(
-              backgroundColor: pal.secondaryContainer,
-              child: Icon(
-                PhosphorIconsRegular.userPlus,
-                color: pal.beacon,
-                size: 21,
-              ),
-            ),
-            title: Text(
-              canPick ? 'Choose from contacts' : 'Add a contact',
-              style: TextStyle(
-                color: pal.beacon,
-                fontWeight: FontWeight.w600,
-                fontSize: 15,
-              ),
-            ),
-            subtitle: const Text(
-              'Choose who you can call or text from SOS.',
-              style: TextStyle(fontSize: 13),
-            ),
-            trailing: const Icon(PhosphorIconsRegular.caretRight, size: 16),
-            onTap: () => canPick
+          action(
+            PhosphorIconsRegular.userPlus,
+            canPick ? 'Choose from contacts' : 'Add a contact',
+            () => canPick
                 ? _pickContact(context, ref)
                 : _editContact(context, ref, null),
+            description: 'Call or text them from SOS.',
           ),
           if (canPick) ...[
-            Divider(indent: 70, height: 1, color: pal.border),
-            ListTile(
-              leading: Icon(Icons.dialpad_rounded, color: pal.beacon),
-              minLeadingWidth: 40,
-              title: const Text(
-                'Type a number',
-                style: TextStyle(fontSize: 15),
-              ),
-              onTap: () => _editContact(context, ref, null),
+            Divider(
+              indent: inset + iconSize + gap,
+              endIndent: inset,
+              height: 1,
+              color: pal.border,
+            ),
+            action(
+              Icons.dialpad_rounded,
+              'Type a number',
+              () => _editContact(context, ref, null),
             ),
           ],
         ],
