@@ -185,6 +185,16 @@ class RecentSearchesRepository {
     await _db.rpc<void>('record_search', params: {'search_query': query});
   }
 
+  Future<void> removeQuery(String query) async {
+    final id = _db.auth.currentUser?.id;
+    if (id == null) return;
+    await _db
+        .from('recent_searches')
+        .delete()
+        .eq('user_id', id)
+        .eq('query', query);
+  }
+
   Future<void> clear() async {
     final id = _db.auth.currentUser?.id;
     if (id == null) return;

@@ -145,6 +145,8 @@ class FakeRecents implements RecentSearchesRepository {
   @override
   Future<void> clear() async => log.add('recent.clear');
   @override
+  Future<void> removeQuery(String q) async => log.add('recent.remove $q');
+  @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
@@ -403,11 +405,13 @@ void main() {
     log.clear();
     change((s) => s.copyWith(darkMode: true));
     change((s) => s.copyWith(recents: ['Mannanur', ...s.recents]));
+    change((s) => s.copyWith(recents: const ['Srisailam']));
     change((s) => s.copyWith(recents: const []));
     await settle(sync);
     expect(log, [
       'profile {dark_mode: true}',
       'recent.record Mannanur',
+      'recent.remove Mannanur',
       'recent.clear',
     ]);
   });

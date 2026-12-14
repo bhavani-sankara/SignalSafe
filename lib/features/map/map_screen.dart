@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
+import 'package:flutter/services.dart' show EventChannel;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -12,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/places_and_routes.dart';
+import '../../backend/help_points.dart';
 import '../../core/geo.dart';
 import '../../core/location.dart';
 import '../../core/models.dart';
@@ -54,7 +59,11 @@ class DirectionsRequest extends Notifier<int> {
   @override
   int build() => 0;
 
-  void open() => state++;
+  String? category;
+  void open({String? nearby}) {
+    category = nearby;
+    state++;
+  }
 }
 
 final directionsRequestProvider = NotifierProvider<DirectionsRequest, int>(
@@ -82,6 +91,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
   );
 
   late MapMode _mode = widget.initialMode;
+
+  final _bearing = ValueNotifier<double>(0);
+  String? _locality;
+  String? _selectedName;
+  LatLng? _localityFix;
+
+  Future<void> _readArea() async {
+    final fix = ref.read(userLocationProvider).fix;
+    if (fix == null || _localityFix == fix || !_map.isReady) return;
+    final name = await _map.placeNameNear(fix, radius: 105);
+    if (mounted && ref.read(userLocationProvider).fix == fix && name != null) {
+      _localityFix = fix;
+      setState(() => _locality = name);
+    }
+  }
 
   String? _category;
   bool _essentials = true;
@@ -134,6 +158,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   @override
   void dispose() {
+    _bearing.dispose();
     _reveal.dispose();
     _sheet.dispose();
     super.dispose();
@@ -201,20 +226,70 @@ class _MapScreenState extends ConsumerState<MapScreen>
         .update((s) => s.copyWith(selectedRouteId: id));
   }
 
+  void _selectHelp(String? category) {
+    setState(() {
+      _category = category;
+      _essentials = true;
+    });
+    if (_mode == MapMode.explore) {
+      _sheet.snapTo(category == null ? SheetDetent.peek : SheetDetent.half);
+    }
+  }
+
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     ref.listen(directionsRequestProvider, (_, _) {
       final session = ref.read(sessionProvider);
-      if (session != null) _enterDirections(session);
+      if (session == null) return;
+      final category = ref.read(directionsRequestProvider.notifier).category;
+      if (category != null) {
+        if (_mode == MapMode.directions) _exitDirections(session);
+        _selectHelp(category);
+      } else {
+        _enterDirections(session);
+      }
     });
     // The first fix of this run: fly there, unless a route is on screen.
     ref.listen(userLocationProvider.select((l) => l.fix), (prev, fix) {
+      if (prev != fix) {
+        _locality = null;
+        _localityFix = null;
+      }
       if (prev == null && fix != null && _mode == MapMode.explore) {
         _map.moveTo(fix, 13, duration: Motion.of(context, Motion.recenter));
       }
     });
+    final location = ref.watch(userLocationProvider);
+    final here = location.access == LocationAccess.granted
+        ? location.fix
+        : null;
+    final category = _category;
+    final query = here == null ? null : (here: here, category: category);
+    final help = _essentials && query != null
+        ? ref.watch(nearbyHelpProvider(query))
+        : null;
+    // Fit only explicit nearby searches. A normal GPS refresh should not
+    // move a map the user has panned, or interrupt the route overview.
+    if (query != null && category != null && _mode == MapMode.explore) {
+      ref.listen(nearbyHelpProvider(query), (_, next) {
+        final points = next.asData?.value;
+        if (points == null || points.isEmpty || _category != category) return;
+        final height = MediaQuery.sizeOf(context).height;
+        _map.fitPoints(
+          [query.here, for (final item in points) item.place.point],
+          padding: EdgeInsets.fromLTRB(
+            44,
+            148,
+            82,
+            (ExploreBody.halfHeight + 105).clamp(0.0, height * 0.5),
+          ),
+          duration: Motion.of(context, Motion.camera),
+        );
+      });
+    }
+    final results = help?.asData?.value ?? const <NearbyHelp>[];
     return SessionGate(
       builder: (context, session) {
         final directions = _mode == MapMode.directions;
@@ -222,12 +297,26 @@ class _MapScreenState extends ConsumerState<MapScreen>
           resizeToAvoidBottomInset: false,
           body: Stack(
             children: [
-              Positioned.fill(child: _buildMap(context, session)),
+              Positioned.fill(child: _buildMap(context, session, results)),
 
               // Map buttons ride on top of the sheet and fade as it rises.
               _FloatingControls(
                 sheet: _sheet,
                 directions: directions,
+                bearing: _bearing,
+                onNorth: () {
+                  final center = _map.center;
+                  if (center != null) {
+                    _map.moveTo(
+                      center,
+                      _map.zoom ?? 12,
+                      bearing: 0,
+                      pitch: _map.pitch,
+                      duration: Motion.of(context, Motion.camera),
+                    );
+                  }
+                },
+                onDirections: () => _search(context, session, 'destination'),
                 onLayers: () => _layers(context),
                 onLocate: () => _locate(session),
               ),
@@ -266,6 +355,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         : ExploreHeader(
                             key: const ValueKey('explore'),
                             session: session,
+                            locality: _locality,
+                            category: category,
                             expansion: _sheet.expansion,
                             lift: _sheet.lift,
                             onCollapse: () => _sheet.snapTo(SheetDetent.half),
@@ -285,12 +376,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       ? DirectionsFooter(
                           key: const ValueKey('dir-footer'),
                           onStart: () => _start(context, session),
-                          onAddStop: () => _toast(
-                            context,
-                            'Adding stops isn\'t available yet',
-                            PhosphorIconsRegular.mapPinPlus,
-                          ),
-                          onShare: () => _share(context),
+                          onCheck: () => _openAssistant(session),
+                          onShare: () => _share(context, session),
                           onSave: () => _save(context),
                           onOffline: () => _offline(context),
                         )
@@ -306,14 +393,49 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           session: session,
                           scroll: scroll,
                           physics: physics,
+                          ready:
+                              ref
+                                  .watch(savedTripMapsProvider)
+                                  .asData
+                                  ?.value
+                                  .contains(
+                                    tripMapId(
+                                      session.originId,
+                                      session.destinationId,
+                                      session.selectedRouteId,
+                                    ),
+                                  ) ??
+                              false,
                           onDestination: () =>
                               _placeSheet(context, session.destination),
                           onSelectRoute: _selectRoute,
                           onCompare: () => _compareSheet(context),
+                          onOffline: () => _offline(context),
+                          onContacts: () => context.go('/safety'),
                         )
                       : ExploreBody(
                           key: const ValueKey('explore'),
                           session: session,
+                          showHelp: _essentials,
+                          category: category,
+                          help: results,
+                          helpStatus: query == null
+                              ? (location.locating
+                                    ? 'Finding your location…'
+                                    : 'Use your location to find nearby help.')
+                              : help?.isLoading == true
+                              ? 'Finding nearby help…'
+                              : help?.hasError == true
+                              ? 'Couldn’t load nearby help.'
+                              : 'No matching places within 60 km.',
+                          onHelpAction: query == null
+                              ? (location.locating
+                                    ? null
+                                    : () => _locate(session))
+                              : help?.isLoading == true
+                              ? null
+                              : () => ref.invalidate(nearbyHelpProvider(query)),
+                          needsLocation: query == null,
                           networkKnown: ref.watch(networkKnownProvider),
                           scroll: scroll,
                           physics: physics,
@@ -333,10 +455,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    AnimatedSize(
-                      duration: Motion.of(context, Motion.standard),
-                      curve: Motion.enter,
-                      alignment: Alignment.topCenter,
+                    _ChromeSize(
                       child: AnimatedSwitcher(
                         duration: Motion.of(context, Motion.standard),
                         switchInCurve: Motion.enter,
@@ -363,14 +482,30 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       _search(context, session, 'origin'),
                                   onDestination: () =>
                                       _search(context, session, 'destination'),
-                                  onSwap: () => ref
-                                      .read(sessionProvider.notifier)
-                                      .update(
-                                        (s) => s.copyWith(
-                                          originId: s.destinationId,
-                                          destinationId: s.originId,
-                                        ),
-                                      ),
+                                  onSwap: _swapping
+                                      ? null
+                                      : () => _swap(session),
+                                  onPreference:
+                                      session.catalog.routes.length < 2
+                                      ? null
+                                      : (fastest) {
+                                          final op = session.operatorFilter;
+                                          int cost(JourneyRoute r) => fastest
+                                              ? r.durationMin
+                                              : lowSignalMinutes(r, op);
+                                          final routes =
+                                              [...session.catalog.routes]
+                                                ..sort((a, b) {
+                                                  final order = cost(a)
+                                                      .compareTo(cost(b));
+                                                  return order == 0
+                                                      ? a.durationMin.compareTo(
+                                                          b.durationMin,
+                                                        )
+                                                      : order;
+                                                });
+                                          _selectRoute(routes.first.id);
+                                        },
                                 ),
                               )
                             : Column(
@@ -382,6 +517,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       horizontal: 12,
                                     ),
                                     child: SearchPill(
+                                      selectedName: _selectedName,
                                       onSearch: () => _search(
                                         context,
                                         session,
@@ -398,10 +534,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   CategoryChips(
                                     onAssistant: () => _openAssistant(session),
                                     selected: _category,
-                                    onSelected: (c) => setState(() {
-                                      _category = c;
-                                      _essentials = true;
-                                    }),
+                                    onSelected: _selectHelp,
                                   ),
                                 ],
                               ),
@@ -419,7 +552,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   // ── Map ───────────────────────────────────────────────────────────────────
 
-  Widget _buildMap(BuildContext context, Session session) {
+  Widget _buildMap(
+    BuildContext context,
+    Session session,
+    List<NearbyHelp> results,
+  ) {
     final pal = context.palette;
     final directions = _mode == MapMode.directions;
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -427,7 +564,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     // there's nothing honest to show.
     final showPuck =
         !ref.watch(backendEnabledProvider) ||
-        ref.watch(userLocationProvider.select((l) => l.fix != null));
+        ref.watch(
+          userLocationProvider.select((l) => l.granted && l.fix != null),
+        );
     return AnimatedBuilder(
       animation: _reveal,
       builder: (context, _) => AppMap(
@@ -435,6 +574,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         initialCenter: session.here,
         initialZoom: directions ? 8.4 : 11.5,
         look: dark ? MapLook.dark : MapLook.light,
+        onBearing: (angle) {
+          if (mounted) _bearing.value = (angle + 180) % 360 - 180;
+        },
+        onSettled: _readArea,
         onReady: () {
           if (directions) _fitRoutes(session);
         },
@@ -465,7 +608,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ],
         lines: directions ? _routeLines(session, pal) : const [],
         markers: [
-          ..._poiMarkers(context, session, pal),
+          ..._poiMarkers(context, session, pal, results),
           if (_picked case final picked?) _pickedPin(picked, pal),
           if (directions) ..._routeMarkers(context, session, pal),
           if (showPuck)
@@ -475,7 +618,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               size: const Size(84, 84),
               child: Semantics(
                 label: 'Your location',
-                child: const _LocationPuck(),
+                child: _LocationPuck(bearing: _bearing),
               ),
             ),
         ],
@@ -513,7 +656,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         MapLine(
           points: trimPolyline(r.points, t),
           color: Color.alphaBlend(
-            pal.route.withValues(alpha: 0.4),
+            pal.route.withValues(alpha: 0.3),
             pal.surface,
           ),
           width: 5.5,
@@ -541,7 +684,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ));
     }
     for (final (pts, _) in drawn) {
-      lines.add(MapLine(points: pts, color: Colors.white, width: 12));
+      lines.add(MapLine(points: pts, color: pal.surface, width: 10));
     }
     for (final (pts, low) in drawn) {
       lines.add(
@@ -571,7 +714,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
     // Time/signal bubbles pop in last, one after another.
     final routes = session.catalog.routes;
-    const anchors = [0.42, 0.6, 0.5];
+    const anchors = [0.27, 0.72, 0.48];
     for (var i = 0; i < routes.length; i++) {
       final r = routes[i];
       final start =
@@ -587,7 +730,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         MapMarker(
           key: ValueKey('bubble-${r.id}'),
           point: pointAlong(r.points, anchors[i % anchors.length]),
-          size: const Size(210, 40),
+          routeLabel: true,
+          size: const Size(106, 38),
           child: Opacity(
             opacity: p,
             child: Transform.scale(
@@ -621,6 +765,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (gap >= 0 && slices[gap].isNotEmpty && cp > 0) {
       final seg = route.segments[gap];
       final none = seg.levelFor(op) == 'none';
+      final duration = seg.min == 0 ? 'under 1 min' : '${seg.min} min';
       markers.add(
         MapMarker(
           key: const ValueKey('signal-gap'),
@@ -630,8 +775,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           child: Opacity(
             opacity: cp,
             child: Semantics(
-              label:
-                  '${seg.min} min ${none ? 'no-signal' : 'weak-signal'} section',
+              label: '$duration ${none ? 'no-signal' : 'weak-signal'} section',
               excludeSemantics: true,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
@@ -657,8 +801,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       const SizedBox(width: 5),
                       Text(
                         none
-                            ? 'No signal for ${seg.min} min'
-                            : 'Weak signal for ${seg.min} min',
+                            ? 'No signal for $duration'
+                            : 'Weak signal for $duration',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -683,36 +827,27 @@ class _MapScreenState extends ConsumerState<MapScreen>
     BuildContext context,
     Session session,
     SignalPalette pal,
+    List<NearbyHelp> results,
   ) {
     final markers = <MapMarker>[];
     final directions = _mode == MapMode.directions;
-
-    if (_essentials) {
-      for (final place in session.catalog.places) {
-        if (place.id == session.originId ||
-            (directions && place.id == session.destinationId)) {
-          continue;
-        }
-        if (_category != null && place.category != _category) continue;
-        if (_category == null &&
-            !const {
-              'recovery',
-              'hospital',
-              'police',
-              'fuel',
-            }.contains(place.category)) {
-          continue;
-        }
-        markers.add(
-          _pin(
-            place.point,
-            categoryAccent(place.category, pal),
-            categoryIcon(place.category),
-            semanticLabel: place.name,
-            onTap: () => _placeSheet(context, place),
-          ),
-        );
+    for (final item in results) {
+      final place = item.place;
+      if (place.point == _picked ||
+          (directions && place.id == session.originId) ||
+          (directions && place.id == session.destinationId)) {
+        continue;
       }
+      markers.add(
+        _pin(
+          place.point,
+          categoryAccent(place.category, SignalPalette.light),
+          categoryIcon(place.category),
+          semanticLabel: place.name,
+          id: place.id,
+          onTap: () => _placeSheet(context, place),
+        ),
+      );
     }
 
     if (session.communityLayerOn) {
@@ -817,11 +952,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
     Color color,
     IconData icon, {
     required String semanticLabel,
+    String? id,
     VoidCallback? onTap,
   }) {
     return MapMarker(
-      key: ValueKey('pin-$semanticLabel-${point.latitude},${point.longitude}'),
+      key: ValueKey(
+        'pin-${id ?? semanticLabel}-${point.latitude},${point.longitude}',
+      ),
       point: point,
+      avoidOverlap: true,
       size: const Size(48, 48),
       child: Semantics(
         button: onTap != null,
@@ -859,6 +998,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
     ref.read(searchAreaProvider.notifier).set(_map.center);
     final picked = await context.push<String>('/search?mode=$mode');
     if (!mounted || picked == null) return;
+    if (picked.startsWith('nearby:')) {
+      if (_mode == MapMode.directions) _exitDirections(session);
+      _selectHelp(picked.substring(7));
+      return;
+    }
     final s = ref.read(sessionProvider);
     if (s == null) return;
     // Picking a place (or changing an end of the trip) runs the staged
@@ -870,17 +1014,59 @@ class _MapScreenState extends ConsumerState<MapScreen>
     ref
         .read(sessionProvider.notifier)
         .update(
-          (s) =>
-              s.copyWith(selectedRouteId: session.route.id, navProgress: 0.08),
+          (s) => s.copyWith(selectedRouteId: session.route.id, navProgress: 0),
         );
     context.push('/navigate');
   }
 
-  void _share(BuildContext context) => _toast(
-    context,
-    'Sharing routes isn\'t available yet',
-    PhosphorIconsRegular.shareNetwork,
-  );
+  bool _swapping = false;
+  Future<void> _swap(Session session) async {
+    if (_swapping) return;
+    setState(() => _swapping = true);
+    try {
+      if (ref.read(placesAndRoutesProvider) == null) {
+        ref
+            .read(sessionProvider.notifier)
+            .update(
+              (s) => s.copyWith(
+                originId: s.destinationId,
+                destinationId: s.originId,
+              ),
+            );
+      } else {
+        await planLiveTrip(
+          ref,
+          origin: session.destination,
+          destination: session.origin,
+        );
+      }
+      if (mounted && _mode == MapMode.directions) {
+        _enterDirections(ref.read(sessionProvider)!);
+      }
+    } catch (e) {
+      if (mounted) {
+        _toast(
+          context,
+          routeFailureText(e, session.origin.name),
+          PhosphorIconsRegular.warning,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _swapping = false);
+    }
+  }
+
+  Future<void> _share(BuildContext context, Session s) {
+    String coords(Place p) => [p.point.latitude, p.point.longitude].join(',');
+    final url = Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'origin': coords(s.origin),
+      'destination': coords(s.destination),
+      'travelmode': 'driving',
+    });
+    final title = '${s.origin.name} → ${s.destination.name}';
+    return _shareText(context, title, '$title\n$url');
+  }
 
   /// Saves this origin → destination + route to Trips (once).
   Future<void> _save(BuildContext context) async {
@@ -932,34 +1118,36 @@ class _MapScreenState extends ConsumerState<MapScreen>
   Future<void> _offline(BuildContext context) async {
     final maps = ref.read(offlineMapsProvider);
     final now = ref.read(sessionProvider);
-    if (maps != null && now != null) {
-      // Download the map along this route first; nothing is marked as ready
-      // unless the map really is on the phone.
-      final ok = await showOfflineMapSheet(
+    if (now == null) return;
+    if (maps == null) {
+      _toast(
         context,
-        maps: maps,
-        id: tripMapId(now.originId, now.destinationId, now.selectedRouteId),
-        name: '${now.origin.name} to ${now.destination.name}',
-        route: now.route.points,
+        'Use the mobile app to download offline maps.',
+        PhosphorIconsRegular.deviceMobile,
       );
-      if (!ok || !context.mounted) return;
-      ref.invalidate(savedTripMapsProvider);
+      return;
     }
-    ref.read(sessionProvider.notifier).update((s) {
-      final trips = [
-        for (final t in s.trips)
-          t.routeId == s.selectedRouteId && t.kind == 'saved'
-              ? t.copyWith(offlinePrepared: true)
-              : t,
-      ];
-      return s.copyWith(trips: trips);
-    });
+    final ok = await showOfflineMapSheet(
+      context,
+      maps: maps,
+      id: tripMapId(now.originId, now.destinationId, now.selectedRouteId),
+      name: '${now.origin.name} to ${now.destination.name}',
+      route: now.route.points,
+    );
     if (!context.mounted) return;
+    ref.invalidate(savedTripMapsProvider);
+    if (!ok) return;
+    final saved = now.trips.any(
+      (t) =>
+          t.routeId == now.selectedRouteId &&
+          t.originId == now.originId &&
+          t.destinationId == now.destinationId,
+    );
     _toast(
       context,
-      maps == null
-          ? 'Signal plan saved. Offline maps aren\'t available yet, so the map still needs a connection.'
-          : 'Route and map saved for offline',
+      saved
+          ? 'Map downloaded for this trip'
+          : 'Map downloaded. Tap Save to keep the route in Trips.',
       PhosphorIconsRegular.downloadSimple,
     );
   }
@@ -991,7 +1179,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
         : '?q=${Uri.encodeQueryComponent(question)}';
     final result = await context.push<String>('/assistant$q');
     if (!mounted) return;
-    if (result == assistantShowRoute) _enterDirections(session);
+    if (result != null && result.startsWith('nearby:')) {
+      if (_mode == MapMode.directions) _exitDirections(session);
+      _selectHelp(result.substring(7));
+    } else if (result == assistantShowRoute) {
+      _enterDirections(session);
+    }
   }
 
   // ── Modal sheets: scrim first, then the sheet ────────────────────────────
@@ -1021,7 +1214,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
               'Help points',
               PhosphorIconsRegular.firstAid,
               _essentials,
-              () => _essentials = !_essentials,
+              () {
+                _essentials = !_essentials;
+                if (!_essentials) _category = null;
+              },
             ),
             (
               'Signal reports',
@@ -1065,6 +1261,23 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     );
                   },
                 ),
+                if (_essentials) ...[
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final (id, label) in mapCategories)
+                        ChoiceChip(
+                          label: Text(label),
+                          selected: _category == id,
+                          onSelected: (on) {
+                            _selectHelp(on ? id : null);
+                            setSheet(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           );
@@ -1165,115 +1378,235 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final dark = Theme.of(context).brightness == Brightness.dark;
     final inCatalog = session.catalog.places.any((p) => p.id == place.id);
     String? busy; // 'directions' or 'start' while routes load
-    return showStagedSheet<void>(
-      context: context,
-      title: place.name,
-      subtitle: place.subtitle.isEmpty ? null : place.subtitle,
-      leading: Container(
-        width: 48,
-        height: 48,
-        decoration: BoxDecoration(
-          color: categoryTint(place.category, dark),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Icon(
-          categoryIcon(place.category),
-          color: categoryAccent(place.category, pal),
-        ),
-      ),
-      builder: (sheetContext) => Padding(
-        padding: const EdgeInsets.fromLTRB(0, 6, 0, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: _DriveLine(
-                category: kindWord ?? _categoryWord(place.category),
-                you: you,
-                place: place.point,
-                drive: drive,
-              ),
-            ),
-            if (showCoordinates) ...[
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: _CoordinatesRow(point: place.point),
-              ),
-            ],
-            // No "signal here" line: one spot's signal doesn't help you
-            // decide anything. Signal along the way shows once you tap
-            // Directions, where it matters.
-            const SizedBox(height: 14),
-            // Like Google Maps' place sheet: Directions, Start, Share, Save.
-            StatefulBuilder(
-              builder: (context, setPills) {
-                Future<void> go({required bool start}) async {
-                  if (busy != null) return;
-                  setPills(() => busy = start ? 'start' : 'directions');
-                  final ok = await _directionsTo(
-                    sheetContext,
-                    place,
-                    inCatalog: inCatalog,
-                  );
-                  if (!sheetContext.mounted) return;
-                  if (!ok) {
-                    setPills(() => busy = null);
-                    return;
-                  }
-                  Navigator.of(sheetContext).pop();
-                  if (start && context.mounted) {
-                    _start(context, ref.read(sessionProvider)!);
-                  }
-                }
-
-                return PillRow(
-                  children: [
-                    ActionPill(
-                      icon: PhosphorIconsFill.arrowBendUpRight,
-                      label: busy == 'directions'
-                          ? 'Finding routes…'
-                          : 'Directions',
-                      tone: PillTone.filled,
-                      onTap: () => go(start: false),
-                    ),
-                    ActionPill(
-                      icon: PhosphorIconsRegular.navigationArrow,
-                      label: busy == 'start' ? 'Finding routes…' : 'Start',
-                      onTap: () => go(start: true),
-                    ),
-                    ActionPill(
-                      icon: PhosphorIconsRegular.shareNetwork,
-                      label: 'Share',
-                      onTap: () => _sharePlace(sheetContext, place),
-                    ),
-                    ActionPill(
-                      icon: PhosphorIconsRegular.bookmarkSimple,
-                      label: 'Save',
-                      onTap: () async {
-                        final already = await savePlace(
-                          sheetContext,
-                          ref,
-                          place,
-                        );
-                        if (already == null || !sheetContext.mounted) return;
-                        ScaffoldMessenger.of(sheetContext).showSnackBar(
-                          SnackBar(
-                            content: Text(savedPlaceText(place, already)),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+    final height = MediaQuery.sizeOf(context).height;
+    final initial = (350 / height).clamp(.42, .78);
+    final before = _map.center;
+    final zoom = _map.zoom ?? 13;
+    setState(() {
+      _picked = place.point;
+      _selectedName = showCoordinates
+          ? '${place.point.latitude.toStringAsFixed(5)}, ${place.point.longitude.toStringAsFixed(5)}'
+          : place.name;
+    });
+    _map.moveTo(
+      place.point,
+      math.max(zoom, 14),
+      padding: EdgeInsets.only(bottom: height * initial, top: 116),
+      duration: Motion.of(context, Motion.camera),
     );
+    return showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.transparent,
+      useSafeArea: true,
+      enableDrag: false,
+      builder: (sheetContext) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: initial,
+        minChildSize: .24,
+        maxChildSize: .94,
+        snap: true,
+        snapSizes: [initial],
+        shouldCloseOnMinExtent: false,
+        builder: (ctx, scroll) => Material(
+          elevation: 12,
+          color: pal.surface,
+          clipBehavior: Clip.antiAlias,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          child: SafeArea(
+            top: false,
+            child: ListView(
+              controller: scroll,
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 26),
+              children: [
+                Center(
+                  child: Container(
+                    height: 4,
+                    width: 34,
+                    decoration: BoxDecoration(
+                      color: pal.border,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 8, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          place.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w600,
+                            color: pal.text,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Save',
+                        icon: Icon(
+                          session.catalog.savedPlaces.any(
+                                (s) => s['id'] == place.id,
+                              )
+                              ? Icons.bookmark
+                              : Icons.bookmark_outline,
+                        ),
+                        onPressed: () async {
+                          final already = await savePlace(
+                            sheetContext,
+                            ref,
+                            place,
+                          );
+                          if (already != null && sheetContext.mounted) {
+                            Navigator.pop(sheetContext);
+                            _toast(
+                              context,
+                              savedPlaceText(place, already),
+                              PhosphorIconsRegular.bookmarkSimple,
+                            );
+                          }
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Share',
+                        icon: const Icon(PhosphorIconsRegular.shareNetwork),
+                        onPressed: () => _sharePlace(sheetContext, place),
+                      ),
+                      const SheetCloseButton(),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: _DriveLine(
+                    category: kindWord ?? _categoryWord(place.category),
+                    you: you,
+                    place: place.point,
+                    drive: drive,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                StatefulBuilder(
+                  builder: (context, setPills) {
+                    Future<void> go(bool start) async {
+                      if (busy != null) return;
+                      setPills(() => busy = start ? 'start' : 'directions');
+                      final ok = await _directionsTo(
+                        sheetContext,
+                        place,
+                        inCatalog: inCatalog,
+                      );
+                      if (!sheetContext.mounted) return;
+                      if (!ok) {
+                        setPills(() => busy = null);
+                        return;
+                      }
+                      Navigator.pop(sheetContext);
+                      if (start && context.mounted) {
+                        _start(context, ref.read(sessionProvider)!);
+                      }
+                    }
+
+                    return PillRow(
+                      children: [
+                        ActionPill(
+                          icon: PhosphorIconsFill.arrowBendUpRight,
+                          label: busy == 'directions'
+                              ? 'Finding routes…'
+                              : 'Directions',
+                          tone: PillTone.filled,
+                          onTap: () => go(false),
+                        ),
+                        ActionPill(
+                          icon: PhosphorIconsRegular.navigationArrow,
+                          label: busy == 'start' ? 'Finding routes…' : 'Start',
+                          onTap: () => go(true),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SheetSectionTitle('About'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: dark ? pal.elevated : const Color(0xffF2F5FA),
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Column(
+                        children: [
+                          if (place.subtitle.isNotEmpty) ...[
+                            Row(
+                              children: [
+                                Icon(
+                                  categoryIcon(place.category),
+                                  color: pal.beacon,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                    ),
+                                    child: Text(
+                                      place.subtitle,
+                                      style: TextStyle(color: pal.text),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Divider(height: 1, color: pal.border),
+                          ],
+                          _CoordinatesRow(point: place.point),
+                          if (place.id.startsWith('osm:') &&
+                              helpKinds.contains(place.category))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: Text(
+                                '© OpenStreetMap contributors. Services and opening hours may have changed.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: pal.muted,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).whenComplete(() {
+      if (!mounted || !context.mounted) return;
+      if (_mode == MapMode.directions && _picked == place.point) {
+        _fitRoutes(ref.read(sessionProvider)!);
+      } else if (_picked == place.point && before != null) {
+        _map.moveTo(
+          before,
+          zoom,
+          padding: EdgeInsets.zero,
+          duration: Motion.of(context, Motion.camera),
+        );
+      }
+      setState(() {
+        _selectedName = null;
+        _picked = null;
+      });
+    });
   }
 
   /// Opens the phone's share sheet with the place's name and a map link
@@ -1287,12 +1620,20 @@ class _MapScreenState extends ConsumerState<MapScreen>
       if (place.subtitle.isNotEmpty) place.subtitle,
       'https://www.google.com/maps/search/?api=1&query=$at',
     ].join('\n');
+    await _shareText(context, place.name, text);
+  }
+
+  Future<void> _shareText(
+    BuildContext context,
+    String subject,
+    String text,
+  ) async {
     final box = context.findRenderObject() as RenderBox?;
     try {
       await SharePlus.instance.share(
         ShareParams(
           text: text,
-          subject: place.name,
+          subject: subject,
           sharePositionOrigin: box == null
               ? null
               : box.localToGlobal(Offset.zero) & box.size,
@@ -1312,6 +1653,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     'hospital' => 'Hospital',
     'police' => 'Police',
     'fuel' => 'Fuel',
+    'mechanic' => 'Mechanic',
+    'pharmacy' => 'Pharmacy',
     'hotel' => 'Stay',
     'restaurant' => 'Food',
     'atm' => 'ATM',
@@ -1415,7 +1758,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   /// The app's own category for a map icon, so the sheet shows our icon.
   String _featureCategory(String kind) => switch (kind) {
-    'hospital' || 'doctors' || 'dentist' || 'clinic' => 'hospital',
+    'hospital' => 'hospital',
+    'pharmacy' => 'pharmacy',
+    'car_repair' || 'motorcycle_repair' => 'mechanic',
     'police' => 'police',
     'fuel' => 'fuel',
     'lodging' => 'hotel',
@@ -1468,9 +1813,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     Place place, {
     bool inCatalog = false,
   }) async {
-    // A place the app already knows (a help point, your destination) has
-    // its routes: just switch to it.
-    final online = !inCatalog && ref.read(placesAndRoutesProvider) != null;
+    // A saved POI can be in the catalog while its route belongs to another trip.
+    final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !await ensureRouteStart(context, ref)) return false;
     if (online) {
       try {
@@ -1518,7 +1862,7 @@ class _CoordinatesRow extends StatelessWidget {
       children: [
         Icon(PhosphorIconsRegular.crosshair, size: 16, color: pal.muted),
         const SizedBox(width: 6),
-        Text(text, style: dataStyle(context, size: 13)),
+        Expanded(child: Text(text, style: dataStyle(context, size: 13))),
         const SizedBox(width: 4),
         IconButton(
           tooltip: 'Copy coordinates',
@@ -1587,12 +1931,18 @@ class _FloatingControls extends StatelessWidget {
   const _FloatingControls({
     required this.sheet,
     required this.directions,
+    required this.bearing,
+    required this.onNorth,
+    required this.onDirections,
     required this.onLayers,
     required this.onLocate,
   });
 
   final SpringSheetController sheet;
   final bool directions;
+  final ValueNotifier<double> bearing;
+  final VoidCallback onNorth;
+  final VoidCallback onDirections;
   final VoidCallback onLayers;
   final VoidCallback onLocate;
 
@@ -1619,8 +1969,39 @@ class _FloatingControls extends StatelessWidget {
             ),
           ),
         ),
-        // Locate sits just above the sheet and rides with it, fading out as
-        // it rises past half. No directions button: "Where to?" does that.
+        Positioned(
+          top: top + 174,
+          right: 12,
+          child: ListenableBuilder(
+            listenable: Listenable.merge([bearing, sheet]),
+            builder: (context, _) {
+              final visible = bearing.value.abs() > 1 && sheet.expansion < .35;
+              return IgnorePointer(
+                ignoring: !visible,
+                child: AnimatedOpacity(
+                  opacity: visible ? 1 : 0,
+                  duration: Motion.of(context, Motion.quick),
+                  child: Material(
+                    color: context.palette.surface,
+                    elevation: 2,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: 'Reset north',
+                      onPressed: onNorth,
+                      icon: Transform.rotate(
+                        angle: -bearing.value * math.pi / 180,
+                        child: const CustomPaint(
+                          size: Size(25, 25),
+                          painter: _NorthNeedle(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
         AnimatedBuilder(
           animation: sheet,
           builder: (context, child) {
@@ -1634,11 +2015,33 @@ class _FloatingControls extends StatelessWidget {
               ),
             );
           },
-          child: RoundIconButton(
-            icon: PhosphorIconsRegular.crosshair,
-            tooltip: 'My location',
-            size: 44,
-            onTap: onLocate,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RoundIconButton(
+                icon: PhosphorIconsRegular.crosshair,
+                tooltip: 'My location',
+                size: 44,
+                onTap: onLocate,
+              ),
+              if (!directions) ...[
+                const SizedBox(height: 12),
+                Material(
+                  elevation: 3,
+                  color: context.palette.beacon,
+                  borderRadius: BorderRadius.circular(16),
+                  child: IconButton(
+                    tooltip: 'Directions',
+                    onPressed: onDirections,
+                    icon: Icon(
+                      Icons.directions_rounded,
+                      size: 26,
+                      color: Theme.of(context).colorScheme.onPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
       ],
@@ -1698,7 +2101,29 @@ class _LayerTile extends StatelessWidget {
                       : (dark ? pal.elevated : const Color(0xFFF0F2F5)),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(icon, size: 24, color: on ? pal.beacon : pal.muted),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: CustomPaint(
+                    painter: _TileMap(dark, label == 'Dead zones'),
+                    child: Align(
+                      alignment: const Alignment(.24, -.1),
+                      child: Container(
+                        width: 27,
+                        height: 27,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: pal.surface, width: 2),
+                          color: label == 'Dead zones'
+                              ? const Color(0xffBD5D02)
+                              : label == 'Help points'
+                              ? const Color(0xffC83242)
+                              : pal.beacon,
+                        ),
+                        child: Icon(icon, size: 15, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 6),
@@ -1724,10 +2149,14 @@ class _LayerTile extends StatelessWidget {
 /// breathes, and a heading cone showing which way you're facing (Figma
 /// "Location points").
 class _LocationPuck extends StatelessWidget {
-  const _LocationPuck();
-
-  /// Facing direction in radians from north. Fixed until we read the compass.
-  static const heading = -0.35;
+  const _LocationPuck({required this.bearing});
+  final ValueNotifier<double> bearing;
+  static final _heading =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+      ? const EventChannel('signalsafe/heading')
+            .receiveBroadcastStream()
+            .cast<double>()
+      : const Stream<double>.empty();
 
   @override
   Widget build(BuildContext context) {
@@ -1755,12 +2184,21 @@ class _LocationPuck extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         halo,
-        Transform.rotate(
-          angle: heading,
-          child: CustomPaint(
-            size: const Size(84, 84),
-            painter: _HeadingConePainter(pal.beacon),
-          ),
+        StreamBuilder<double>(
+          stream: _heading,
+          builder: (context, snapshot) {
+            if (!snapshot.hasData) return const SizedBox.shrink();
+            return ValueListenableBuilder<double>(
+              valueListenable: bearing,
+              builder: (context, angle, _) => Transform.rotate(
+                angle: (snapshot.data! - angle) * math.pi / 180,
+                child: CustomPaint(
+                  size: const Size(84, 84),
+                  painter: _HeadingConePainter(pal.beacon),
+                ),
+              ),
+            );
+          },
         ),
         Container(
           width: 18,
@@ -1844,9 +2282,103 @@ class _DriveLine extends StatelessWidget {
             '${_km(r.distanceKm)} by road',
             '${formatDuration(r.durationMin)} drive',
           ] else
-            '${_km(straight)} away',
+            '${_km(straight)} straight line',
         ]);
       },
     );
   }
+}
+
+class _NorthNeedle extends CustomPainter {
+  const _NorthNeedle();
+  @override
+  void paint(Canvas c, Size size) {
+    c.translate(size.width / 2, size.height / 2);
+    final tip = Path()
+      ..moveTo(0, -12)
+      ..lineTo(5, 0)
+      ..lineTo(-5, 0)
+      ..close();
+    c.drawPath(tip, Paint()..color = const Color(0xffDC372E));
+    c.rotate(math.pi);
+    c.drawPath(tip, Paint()..color = const Color(0xff8D99A9));
+  }
+
+  @override
+  bool shouldRepaint(_NorthNeedle old) => false;
+}
+
+/// A tiny road illustration for the toggle, independent of downloaded tiles.
+class _TileMap extends CustomPainter {
+  const _TileMap(this.dark, this.gap);
+  final bool dark, gap;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final road = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    canvas.scale(size.width / 100, size.height / 54);
+    canvas.drawColor(
+      dark ? const Color(0xff344256) : const Color(0xffE1E9F1),
+      BlendMode.src,
+    );
+    canvas.drawOval(
+      const Rect.fromLTWH(54, 30, 60, 40),
+      Paint()..color = dark ? const Color(0xff264F45) : const Color(0xffB4E3CA),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(-5, 34)
+        ..cubicTo(19, 41, 24, 9, 42, -6),
+      road
+        ..color = dark ? const Color(0xff21658B) : const Color(0xff8FD4F9)
+        ..strokeWidth = 12,
+    );
+    road
+      ..color = dark ? const Color(0xff657488) : Colors.white
+      ..strokeWidth = 3;
+    for (var x = -5.0; x < 116; x += 21) {
+      canvas.drawLine(Offset(x, 0), Offset(x + 21, 54), road);
+    }
+    canvas.drawLine(const Offset(0, 12), const Offset(100, 5), road);
+    final route = Path()
+      ..moveTo(-4, 47)
+      ..lineTo(34, 33)
+      ..lineTo(50, 34)
+      ..lineTo(84, 17)
+      ..lineTo(108, 18);
+    canvas.drawPath(route, road..strokeWidth = 8);
+    canvas.drawPath(
+      route,
+      road
+        ..strokeWidth = 4
+        ..color = const Color(0xff4775DB),
+    );
+    if (gap) {
+      for (var x = 7.0; x < 34; x += 9) {
+        canvas.drawLine(
+          Offset(x, 47 - x * .36),
+          Offset(x + 4, 45 - x * .36),
+          road..color = const Color(0xffF69C23),
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TileMap old) => old.dark != dark || old.gap != gap;
+}
+
+class _ChromeSize extends StatelessWidget {
+  const _ChromeSize({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Motion.reduced(context)
+      ? child
+      : AnimatedSize(
+          duration: Motion.standard,
+          curve: Motion.enter,
+          alignment: Alignment.topCenter,
+          child: child,
+        );
 }

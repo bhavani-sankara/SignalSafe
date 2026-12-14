@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/backend.dart' show backendEnabledProvider;
+import '../../backend/help_points.dart';
+import '../../core/location.dart';
 import '../../core/geo.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
@@ -65,15 +69,49 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       _thinking = true;
     });
     _toEnd();
-    await Future<void>.delayed(const Duration(milliseconds: 650));
+    final kind = _helpCategory(q.toLowerCase());
+    final reply = kind != null && ref.read(backendEnabledProvider)
+        ? await _nearby(kind)
+        : _answer(session, q, networkKnown: ref.read(networkKnownProvider));
     if (!mounted) return;
     setState(() {
-      _messages.add(
-        _answer(session, q, networkKnown: ref.read(networkKnownProvider)),
-      );
+      _messages.add(reply);
       _thinking = false;
     });
     _toEnd();
+  }
+
+  Future<_Message> _nearby(String kind) async {
+    final location = ref.read(userLocationProvider);
+    final here = location.fix;
+    if (here == null || location.access != LocationAccess.granted) {
+      return _Message.bot('Use My location on the map to find nearby help.');
+    }
+    final request = nearbyHelpProvider((here: here, category: kind));
+    final subscription = ref.listenManual(request, (_, _) {});
+    try {
+      final results = await ref.read(request.future);
+      if (results.isEmpty) {
+        return _Message.bot('No matching places found within 60 km.');
+      }
+      String describe(NearbyHelp item) {
+        final km = item.roadKm ?? distance(here, item.place.point) / 1000;
+        final basis = item.roadKm == null ? 'straight line' : 'by road';
+        return '${item.place.name} · ${km.toStringAsFixed(1)} km $basis';
+      }
+
+      return _Message.bot(
+        [
+          for (final h in results.take(3)) describe(h),
+          '© OpenStreetMap contributors · Confirm services before travelling.',
+        ].join('\n'),
+        action: ('Show on map', 'nearby:$kind'),
+      );
+    } on Object {
+      return _Message.bot('Couldn’t load nearby help. Please try again.');
+    } finally {
+      subscription.close();
+    }
   }
 
   void _toEnd() {
@@ -99,7 +137,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
         }
         return Scaffold(
           appBar: AppBar(
-            titleSpacing: 0,
+            automaticallyImplyLeading: false,
+            scrolledUnderElevation: 0,
+            titleSpacing: 20,
             title: Row(
               children: [
                 Icon(PhosphorIconsFill.sparkle, size: 20, color: pal.beacon),
@@ -122,9 +162,19 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
               if (_messages.isNotEmpty)
                 IconButton(
                   tooltip: 'New chat',
-                  onPressed: () => setState(_messages.clear),
+                  onPressed: _thinking
+                      ? null
+                      : () => setState(() {
+                          _messages.clear();
+                          _input.clear();
+                        }),
                   icon: const Icon(PhosphorIconsRegular.notePencil),
                 ),
+              IconButton(
+                tooltip: 'Close Signal Check',
+                onPressed: () => context.pop(),
+                icon: const Icon(PhosphorIconsRegular.x),
+              ),
               const SizedBox(width: 4),
             ],
           ),
@@ -147,13 +197,20 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                                 : _BotAnswer(
                                     text: m.text,
                                     action: m.action,
-                                    onAction: (result) =>
-                                        context.pop(result),
+                                    onAction: (result) => context.pop(result),
                                   ),
                           if (_thinking) const _Thinking(),
                         ],
                       ),
               ),
+              if (_messages.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Text(
+                    'Signal estimates are illustrative. Actual coverage varies.',
+                    style: TextStyle(fontSize: 12, color: pal.muted),
+                  ),
+                ),
               _Composer(
                 controller: _input,
                 busy: _thinking,
@@ -192,12 +249,29 @@ List<String> signalCheckIdeas(Session s, {bool networkKnown = true}) {
 // Demo brain: plain keyword matching over the session's data.
 // ---------------------------------------------------------------------------
 
+String? _helpCategory(String text) {
+  // A route destination may itself be called Police Station or Hospital.
+  if (text.startsWith('signal on the way to ')) return null;
+  for (final entry in const {
+    'hospital': ['hospital', 'doctor', 'medical', 'emergency'],
+    'police': ['police'],
+    'fuel': ['fuel', 'petrol', 'diesel', 'pump'],
+    'mechanic': ['mechanic', 'repair'],
+    'pharmacy': ['pharmac', 'chemist'],
+  }.entries) {
+    if (entry.value.any(text.contains)) return entry.key;
+  }
+  return null;
+}
+
 _Message _answer(Session s, String question, {bool networkKnown = true}) {
   final q = question.toLowerCase();
   final route = s.route;
   final from = s.origin.name.split(',').first;
   final to = s.destination.name;
-  final named = currentRegion().operatorIds.where((o) => q.contains(o)).toList();
+  final named = currentRegion().operatorIds
+      .where((o) => q.contains(o))
+      .toList();
   final op = named.isNotEmpty ? named.first : s.preferredOperator;
   final opName = operatorLabel(op);
   // Asked about "my network" but we only have a default: say which one we
@@ -230,8 +304,10 @@ _Message _answer(Session s, String question, {bool networkKnown = true}) {
       final zones =
           s.catalog.places.where((p) => p.category == 'blackspot').toList()
             ..sort(
-              (a, b) => distance(s.here, a.point)
-                  .compareTo(distance(s.here, b.point)),
+              (a, b) => distance(
+                s.here,
+                a.point,
+              ).compareTo(distance(s.here, b.point)),
             );
       final close = zones
           .where((p) => distance(s.here, p.point) < 50000)
@@ -331,15 +407,12 @@ _Message _answer(Session s, String question, {bool networkKnown = true}) {
     (['police'], 'police', 'police stations'),
     (['fuel', 'petrol', 'diesel', 'pump'], 'fuel', 'fuel stops'),
   ]) {
-    if (has(keys)) {
+    if (has(keys) && _helpCategory(q) == category) {
       final near =
-          s.catalog.places.where((p) => p.category == category).toList()
-            ..sort(
-              (a, b) => distance(
-                s.here,
-                a.point,
-              ).compareTo(distance(s.here, b.point)),
-            );
+          s.catalog.places.where((p) => p.category == category).toList()..sort(
+            (a, b) =>
+                distance(s.here, a.point).compareTo(distance(s.here, b.point)),
+          );
       if (near.isEmpty) return _Message.bot('I couldn\'t find $label nearby.');
       final lines = [
         for (final p in near.take(3))
@@ -372,8 +445,8 @@ _Message _answer(Session s, String question, {bool networkKnown = true}) {
     return _Message.bot(
       '$assumed'
       '$from to $to is ${formatDuration(route.durationMin)} '
-      '(${route.distanceKm.round()} km) on the best-signal route. '
-      '$opName is ${route.stats[op]?['good'] ?? 0}% strong along it'
+      '(${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km) on the selected route. '
+      'The estimate shows strong $opName signal for ${route.stats[op]?['good'] ?? 0}% of the trip'
       '${low > 0 ? ', with about $low min of weak or no signal' : ''}.',
       action: ('Show the route', assistantShowRoute),
     );
@@ -416,51 +489,86 @@ class _Welcome extends StatelessWidget {
     final name = session.userName.trim().split(' ').first;
     final ideas = signalCheckIdeas(session, networkKnown: networkKnown);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+      padding: const EdgeInsets.symmetric(vertical: 24),
       children: [
+        SizedBox(height: MediaQuery.sizeOf(context).height * .09),
+        Icon(PhosphorIconsFill.sparkle, size: 34, color: pal.beacon),
+        const SizedBox(height: 18),
         Text(
-          name.isEmpty ? 'Hi there 👋' : 'Hi $name 👋',
+          name.isEmpty ? 'Hi there' : 'Hi $name',
+          textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 26,
+            fontSize: 30,
             fontWeight: FontWeight.w600,
-            letterSpacing: -0.4,
-            color: pal.text,
+            letterSpacing: -.7,
+            color: pal.beacon,
           ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          session.hasTrip
-              ? 'Ask me anything about signal on your trip or around you.'
-              : 'Ask me anything about signal around you, or on a trip '
-                    'you\'re planning.',
-          style: TextStyle(fontSize: 16, height: 1.35, color: pal.muted),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(32, 8, 32, 32),
+          child: Text(
+            session.hasTrip
+                ? 'What would you like to know about your drive?'
+                : 'Check your signal or find help nearby.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 19, height: 1.3, color: pal.text),
+          ),
         ),
-        const SizedBox(height: 24),
-        for (final (i, idea) in ideas.indexed)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: SuggestionPill(
-                icon: Icons.subdirectory_arrow_right_rounded,
-                label: idea,
-                onTap: () => onAsk(idea),
-              ),
-            ),
-          ).animate(delay: (60 * i).ms).fadeIn(duration: 240.ms),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Icon(PhosphorIconsRegular.info, size: 14, color: pal.muted),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                'Early preview. Answers come from the signal data in the '
-                'app, so they\'re simple for now.',
-                style: TextStyle(fontSize: 12.5, color: pal.muted),
-              ),
-            ),
-          ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final idea in ideas)
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Material(
+                    color: pal.secondaryContainer.withValues(alpha: .65),
+                    borderRadius: BorderRadius.circular(20),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => onAsk(idea),
+                      child: Container(
+                        width: 178,
+                        constraints: const BoxConstraints(minHeight: 146),
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              _helpCategory(idea.toLowerCase()) != null
+                                  ? PhosphorIconsRegular.mapPin
+                                  : PhosphorIconsRegular.cellSignalHigh,
+                              color: pal.beacon,
+                              size: 22,
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              idea,
+                              style: TextStyle(
+                                color: pal.text,
+                                fontSize: 15,
+                                height: 1.32,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(28, 24, 28, 0),
+          child: Text(
+            'Signal estimates can differ from actual coverage.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: pal.muted),
+          ),
         ),
       ],
     );
@@ -519,32 +627,43 @@ class _BotAnswer extends StatelessWidget {
     final pal = context.palette;
     final a = action;
     return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 12, right: 24),
-      child: Row(
+      padding: const EdgeInsets.only(top: 12, bottom: 12),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _Avatar(),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 4),
-                Text(
-                  text,
-                  style: TextStyle(fontSize: 15, height: 1.45, color: pal.text),
+          SelectableText(
+            text,
+            style: TextStyle(fontSize: 16, height: 1.5, color: pal.text),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              if (a != null)
+                ActionPill(
+                  icon: PhosphorIconsFill.arrowBendUpRight,
+                  label: a.$1,
+                  tone: PillTone.tonal,
+                  onTap: () => onAction(a.$2),
                 ),
-                if (a != null) ...[
-                  const SizedBox(height: 12),
-                  ActionPill(
-                    icon: PhosphorIconsFill.arrowBendUpRight,
-                    label: a.$1,
-                    tone: PillTone.tonal,
-                    onTap: () => onAction(a.$2),
-                  ),
-                ],
-              ],
-            ),
+              IconButton(
+                tooltip: 'Copy answer',
+                icon: Icon(
+                  PhosphorIconsRegular.copy,
+                  size: 18,
+                  color: pal.muted,
+                ),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: text));
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Answer copied')),
+                    );
+                  }
+                },
+              ),
+            ],
           ),
         ],
       ),
@@ -662,7 +781,10 @@ class _Composer extends StatelessWidget {
                           : pal.muted,
                       minimumSize: const Size(44, 44),
                     ),
-                    icon: const Icon(PhosphorIconsFill.paperPlaneRight, size: 20),
+                    icon: const Icon(
+                      PhosphorIconsFill.paperPlaneRight,
+                      size: 20,
+                    ),
                   );
                 },
               ),

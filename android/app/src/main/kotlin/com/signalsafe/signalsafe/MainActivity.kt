@@ -1,6 +1,12 @@
 package com.signalsafe.signalsafe
 
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
+import io.flutter.plugin.common.EventChannel
 import android.os.Build
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
@@ -9,8 +15,59 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager }
+    private var headingSink: EventChannel.EventSink? = null
+    private val compass = object : SensorEventListener {
+        private val matrix = FloatArray(9)
+        private val screen = FloatArray(9)
+        private val orientation = FloatArray(3)
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) return
+            SensorManager.getRotationMatrixFromVector(matrix, event.values)
+            @Suppress("DEPRECATION")
+            val (x, y) = when (windowManager.defaultDisplay.rotation) {
+                Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+            }
+            SensorManager.remapCoordinateSystem(matrix, x, y, screen)
+            SensorManager.getOrientation(screen, orientation)
+            headingSink?.success(Math.toDegrees(orientation[0].toDouble()))
+        }
+    }
+
+    private fun startCompass() {
+        if (headingSink == null) return
+        val sensor = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) ?: return
+        sensors.registerListener(compass, sensor, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startCompass()
+    }
+
+    override fun onPause() {
+        sensors.unregisterListener(compass)
+        super.onPause()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/heading")
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    headingSink = events
+                    startCompass()
+                }
+                override fun onCancel(arguments: Any?) {
+                    headingSink = null
+                    sensors.unregisterListener(compass)
+                }
+            })
         // Which network the SIM belongs to. Needs no permission: Android
         // gives the SIM's network code, name and country to every app. It's
         // read from the SIM card itself, so Wi-Fi on or mobile data off

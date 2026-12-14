@@ -663,6 +663,14 @@ class SessionSync {
   void _syncRecents(Session a, Session b) {
     if (b.recents.isEmpty && a.recents.isNotEmpty) {
       _run(_recents.clear, later: {'op': 'recents.clear'});
+    } else if (b.recents.length < a.recents.length &&
+        a.recents.contains(b.recents.first)) {
+      for (final removed in a.recents.where((q) => !b.recents.contains(q))) {
+        _run(
+          () => _recents.removeQuery(removed),
+          later: {'op': 'recents.remove', 'query': removed},
+        );
+      }
     } else if (b.recents.isNotEmpty &&
         (a.recents.isEmpty || a.recents.first != b.recents.first)) {
       final query = b.recents.first;
@@ -946,6 +954,8 @@ class SessionSync {
           await _trips.rename(id, op['name'] as String);
           await _trips.setOfflinePrepared(id, op['offlinePrepared'] as bool);
         }
+      case 'recents.remove':
+        await _recents.removeQuery(op['query'] as String);
       case 'recents.clear':
         await _recents.clear();
     }

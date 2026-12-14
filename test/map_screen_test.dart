@@ -8,7 +8,6 @@ import 'package:signalsafe/features/assistant/assistant_screen.dart';
 import 'package:signalsafe/features/map/map_screen.dart';
 import 'package:signalsafe/maps/app_map.dart';
 import 'package:signalsafe/theme/app_theme.dart';
-import 'package:signalsafe/widgets/pills.dart';
 import 'package:signalsafe/widgets/spring_sheet.dart';
 
 Future<ProviderContainer> _pumpMap(
@@ -70,8 +69,7 @@ void main() {
   ) async {
     await _pumpMap(tester);
     expect(find.text('Where to?'), findsOneWidget);
-    // No extra directions button: "Where to?" does that job.
-    expect(find.byTooltip('Directions'), findsNothing);
+    expect(find.byTooltip('Directions'), findsOneWidget);
     expect(find.byType(SpringSheet), findsOneWidget);
     // Opens tucked at the bottom: only the title strip shows, about your
     // own network, with no carrier-by-carrier comparison.
@@ -118,7 +116,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 800));
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.textContaining('best-signal route'), findsOneWidget);
+      expect(find.textContaining('selected route'), findsOneWidget);
       await tester.tap(find.text('Show the route'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -237,7 +235,7 @@ void main() {
     await tester.tapAt(map.controller.toScreen(pharmacy)!);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('Apollo Pharmacy'), findsOneWidget);
+    expect(find.text('Apollo Pharmacy'), findsWidgets);
     // Says what it is and where, from the names on the map: no lookup.
     expect(find.textContaining('Pharmacy'), findsWidgets);
     expect(find.text('Near Kondapur'), findsOneWidget);
@@ -247,26 +245,11 @@ void main() {
     );
 
     // Google-style actions, no photos/ratings/directory.
-    for (final pill in ['Directions', 'Start', 'Share']) {
-      expect(find.text(pill), findsOneWidget, reason: pill);
-    }
-    // The row scrolls sideways, like Google's.
-    await tester.dragUntilVisible(
-      find.text('Save'),
-      find.byType(PillRow),
-      const Offset(-120, 0),
-    );
-    expect(find.text('Save'), findsOneWidget);
-    tester
-        .state<ScrollableState>(
-          find.descendant(
-            of: find.byType(PillRow),
-            matching: find.byType(Scrollable),
-          ),
-        )
-        .position
-        .jumpTo(0);
-    await tester.pump();
+    expect(find.text('Directions'), findsOneWidget);
+    expect(find.text('Start'), findsOneWidget);
+    expect(find.byTooltip('Share'), findsOneWidget);
+    expect(find.byTooltip('Save'), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
     // One spot's signal isn't shown: what matters is along the route.
     expect(find.textContaining('signal here'), findsNothing);
 

@@ -13,6 +13,7 @@ import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/places_and_routes.dart';
 import '../../core/geo.dart';
 import '../../core/location.dart';
+import '../../backend/help_points.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -20,6 +21,7 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/location_sheet.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/staged_sheet.dart';
 import '../auth/require_account.dart';
 import 'live_routes.dart';
 import 'map_widgets.dart';
@@ -42,7 +44,14 @@ final searchAreaProvider = NotifierProvider<SearchArea, LatLng?>(
 /// the field in the same pill shape as the map's search bar so it reads as
 /// the bar "opening up".
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key, this.mode = 'destination'});
+  const SearchScreen({
+    super.key,
+    this.mode = 'destination',
+    this.initialQuery,
+    this.saveLabel,
+  });
+  final String? initialQuery;
+  final String? saveLabel;
 
   final String mode;
 
@@ -51,6 +60,9 @@ class SearchScreen extends ConsumerStatefulWidget {
 }
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
+  String? _labelToSave;
+  bool get _saving => widget.mode == 'save' || _labelToSave != null;
+  final _focus = FocusNode();
   final _query = TextEditingController();
 
   // Online search (any country). Empty in demo mode.
@@ -66,8 +78,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   String? _planning;
 
   @override
+  void initState() {
+    super.initState();
+    _labelToSave = widget.saveLabel;
+    if (widget.initialQuery != null) {
+      _query.text = widget.initialQuery!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onQuery();
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
+    _focus.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -135,7 +160,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// Picks [place]. Online, real road routes are fetched first, so the map
   /// opens on the right roads; if that fails we stay here and say so.
   Future<void> _choose(Place place, bool origin) async {
-    if (widget.mode == 'save') return _save(place);
+    if (_planning != null) return;
+    if (_saving) return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !origin && !await ensureRouteStart(context, ref)) return;
     if (!mounted) return;
@@ -170,10 +196,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// "Add place" in Trips: keeps [place] as a saved place (with its own
   /// name and spot, so it's still there after a restart) and goes back.
   Future<void> _save(Place place) async {
-    final already = await savePlace(context, ref, place);
+    final already = await savePlace(context, ref, place, label: _labelToSave);
     if (already == null || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
-    context.pop();
+    if (_labelToSave != null && widget.mode != 'save') {
+      setState(() => _labelToSave = null);
+      _query.clear();
+      _onQuery();
+    } else {
+      context.pop();
+    }
     messenger.showSnackBar(
       SnackBar(content: Text(savedPlaceText(place, already))),
     );
@@ -229,9 +261,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         final pal = context.palette;
         final q = _query.text.trim().toLowerCase();
         final settingOrigin = widget.mode == 'origin';
+        final online = ref.watch(backendEnabledProvider);
         final you = whereYouAre(
           session,
-          online: ref.watch(backendEnabledProvider),
+          online: online,
           fix: ref.watch(userLocationProvider.select((l) => l.fix)),
         );
         final rankFrom = you ?? ref.watch(searchAreaProvider) ?? session.here;
@@ -243,6 +276,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 return false;
               }
               if (place.category == 'origin') return false;
+              if (online &&
+                  helpKinds.contains(place.category) &&
+                  !place.id.startsWith('osm:')) {
+                return false;
+              }
               // Before you type, only what's actually around you: a first-time
               // user shouldn't see a list of far-off towns they never picked.
               if (q.isEmpty) {
@@ -287,13 +325,22 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     // Flat state of the search bar: on a page it sits on a
                     // grey fill with a hairline instead of floating.
                     child: Container(
-                      height: 54,
+                      height: 50,
                       decoration: searchBarDecoration(context, flat: true),
                       child: Row(
                         children: [
                           IconButton(
                             tooltip: 'Back',
-                            onPressed: () => context.pop(),
+                            onPressed: () {
+                              if (_labelToSave != null &&
+                                  widget.mode != 'save') {
+                                _labelToSave = null;
+                                _query.clear();
+                                _onQuery();
+                              } else {
+                                context.pop();
+                              }
+                            },
                             icon: Icon(
                               PhosphorIconsRegular.arrowLeft,
                               color: pal.text,
@@ -302,12 +349,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           Expanded(
                             child: TextField(
                               controller: _query,
+                              focusNode: _focus,
                               autofocus: true,
                               onChanged: (_) => _onQuery(),
                               style: TextStyle(fontSize: 16, color: pal.text),
                               decoration: InputDecoration(
                                 hintText: settingOrigin
                                     ? 'Choose a start point'
+                                    : _labelToSave != null
+                                    ? 'Set $_labelToSave location'
                                     : widget.mode == 'save'
                                     ? 'Search for a place to save'
                                     : 'Search places',
@@ -348,6 +398,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         : ListView(
                             padding: const EdgeInsets.only(bottom: 24),
                             children: [
+                              if (q.isEmpty && !_saving) ...[
+                                _shortcuts(session, settingOrigin),
+                                Divider(
+                                  height: 12,
+                                  thickness: 5,
+                                  color: pal.elevated,
+                                ),
+                              ],
                               if (settingOrigin && q.isEmpty && origin != null)
                                 _row(
                                   context,
@@ -372,17 +430,50 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                       _query.text = r;
                                       _onQuery();
                                     },
-                                    trailing: Icon(
-                                      PhosphorIconsRegular.arrowUpLeft,
-                                      color: pal.muted,
-                                      size: 18,
+                                    subtitle: session.catalog.places
+                                        .where(
+                                          (p) =>
+                                              p.name == r &&
+                                              p.id.startsWith('osm:'),
+                                        )
+                                        .firstOrNull
+                                        ?.subtitle,
+                                    trailing: IconButton(
+                                      tooltip: 'Remove $r from recent searches',
+                                      icon: Icon(
+                                        PhosphorIconsRegular.x,
+                                        color: pal.muted,
+                                        size: 18,
+                                      ),
+                                      onPressed: () => ref
+                                          .read(sessionProvider.notifier)
+                                          .update(
+                                            (s) => s.copyWith(
+                                              recents: s.recents
+                                                  .where((e) => e != r)
+                                                  .toList(),
+                                            ),
+                                          ),
                                     ),
                                   ),
                                 const SizedBox(height: 8),
                               ],
+                              if (q.isEmpty && !_saving && !settingOrigin) ...[
+                                _label(context, 'Explore nearby'),
+                                for (final (id, label) in mapCategories)
+                                  _row(
+                                    context,
+                                    icon: categoryIcon(id),
+                                    tint: pal.secondaryContainer,
+                                    iconColor: pal.beacon,
+                                    title: '$label near me',
+                                    onTap: () => context.pop('nearby:$id'),
+                                  ),
+                              ],
                               if (q.isEmpty && local.isNotEmpty)
                                 _label(context, 'Nearby'),
                               if (q.isEmpty &&
+                                  (_saving || settingOrigin) &&
                                   local.isEmpty &&
                                   session.recents.isEmpty)
                                 _hint(context),
@@ -436,6 +527,104 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _shortcuts(Session session, bool origin) {
+    final pal = context.palette;
+    final saved = session.catalog.savedPlaces;
+    Place? resolve(Map<String, String> chip) =>
+        session.catalog.places.where((p) => p.id == chip['id']).firstOrNull;
+    Widget shortcut(String label, IconData icon) {
+      final chip = saved
+          .where((s) => s['label']?.split(' · ').first == label)
+          .firstOrNull;
+      final place = chip == null ? null : resolve(chip);
+      return Expanded(
+        child: InkWell(
+          onTap: () {
+            if (place != null) {
+              _choose(place, origin);
+            } else {
+              setState(() => _labelToSave = label);
+              FocusScope.of(context).requestFocus(_focus);
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: pal.secondaryContainer,
+                  child: Icon(icon, color: pal.beacon, size: 18),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: pal.text,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        place?.name ?? 'Set location',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: pal.muted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        shortcut('Home', PhosphorIconsFill.house),
+        Container(color: pal.border, width: 1, height: 30),
+        shortcut('Work', PhosphorIconsFill.briefcase),
+        TextButton.icon(
+          onPressed: () async {
+            FocusScope.of(context).unfocus();
+            final choice = await showStagedSheet<Place>(
+              context: context,
+              title: 'Saved places',
+              builder: (ctx) => ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final chip in saved)
+                    if (resolve(chip) case final place?)
+                      ListTile(
+                        leading: const Icon(Icons.bookmark_outline),
+                        title: Text(chip['label'] ?? place.name),
+                        onTap: () => Navigator.pop(ctx, place),
+                      ),
+                  ListTile(
+                    leading: const Icon(Icons.add),
+                    title: const Text('Add place'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      context.push('/search?mode=save');
+                    },
+                  ),
+                ],
+              ),
+            );
+            if (mounted && choice != null) await _choose(choice, origin);
+          },
+          icon: const Icon(Icons.more_horiz),
+          label: const Text('More'),
+        ),
+      ],
     );
   }
 
@@ -648,8 +837,9 @@ class _SearchCredit extends StatelessWidget {
 Future<bool?> savePlace(
   BuildContext context,
   WidgetRef ref,
-  Place place,
-) async {
+  Place place, {
+  String? label,
+}) async {
   if (!await requireAccount(
         context,
         ref,
@@ -662,13 +852,19 @@ Future<bool?> savePlace(
   ref.read(sessionProvider.notifier).update((s) {
     final have = s.catalog.savedPlaces;
     already = have.any((c) => c['id'] == place.id);
-    if (already) return s;
+    if (already && label == null) return s;
+    if (label != null) already = false;
     return s.copyWith(
       catalog: s.catalog.withLive(place: place).withSavedPlaces([
-        ...have,
+        for (final entry in have)
+          if (entry['id'] != place.id &&
+              (label == null || entry['label']?.split(' · ').first != label))
+            entry,
         {
           'id': place.id,
-          'label': place.name.split(',').first,
+          'label': label == null
+              ? place.name.split(',').first
+              : "$label · ${place.name.split(',').first}",
           'name': place.name,
           'lat': '${place.point.latitude}',
           'lng': '${place.point.longitude}',
@@ -691,7 +887,8 @@ String savedPlaceText(Place place, bool already) {
 Future<bool> ensureRouteStart(BuildContext context, WidgetRef ref) async {
   final s = ref.read(sessionProvider);
   if (s == null || s.origin.category != 'origin') return true;
-  if (ref.read(userLocationProvider).fix != null) return true;
+  final location = ref.read(userLocationProvider);
+  if (location.granted && location.fix != null) return true;
   final fix = await ensureLocation(context, ref, why: LocationWhy.route);
   if (fix != null || !context.mounted) return fix != null;
   final blocked =

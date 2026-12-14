@@ -88,6 +88,12 @@ JourneyRoute journeyFromPlanned(
   final lineKm = lengths.fold<double>(0, (a, b) => a + b);
   final segments = <RouteSegment>[];
   var runKm = 0.0;
+  final decimals = planned.distanceKm < 10 ? 1 : 0;
+  // Round the cumulative time, so four short stretches on a two-minute
+  // route still add up to two minutes.
+  int elapsed(double km) => planned.distanceKm == 0
+      ? 0
+      : (km * planned.durationMin / planned.distanceKm).round();
   for (var i = 0; i < parts.length; i++) {
     final share = lineKm == 0 ? 1 / parts.length : lengths[i] / lineKm;
     final km = planned.distanceKm * share;
@@ -101,9 +107,10 @@ JourneyRoute journeyFromPlanned(
     );
     segments.add(
       RouteSegment(
-        label: 'km ${runKm.round()}–${(runKm + km).round()}',
-        km: double.parse(km.toStringAsFixed(1)),
-        min: math.max(1, (planned.durationMin * share).round()),
+        label:
+            'km ${runKm.toStringAsFixed(decimals)}–${(runKm + km).toStringAsFixed(decimals)}',
+        km: km,
+        min: elapsed(runKm + km) - elapsed(runKm),
         levels: levels,
       ),
     );
@@ -142,6 +149,11 @@ JourneyRoute journeyFromPlanned(
     outlook: noneKm < 1
         ? 'Some signal on at least one network the whole way.'
         : 'About ${noneKm.round()} km with no signal on any network.',
+    maneuvers: [
+      for (final step in planned.steps)
+        if (step.text.trim().isNotEmpty)
+          (text: step.text.trim(), km: step.distanceKm),
+    ],
     points: planned.points,
     segments: segments,
     stats: stats,
@@ -188,6 +200,7 @@ JourneyRoute _recommended(JourneyRoute r) => JourneyRoute(
   points: r.points,
   segments: r.segments,
   stats: r.stats,
+  maneuvers: r.maneuvers,
 );
 
 /// A searched place in the app's Place shape. Ids are prefixed so they
@@ -227,11 +240,12 @@ Future<void> planLiveTrip(
   WidgetRef ref, {
   required Place destination,
   bool asOrigin = false,
+  Place? origin,
 }) async {
   final api = ref.read(placesAndRoutesProvider);
   final session = ref.read(sessionProvider);
   if (api == null || session == null) return;
-  final from = asOrigin ? destination : session.origin;
+  final from = asOrigin ? destination : origin ?? session.origin;
   final to = asOrigin ? session.destination : destination;
   final planned = await api
       .route(from.point, to.point)
@@ -243,7 +257,7 @@ Future<void> planLiveTrip(
       .update(
         (s) => s.copyWith(
           catalog: s.catalog.withLive(place: destination, routes: routes),
-          originId: asOrigin ? destination.id : s.originId,
+          originId: from.id,
           destinationId: asOrigin ? s.destinationId : destination.id,
           selectedRouteId: routes.firstWhere((r) => r.recommended).id,
         ),

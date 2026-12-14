@@ -10,6 +10,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/backend/backend.dart' show backendEnabledProvider;
 import 'package:signalsafe/backend/places_and_routes.dart';
 import 'package:signalsafe/core/location.dart';
+import 'package:signalsafe/core/models.dart' show JourneyRoute;
+import 'package:signalsafe/features/map/route_details.dart' show routeSteps;
+import 'package:signalsafe/features/navigation/route_progress.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/map/live_routes.dart';
 import 'package:signalsafe/features/map/search_screen.dart';
@@ -46,6 +49,59 @@ PlannedRoute line(
 );
 
 void main() {
+  test(
+    'instructions survive saved snapshots and use distance, not coverage bins',
+    () {
+      final r = journeyFromPlanned(
+        line(17, 16),
+        id: 'live-1',
+        signal: FakeSignal(),
+      );
+      final saved = JourneyRoute.fromJson(r.copyWith().toJson());
+      expect(
+        routeSteps(saved, 'jio', 'Home').map((s) => s.text),
+        line(17, 16).steps.map((s) => s.text),
+      );
+      expect(upcomingTurn(saved, 0).index, 0);
+      expect(upcomingTurn(saved, 5 / 111).km, closeTo(5, .01));
+      expect(upcomingTurn(saved, 11 / 111).index, 2);
+      expect(
+        JourneyRoute.fromJson(saved.toJson()..remove('maneuvers')).maneuvers,
+        isEmpty,
+      );
+    },
+  );
+
+  test('foreground position uses distance along uneven geometry and measures deviation', () {
+    const points = [LatLng(17, 78), LatLng(17.001, 78), LatLng(17.010, 78)];
+    final fix = RouteProgress.locate(points, const LatLng(17.005, 78.001))!;
+    expect(fix.fraction, closeTo(.5, .001));
+    expect(fix.offsetMeters, inInclusiveRange(105, 108));
+    expect(fix.pointFraction, greaterThan(.7));
+    expect(
+      RouteProgress.locate([points.first, points.first], points.first),
+      isNull,
+    );
+  });
+
+  test('a short drive keeps its total time and distance across segments', () {
+    final trip = journeyFromPlanned(
+      PlannedRoute(
+        distanceKm: 1.4,
+        durationMin: 2,
+        points: line(17, 16.99).points,
+        steps: const [],
+      ),
+      id: 'short',
+      signal: FakeSignal(),
+    );
+    expect(
+      trip.segments.fold<double>(0, (km, s) => km + s.km),
+      closeTo(1.4, .00001),
+    );
+    expect(trip.segments.fold<int>(0, (min, s) => min + s.min), 2);
+  });
+
   test('road names come from the longest stretches', () {
     expect(
       mainRoads([

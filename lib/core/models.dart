@@ -143,6 +143,7 @@ class JourneyRoute {
     required this.points,
     required this.segments,
     required this.stats,
+    this.maneuvers = const [],
   });
 
   final String id;
@@ -156,6 +157,7 @@ class JourneyRoute {
   final List<LatLng> points;
   final List<RouteSegment> segments;
   final Map<String, Map<String, int>> stats;
+  final List<({String text, double km})> maneuvers;
 
   factory JourneyRoute.fromJson(Map<String, dynamic> json) => JourneyRoute(
         id: json['id'] as String,
@@ -172,6 +174,10 @@ class JourneyRoute {
         segments: (json['segments'] as List)
             .map((e) => RouteSegment.fromJson(e as Map<String, dynamic>))
             .toList(),
+        maneuvers: [
+          for (final step in json['maneuvers'] as List? ?? const [])
+            (text: step[0] as String, km: (step[1] as num).toDouble()),
+        ],
         stats: (json['stats'] as Map).map(
           (k, v) => MapEntry(
             k.toString(),
@@ -195,6 +201,9 @@ class JourneyRoute {
           for (final p in points) [p.latitude, p.longitude],
         ],
         'segments': [for (final s in segments) s.toJson()],
+        if(maneuvers.isNotEmpty) 'maneuvers': [
+          for (final step in maneuvers) [step.text,step.km],
+        ],
         'stats': stats,
       };
 
@@ -211,6 +220,7 @@ class JourneyRoute {
         points: points ?? this.points,
         segments: segments,
         stats: stats,
+        maneuvers: maneuvers,
       );
 }
 

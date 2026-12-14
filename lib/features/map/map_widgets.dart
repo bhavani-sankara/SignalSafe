@@ -23,12 +23,19 @@ int networkScore(JourneyRoute route, String op) {
 }
 
 /// Minutes of weak or no signal on [route] for [op].
-int lowSignalMinutes(JourneyRoute route, String op) => route.segments
-    .where((s) {
-      final l = s.levelFor(op);
-      return l == 'none' || l == 'weak';
-    })
-    .fold(0, (t, s) => t + s.min);
+int lowSignalMinutes(JourneyRoute route, String op) {
+  var minutes = 0;
+  var hasGap = false;
+  for (final s in route.segments) {
+    final level = s.levelFor(op);
+    if (level == 'weak' || level == 'none') {
+      hasGap = true;
+      minutes += s.min;
+    }
+  }
+  // A sub-minute gap must not become "coverage throughout".
+  return hasGap && minutes == 0 ? 1 : minutes;
+}
 
 Color scoreColor(SignalPalette pal, int score) => score >= 65
     ? pal.good
@@ -68,17 +75,31 @@ Color categoryTint(String category, bool dark) {
   };
 }
 
-Color categoryAccent(String category, SignalPalette pal) => switch (category) {
-  'hospital' => const Color(0xFFD93A2F),
-  'police' => const Color(0xFF3567C8),
-  'fuel' => const Color(0xFFD77A00),
-  'hotel' => const Color(0xFF8A49C6),
-  'restaurant' => const Color(0xFFB4632A),
-  'atm' => const Color(0xFF476B9B),
-  'recovery' => pal.good,
-  'blackspot' => pal.moderate,
-  _ => pal.beacon,
-};
+Color categoryAccent(String category, SignalPalette pal) {
+  if (pal == SignalPalette.dark) {
+    return switch (category) {
+      'hospital' => const Color(0xFFFF9C95),
+      'police' => pal.beacon,
+      'fuel' => const Color(0xFFFFC571),
+      'pharmacy' => const Color(0xFF72DAC0),
+      'mechanic' => const Color(0xFFCCADFF),
+      _ => pal.beacon,
+    };
+  }
+  return switch (category) {
+    'hospital' => const Color(0xFFD93A2F),
+    'police' => const Color(0xFF3567C8),
+    'fuel' => const Color(0xFFD77A00),
+    'pharmacy' => const Color(0xFF087760),
+    'mechanic' => const Color(0xFF7050AD),
+    'hotel' => const Color(0xFF8A49C6),
+    'restaurant' => const Color(0xFFB4632A),
+    'atm' => const Color(0xFF476B9B),
+    'recovery' => pal.good,
+    'blackspot' => pal.moderate,
+    _ => pal.beacon,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Floating search pill (explore mode)
@@ -98,7 +119,7 @@ BoxDecoration searchBarDecoration(BuildContext context, {bool flat = false}) {
       : BoxDecoration(
           color: pal.surface,
           borderRadius: BorderRadius.circular(27),
-          boxShadow: softShadow(context, strength: 1.3),
+          boxShadow: softShadow(context, strength: 0.9),
         );
 }
 
@@ -106,11 +127,13 @@ class SearchPill extends StatelessWidget {
   const SearchPill({
     super.key,
     required this.onSearch,
+    this.selectedName,
     this.onVoice,
     this.flat = false,
   });
 
   final VoidCallback onSearch;
+  final String? selectedName;
   final VoidCallback? onVoice;
   final bool flat;
 
@@ -120,7 +143,7 @@ class SearchPill extends StatelessWidget {
     return AnimatedContainer(
       duration: Motion.standard,
       curve: Motion.enter,
-      height: 54,
+      height: 50,
       decoration: searchBarDecoration(context, flat: flat),
       child: Material(
         type: MaterialType.transparency,
@@ -134,7 +157,9 @@ class SearchPill extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Where to?',
+                  selectedName ?? 'Where to?',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: pal.muted, fontSize: 16),
                 ),
               ),
@@ -190,6 +215,7 @@ class FromToCard extends StatelessWidget {
     required this.onOrigin,
     required this.onDestination,
     required this.onSwap,
+    this.onPreference,
   });
 
   final String origin;
@@ -197,7 +223,8 @@ class FromToCard extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onOrigin;
   final VoidCallback onDestination;
-  final VoidCallback onSwap;
+  final VoidCallback? onSwap;
+  final ValueChanged<bool>? onPreference;
 
   @override
   Widget build(BuildContext context) {
@@ -205,7 +232,7 @@ class FromToCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: pal.surface,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(18),
         boxShadow: softShadow(context, strength: 1.3),
       ),
       padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
@@ -251,14 +278,41 @@ class FromToCard extends StatelessWidget {
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Swap start and destination',
-            onPressed: onSwap,
-            icon: Icon(
-              PhosphorIconsRegular.arrowsDownUp,
-              color: pal.text,
-              size: 20,
-            ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (onPreference != null)
+                PopupMenuButton<bool>(
+                  tooltip: 'Route options',
+                  icon: Icon(
+                    PhosphorIconsRegular.slidersHorizontal,
+                    color: pal.text,
+                    size: 20,
+                  ),
+                  onSelected: onPreference,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: true, child: Text('Fastest route')),
+                    PopupMenuItem(
+                      value: false,
+                      child: Text('Least time with weak signal'),
+                    ),
+                  ],
+                ),
+              IconButton(
+                tooltip: 'Swap start and destination',
+                onPressed: onSwap,
+                icon: onSwap == null
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        PhosphorIconsRegular.arrowsDownUp,
+                        color: pal.text,
+                        size: 20,
+                      ),
+              ),
+            ],
           ),
         ],
       ),
@@ -313,6 +367,8 @@ const mapCategories = [
   ('hospital', 'Hospitals'),
   ('police', 'Police'),
   ('fuel', 'Fuel'),
+  ('mechanic', 'Mechanics'),
+  ('pharmacy', 'Pharmacies'),
 ];
 
 class CategoryChips extends StatelessWidget {
@@ -566,7 +622,6 @@ class RouteBubble extends StatelessWidget {
     final pal = context.palette;
     final fg = selected ? Colors.white : pal.text;
     final low = lowMinutes > 0;
-    final detail = low ? '${formatDuration(lowMinutes)} weak' : 'No gaps';
     return Semantics(
       button: true,
       selected: selected,
@@ -615,15 +670,6 @@ class RouteBubble extends StatelessWidget {
                     : low
                     ? pal.weak
                     : pal.good,
-              ),
-              const SizedBox(width: 3),
-              Text(
-                detail,
-                style: TextStyle(
-                  color: fg,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                ),
               ),
             ],
           ),

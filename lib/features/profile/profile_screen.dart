@@ -9,6 +9,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
 import '../../backend/places_and_routes.dart';
+import '../../maps/offline_maps.dart';
 import '../../core/region.dart';
 import '../../core/local_store.dart';
 import '../../core/session.dart';
@@ -30,6 +31,8 @@ class ProfileScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final online = ref.watch(backendEnabledProvider);
+    final maps = ref.watch(savedMapsProvider);
+    final supportsMaps = ref.watch(offlineMapsProvider) != null;
     final account = ref.watch(currentAccountProvider);
     return SessionGate(
       builder: (context, session) {
@@ -85,7 +88,7 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                 ],
 
-                const SizedBox(height: 16),
+                const _GroupTitle('Travel preferences'),
                 // The one travel setting that matters, set once: everything
                 // else (route ranking) lives on the Drive sheet.
                 _Group(
@@ -109,7 +112,37 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
 
-                const _GroupTitle('While driving, tell me about'),
+                if (supportsMaps)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _Group(
+                      children: [
+                        _Row(
+                          icon: PhosphorIconsRegular.downloadSimple,
+                          title: 'Offline maps',
+                          subtitle: maps.when(
+                            data: (items) => items.isEmpty
+                                ? 'No maps on this device'
+                                : '${formatBytes(items.fold<int>(0, (total, m) => total + m.sizeBytes))} on this device',
+                            loading: () => 'Checking storage…',
+                            error: (_, _) => 'Unable to read downloads',
+                          ),
+                          trailing: Icon(
+                            PhosphorIconsRegular.caretRight,
+                            size: 16,
+                            color: context.palette.muted,
+                          ),
+                          onTap: () => showModalBottomSheet<void>(
+                            context: context,
+                            showDragHandle: true,
+                            useSafeArea: true,
+                            builder: (_) => const _Downloads(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const _GroupTitle('Driving alerts'),
                 _Group(
                   children: [
                     _ToggleRow(
@@ -152,9 +185,31 @@ class ProfileScreen extends ConsumerWidget {
                   ],
                 ),
 
-                const _GroupTitle('Help'),
+                const _GroupTitle('Help and privacy'),
                 _Group(
                   children: [
+                    _Row(
+                      icon: PhosphorIconsRegular.shieldCheck,
+                      title: 'Location and search history',
+                      subtitle: 'How to manage your data',
+                      onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: const Text('Your location and searches'),
+                          content: const SingleChildScrollView(
+                            child: Text(
+                              'Nearby help uses your location to look up places. Route planning sends the start and destination to the routing service. You can change location access in your device settings.\n\nRemove a recent search with the × beside it in Search or Trips. Signed-in changes sync with your account.',
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(c),
+                              child: const Text('Done'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     _Row(
                       icon: PhosphorIconsRegular.compass,
                       title: 'How SignalSafe works',
@@ -546,8 +601,13 @@ class _ProfileHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 16, 4),
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      padding: const EdgeInsets.fromLTRB(18, 20, 12, 20),
+      decoration: BoxDecoration(
+        color: pal.secondaryContainer.withValues(alpha: .68),
+        borderRadius: BorderRadius.circular(26),
+      ),
       child: Row(
         children: [
           Container(
@@ -861,6 +921,89 @@ class _ChoiceRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _Downloads extends ConsumerWidget {
+  const _Downloads();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final maps = ref.watch(savedMapsProvider);
+    return SafeArea(
+      top: false,
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+        children: [
+          ListTile(
+            title: Text(
+              'Offline maps',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            subtitle: const Text(
+              'Download a map from Directions to use it on this device.',
+            ),
+          ),
+          ...maps.when<List<Widget>>(
+            loading: () => [const LinearProgressIndicator()],
+            error: (_, _) => [
+              TextButton(
+                onPressed: () => ref.invalidate(savedMapsProvider),
+                child: const Text('Try again'),
+              ),
+            ],
+            data: (items) => [
+              if (items.isEmpty)
+                const ListTile(title: Text('No maps downloaded')),
+              for (final item in items)
+                ListTile(
+                  title: Text(item.name),
+                  subtitle: Text(formatBytes(item.sizeBytes)),
+                  leading: Icon(
+                    PhosphorIconsRegular.mapTrifold,
+                    color: context.palette.beacon,
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Delete map',
+                    icon: const Icon(PhosphorIconsRegular.trash),
+                    onPressed: () async {
+                      final remove = await showDialog<bool>(
+                        context: context,
+                        builder: (c) => AlertDialog(
+                          title: const Text('Delete downloaded map?'),
+                          content: Text(item.name),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(c, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(c, true),
+                              child: const Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (remove != true || !context.mounted) return;
+                      try {
+                        await ref.read(offlineMapsProvider)?.delete(item.id);
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Couldn’t delete this map.'),
+                            ),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

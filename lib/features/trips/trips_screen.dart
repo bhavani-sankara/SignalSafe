@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../../backend/places_and_routes.dart';
+import '../map/search_screen.dart' show ensureRouteStart, routeFailureText;
+import '../map/offline_map_sheet.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -11,20 +14,37 @@ import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
 import '../../widgets/text_prompt.dart';
-import '../map/live_routes.dart' show TripCatalog;
+import '../map/live_routes.dart' show TripCatalog, planLiveTrip;
 import '../map/map_screen.dart' show directionsRequestProvider;
 import '../map/map_widgets.dart';
 
-class TripsScreen extends ConsumerWidget {
+class TripsScreen extends ConsumerStatefulWidget {
   const TripsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TripsScreen> createState() => _TripsScreenState();
+}
+
+class _TripsScreenState extends ConsumerState<TripsScreen> {
+  bool _offlineOnly = false;
+  bool _opening = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final maps =
+        ref.watch(savedTripMapsProvider).asData?.value ?? const <String>{};
+    bool downloaded(SavedTrip trip) => maps.contains(
+      tripMapId(trip.originId, trip.destinationId, trip.routeId),
+    );
+
     return SessionGate(
       builder: (context, session) {
-        final journeys = session.trips
+        final saved = session.trips
             .where((t) => t.kind == 'saved' || t.offlinePrepared)
             .toList();
+        final journeys = _offlineOnly
+            ? saved.where(downloaded).toList()
+            : saved;
         final pal = context.palette;
         final reduced = Motion.reduced(context);
 
@@ -61,13 +81,32 @@ class TripsScreen extends ConsumerWidget {
                         scrollDirection: Axis.horizontal,
                         padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
                         children: [
+                          for (final label in ['Home', 'Work'])
+                            if (!session.catalog.savedPlaces.any(
+                              (entry) =>
+                                  entry['label']?.split(' · ').first == label,
+                            ))
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: OutlinedButton.icon(
+                                  icon: Icon(
+                                    label == 'Home'
+                                        ? PhosphorIconsRegular.house
+                                        : PhosphorIconsRegular.briefcase,
+                                    size: 18,
+                                  ),
+                                  label: Text('Set $label'),
+                                  onPressed: () => context.push(
+                                    '/search?mode=save&label=$label',
+                                  ),
+                                ),
+                              ),
                           for (final place in session.catalog.savedPlaces) ...[
                             _placePill(context, ref, place),
                             const SizedBox(width: 8),
                           ],
                           OutlinedButton.icon(
-                            onPressed: () =>
-                                context.push('/search?mode=save'),
+                            onPressed: () => context.push('/search?mode=save'),
                             icon: const Icon(
                               PhosphorIconsRegular.plus,
                               size: 16,
@@ -87,7 +126,35 @@ class TripsScreen extends ConsumerWidget {
                         : null,
                   ),
 
-                  if (journeys.isEmpty)
+                  if (saved.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('All'),
+                            selected: !_offlineOnly,
+                            onSelected: (_) =>
+                                setState(() => _offlineOnly = false),
+                          ),
+                          ChoiceChip(
+                            label: const Text('Offline maps'),
+                            selected: _offlineOnly,
+                            onSelected: (_) =>
+                                setState(() => _offlineOnly = true),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (journeys.isEmpty && saved.isNotEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Text(
+                        'Open a saved trip and tap Offline to download its map.',
+                      ),
+                    )
+                  else if (journeys.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: enter(_emptyJourneys(context, pal), 1),
@@ -97,10 +164,49 @@ class TripsScreen extends ConsumerWidget {
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                         child: enter(
-                          _tripCard(context, ref, session, trip),
+                          _tripCard(
+                            context,
+                            ref,
+                            session,
+                            trip,
+                            downloaded(trip),
+                          ),
                           i + 1,
                         ),
                       ),
+                  if (session.recents.isNotEmpty) ...[
+                    const SheetSectionTitle('Recent searches'),
+                    for (final query in session.recents.take(5))
+                      ListTile(
+                        contentPadding: const EdgeInsets.only(
+                          left: 20,
+                          right: 12,
+                        ),
+                        leading: Icon(
+                          PhosphorIconsRegular.clockCounterClockwise,
+                          color: pal.muted,
+                        ),
+                        title: Text(
+                          query,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Remove $query',
+                          icon: const Icon(PhosphorIconsRegular.x, size: 18),
+                          onPressed: () => ref
+                              .read(sessionProvider.notifier)
+                              .update(
+                                (s) => s.copyWith(
+                                  recents: s.recents
+                                      .where((e) => e != query)
+                                      .toList(),
+                                ),
+                              ),
+                        ),
+                        onTap: () => _search(context, query),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -108,6 +214,19 @@ class TripsScreen extends ConsumerWidget {
         );
       },
     );
+  }
+
+  Future<void> _search(BuildContext context, String query) async {
+    final result = await context.push<String>(
+      '/search?q=${Uri.encodeQueryComponent(query)}',
+    );
+    if (!context.mounted || result == null) return;
+    ref
+        .read(directionsRequestProvider.notifier)
+        .open(
+          nearby: result.startsWith('nearby:') ? result.substring(7) : null,
+        );
+    context.go('/map');
   }
 
   Future<void> _removePlace(
@@ -170,7 +289,7 @@ class TripsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: () => context.go('/map'),
+            onPressed: () => _search(context, ''),
             icon: const Icon(PhosphorIconsRegular.mapTrifold, size: 18),
             label: const Text('Find a route'),
           ),
@@ -194,13 +313,42 @@ class TripsScreen extends ConsumerWidget {
       child: InkWell(
         customBorder: const StadiumBorder(),
         onLongPress: () => _removePlace(context, ref, place),
-        onTap: () {
-          ref
-              .read(sessionProvider.notifier)
-              .update((s) => s.copyWith(destinationId: place['id']));
-          // Straight to the route, like tapping a saved trip.
-          ref.read(directionsRequestProvider.notifier).open();
-          context.go('/map');
+        onTap: () async {
+          if (_opening) return;
+          final destination = ref
+              .read(sessionProvider)
+              ?.catalog
+              .places
+              .where((p) => p.id == place['id'])
+              .firstOrNull;
+          if (destination == null) {
+            await _search(context, place['name'] ?? label.last);
+            return;
+          }
+          _opening = true;
+          try {
+            if (ref.read(placesAndRoutesProvider) != null) {
+              if (!await ensureRouteStart(context, ref) || !context.mounted) {
+                return;
+              }
+              await planLiveTrip(ref, destination: destination);
+            } else {
+              ref
+                  .read(sessionProvider.notifier)
+                  .update((s) => s.copyWith(destinationId: destination.id));
+            }
+            if (!context.mounted) return;
+            ref.read(directionsRequestProvider.notifier).open();
+            context.go('/map');
+          } catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(routeFailureText(e, destination.name))),
+              );
+            }
+          } finally {
+            _opening = false;
+          }
         },
         child: Container(
           padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
@@ -224,6 +372,8 @@ class TripsScreen extends ConsumerWidget {
                 child: Icon(
                   isHome
                       ? PhosphorIconsFill.houseLine
+                      : label.first == 'Work'
+                      ? PhosphorIconsFill.briefcase
                       : PhosphorIconsFill.mapPin,
                   size: 15,
                   color: isHome ? pal.beacon : pal.destination,
@@ -249,13 +399,15 @@ class TripsScreen extends ConsumerWidget {
     WidgetRef ref,
     Session session,
     SavedTrip trip,
+    bool downloaded,
   ) {
     // Everything comes from the trip's own copy of its places and route,
     // never from the live map, which only knows the latest search.
     final catalog = session.catalog;
     final route = trip.routeIn(catalog);
     final from = trip.originIn(catalog)?.name.split(',').first ?? 'Start';
-    final to = trip.destinationIn(catalog)?.name.split(',').first ?? 'Destination';
+    final to =
+        trip.destinationIn(catalog)?.name.split(',').first ?? 'Destination';
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final op = session.preferredOperator;
@@ -354,7 +506,7 @@ class TripsScreen extends ConsumerWidget {
                     child: const Text('Details'),
                   ),
                   const Spacer(),
-                  if (trip.offlinePrepared)
+                  if (downloaded)
                     Padding(
                       padding: const EdgeInsets.only(right: 10),
                       child: Tooltip(
@@ -520,7 +672,7 @@ class TripsScreen extends ConsumerWidget {
             selectedRouteId: trip.routeIn(s.catalog)?.id ?? s.selectedRouteId,
             originId: trip.originId,
             destinationId: trip.destinationId,
-            navProgress: 0.05,
+            navProgress: 0,
           ),
         );
     context.push('/navigate');

@@ -76,14 +76,33 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/search',
         pageBuilder: (c, s) => _fadePage(
           s,
-          SearchScreen(mode: s.uri.queryParameters['mode'] ?? 'destination'),
+          SearchScreen(
+            mode: s.uri.queryParameters['mode'] ?? 'destination',
+            initialQuery: s.uri.queryParameters['q'],
+            saveLabel: s.uri.queryParameters['label'],
+          ),
         ),
       ),
       GoRoute(
         path: '/assistant',
-        pageBuilder: (c, s) => _risePage(
+        pageBuilder: (c, s) => _risePage<String>(
           s,
-          AssistantScreen(initialQuestion: s.uri.queryParameters['q']),
+          SafeArea(
+            bottom: false,
+            child: FractionallySizedBox(
+              heightFactor: .94,
+              alignment: Alignment.bottomCenter,
+              child: ClipRRect(
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(28),
+                ),
+                child: AssistantScreen(
+                  initialQuestion: s.uri.queryParameters['q'],
+                ),
+              ),
+            ),
+          ),
+          sheet: true,
         ),
       ),
       // Navigation fades through night navy: the light app dims into the
@@ -129,8 +148,16 @@ CustomTransitionPage<void> _fadePage(GoRouterState state, Widget child) {
   );
 }
 
-CustomTransitionPage<void> _risePage(GoRouterState state, Widget child) {
-  return CustomTransitionPage<void>(
+CustomTransitionPage<T> _risePage<T>(
+  GoRouterState state,
+  Widget child, {
+  bool sheet = false,
+}) {
+  return CustomTransitionPage<T>(
+    opaque: !sheet,
+    barrierDismissible: sheet,
+    barrierLabel: sheet ? 'Close Signal Check' : null,
+    barrierColor: sheet ? Colors.black38 : null,
     key: state.pageKey,
     child: child,
     transitionDuration: const Duration(milliseconds: 340),

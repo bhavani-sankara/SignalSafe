@@ -65,6 +65,8 @@ class MapMarker {
     required this.size,
     required this.child,
     this.alignment = Alignment.center,
+    this.avoidOverlap = false,
+    this.routeLabel = false,
   });
 
   /// Keeps the pin's state (running animations, focus) when pins before it
@@ -74,6 +76,11 @@ class MapMarker {
   final LatLng point;
   final Size size;
   final Widget child;
+
+  /// Remove overlapping secondary POIs, keeping the nearest results first.
+  /// Route labels remain tappable and can shift vertically to clear one another.
+  final bool avoidOverlap;
+  final bool routeLabel;
 
   /// Which point of the widget sits on [point]: [Alignment.bottomCenter] for
   /// a pin whose tip marks the spot.
@@ -239,6 +246,8 @@ class AppMap extends ConsumerStatefulWidget {
     this.onLineTap,
     this.onFeatureTap,
     this.onUserMove,
+    this.onSettled,
+    this.onBearing,
     this.onReady,
     this.interactive = true,
     this.attributionPadding = const EdgeInsets.fromLTRB(8, 0, 0, 6),
@@ -268,6 +277,8 @@ class AppMap extends ConsumerStatefulWidget {
   final VoidCallback? onUserMove;
 
   /// The camera can move: called once when the map is on screen.
+  final VoidCallback? onSettled;
+  final ValueChanged<double>? onBearing;
   final VoidCallback? onReady;
 
   /// False for small previews that only show a route.
@@ -488,6 +499,7 @@ class _AppMapState extends ConsumerState<AppMap> {
       onLongClick: widget.onLongPress == null
           ? null
           : (e) => widget.onLongPress!(_latLng(e.point)),
+      onCameraMove: (e) => widget.onBearing?.call(e.camera.bearing.toDouble()),
       onCameraMoveStart: (e) {
         if (e.reason == ml.CameraChangeReason.gesture) {
           final camera = c._camera;
@@ -499,6 +511,7 @@ class _AppMapState extends ConsumerState<AppMap> {
         }
       },
       onIdle: (_) {
+        widget.onSettled?.call();
         final center = c.center;
         if (center != null) unawaited(_pick(center));
       },
@@ -965,22 +978,63 @@ class _MarkerStack extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final placed = <Rect>[];
+    final positions = <int, Offset>{};
+    Rect box(int i, Offset at) {
+      final m = markers[i];
+      if (m.routeLabel) {
+        return Rect.fromCenter(center: at, width: 90, height: 36);
+      }
+      return Rect.fromCenter(
+        center: at + Offset(0, m.alignment.y == 1 ? -12 : 0),
+        width: 32,
+        height: 32,
+      );
+    }
+
+    // Lay out important pins, time labels, then the nearest secondary POIs.
+    // Render in original paint order so the puck stays above everything else.
+    for (var pass = 0; pass < 3; pass++) {
+      for (var i = 0; i < markers.length; i++) {
+        final marker = markers[i];
+        final priority = marker.avoidOverlap
+            ? 2
+            : marker.routeLabel
+            ? 1
+            : 0;
+        if (priority != pass) continue;
+        final anchor = offsets[i];
+        if (!anchor.isFinite) continue;
+        var at = anchor;
+        if (pass == 1) {
+          for (final dy in const [0.0, -40.0, 40.0, -80.0, 80.0]) {
+            at = anchor + Offset(0, dy);
+            if (!placed.any(box(i, at).overlaps)) break;
+          }
+        }
+        final bounds = box(i, at);
+        if (pass == 2 && placed.any(bounds.overlaps)) continue;
+        placed.add(bounds);
+        positions[i] = at;
+      }
+    }
     return Stack(
       clipBehavior: Clip.none,
       children: [
         for (var i = 0; i < markers.length; i++)
-          Positioned(
-            key: markers[i].key,
-            left:
-                offsets[i].dx -
-                markers[i].size.width / 2 * (markers[i].alignment.x + 1),
-            top:
-                offsets[i].dy -
-                markers[i].size.height / 2 * (markers[i].alignment.y + 1),
-            width: markers[i].size.width,
-            height: markers[i].size.height,
-            child: markers[i].child,
-          ),
+          if (positions[i] case final at?)
+            Positioned(
+              key: markers[i].key,
+              left:
+                  at.dx -
+                  markers[i].size.width / 2 * (markers[i].alignment.x + 1),
+              top:
+                  at.dy -
+                  markers[i].size.height / 2 * (markers[i].alignment.y + 1),
+              width: markers[i].size.width,
+              height: markers[i].size.height,
+              child: markers[i].child,
+            ),
       ],
     );
   }

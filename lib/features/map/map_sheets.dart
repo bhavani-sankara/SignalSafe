@@ -3,6 +3,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../backend/help_points.dart';
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
@@ -25,6 +26,8 @@ class ExploreHeader extends StatelessWidget {
     required this.expansion,
     required this.lift,
     required this.onCollapse,
+    this.category,
+    this.locality,
   });
 
   final Session session;
@@ -35,6 +38,8 @@ class ExploreHeader extends StatelessWidget {
   /// 0 at peek, 1 at half.
   final double lift;
   final VoidCallback onCollapse;
+  final String? locality;
+  final String? category;
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +55,9 @@ class ExploreHeader extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Check a route before you go',
+                  category == null
+                      ? locality ?? 'Check a route before you go'
+                      : '${mapCategories.firstWhere((c) => c.$1 == category).$2} nearby',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -63,8 +70,10 @@ class ExploreHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'See where ${operatorLabel(session.preferredOperator)} '
-                  'drops on the way',
+                  category == null
+                      ? 'See where ${operatorLabel(session.preferredOperator)} '
+                            'drops on the way'
+                      : 'Within 60 km of your location',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 13, color: pal.muted),
@@ -109,6 +118,12 @@ class ExploreBody extends StatelessWidget {
     required this.onPlace,
     required this.onReport,
     required this.onSeeCommunity,
+    required this.showHelp,
+    required this.category,
+    required this.help,
+    required this.helpStatus,
+    required this.onHelpAction,
+    required this.needsLocation,
     this.networkKnown = true,
   });
 
@@ -125,19 +140,19 @@ class ExploreBody extends StatelessWidget {
   final ValueChanged<Place> onPlace;
   final ValueChanged<SignalReport> onReport;
   final VoidCallback onSeeCommunity;
+  final bool showHelp;
+  final String? category;
+  final List<NearbyHelp> help;
+  final String helpStatus;
+  final VoidCallback? onHelpAction;
+  final bool needsLocation;
 
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
     final here = session.here;
     double km(LatLng p) => distance(here, p) / 1000;
-    final help =
-        session.catalog.places
-            .where(
-              (p) => const {'hospital', 'police', 'fuel'}.contains(p.category),
-            )
-            .toList()
-          ..sort((a, b) => km(a.point).compareTo(km(b.point)));
+
     final op = session.preferredOperator;
     final reports = session.reports
         .where((r) => !session.flaggedIds.contains(r.id) && r.operator == op)
@@ -149,44 +164,86 @@ class ExploreBody extends StatelessWidget {
       physics: physics,
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: _PlanCard(
-            session: session,
-            networkKnown: networkKnown,
-            onAsk: onAsk,
-          ),
-        ),
-        const SheetSectionTitle('Help points nearby'),
-        for (final p in help.take(3))
-          NearbyRow(
-            icon: categoryIcon(p.category),
-            accent: categoryAccent(p.category, pal),
-            title: p.name,
-            meta: [p.subtitle],
-            distanceKm: km(p.point),
-            onTap: () => onPlace(p),
-          ),
-        SheetSectionTitle('${operatorLabel(op)} reports from the road'),
-        if (reports.isEmpty)
+        if (category == null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-            child: Text(
-              'No recent ${operatorLabel(op)} reports yet.',
-              style: TextStyle(fontSize: 14, color: pal.muted),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: _PlanCard(
+              session: session,
+              networkKnown: networkKnown,
+              onAsk: onAsk,
             ),
           ),
-        for (final r in reports)
-          _ReportRow(
-            report: r,
-            where: nearLabel(session.catalog.places, r.point),
-            km: km(r.point),
-            onTap: () => onReport(r),
+        if (showHelp) ...[
+          if (category == null) const SheetSectionTitle('Help points nearby'),
+          if (help.isNotEmpty &&
+              (category == 'hospital' || category == 'police'))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                'OpenStreetMap listings · Check services before you go.',
+                style: TextStyle(color: pal.muted, fontSize: 12),
+              ),
+            ),
+          if (help.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                children: [
+                  Expanded(child: Text(helpStatus)),
+                  if (onHelpAction != null)
+                    TextButton(
+                      onPressed: onHelpAction,
+                      child: Text(needsLocation ? 'Locate me' : 'Retry'),
+                    ),
+                ],
+              ),
+            ),
+          for (final item in help)
+            NearbyRow(
+              icon: categoryIcon(item.place.category),
+              accent: categoryAccent(item.place.category, pal),
+              title: item.place.name,
+              meta: [
+                if (item.roadKm == null) 'Straight line' else 'By road',
+                if (item.driveMin != null) '${item.driveMin} min',
+                if (item.place.subtitle.isNotEmpty &&
+                    item.place.subtitle != 'OpenStreetMap')
+                  item.place.subtitle,
+              ],
+              distanceKm: item.roadKm ?? km(item.place.point),
+              onTap: () => onPlace(item.place),
+            ),
+          if (help.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+              child: Text(
+                '© OpenStreetMap contributors',
+                style: TextStyle(fontSize: 12, color: pal.muted),
+              ),
+            ),
+        ],
+        if (category == null) ...[
+          SheetSectionTitle('${operatorLabel(op)} reports from the road'),
+          if (reports.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+              child: Text(
+                'No recent ${operatorLabel(op)} reports yet.',
+                style: TextStyle(fontSize: 14, color: pal.muted),
+              ),
+            ),
+          for (final r in reports)
+            _ReportRow(
+              report: r,
+              where: nearLabel(session.catalog.places, r.point),
+              km: km(r.point),
+              onTap: () => onReport(r),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: SeeAllPill(label: 'See all reports', onTap: onSeeCommunity),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: SeeAllPill(label: 'See all reports', onTap: onSeeCommunity),
-        ),
+        ],
       ],
     );
   }
@@ -270,7 +327,7 @@ class NearbyRow extends StatelessWidget {
 class ReadyCard extends StatelessWidget {
   const ReadyCard({super.key, required this.items});
 
-  final List<(bool, String)> items;
+  final List<(bool, String, VoidCallback?)> items;
 
   @override
   Widget build(BuildContext context) {
@@ -284,26 +341,35 @@ class ReadyCard extends StatelessWidget {
       ),
       child: Column(
         children: [
-          for (final (done, label) in items)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  Icon(
-                    done
-                        ? PhosphorIconsFill.checkCircle
-                        : PhosphorIconsRegular.circle,
-                    size: 20,
-                    color: done ? pal.good : pal.muted,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(fontSize: 14.5, color: pal.text),
+          for (final (done, label, action) in items)
+            InkWell(
+              onTap: action,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      done
+                          ? PhosphorIconsFill.checkCircle
+                          : PhosphorIconsRegular.circle,
+                      size: 20,
+                      color: done ? pal.good : pal.muted,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: TextStyle(fontSize: 14.5, color: pal.text),
+                      ),
+                    ),
+                    if (action != null)
+                      Icon(
+                        PhosphorIconsRegular.caretRight,
+                        size: 16,
+                        color: pal.muted,
+                      ),
+                  ],
+                ),
               ),
             ),
         ],
@@ -632,20 +698,20 @@ class DirectionsHeader extends StatelessWidget {
   }
 }
 
-/// Start / Add stops / Share / Save, pinned to the bottom of the sheet at
+/// Start / Signal Check / Share / Save, pinned to the bottom of the sheet at
 /// every height (the collapsed Drive sheet is just the header and this).
 class DirectionsFooter extends StatelessWidget {
   const DirectionsFooter({
     super.key,
     required this.onStart,
-    required this.onAddStop,
+    required this.onCheck,
     required this.onShare,
     required this.onSave,
     required this.onOffline,
   });
 
   final VoidCallback onStart;
-  final VoidCallback onAddStop;
+  final VoidCallback onCheck;
   final VoidCallback onShare;
   final VoidCallback onSave;
   final VoidCallback onOffline;
@@ -671,9 +737,9 @@ class DirectionsFooter extends StatelessWidget {
               onTap: onStart,
             ),
             ActionPill(
-              icon: PhosphorIconsRegular.mapPinPlus,
-              label: 'Add stops',
-              onTap: onAddStop,
+              icon: PhosphorIconsRegular.sparkle,
+              label: 'Signal Check',
+              onTap: onCheck,
             ),
             ActionPill(
               icon: PhosphorIconsRegular.shareNetwork,
@@ -810,6 +876,9 @@ class DirectionsBody extends StatelessWidget {
     required this.onDestination,
     required this.onSelectRoute,
     required this.onCompare,
+    this.ready = false,
+    this.onOffline,
+    this.onContacts,
   });
 
   /// Drive's resting height above the nav: handle (22) + header (64) + the
@@ -824,6 +893,8 @@ class DirectionsBody extends StatelessWidget {
 
   /// Opens the "other networks on this trip" sheet.
   final VoidCallback onCompare;
+  final bool ready;
+  final VoidCallback? onOffline, onContacts;
 
   // Routes are always fetched before this sheet opens, so it shows them
   // straight away: no placeholder pretending to load.
@@ -832,13 +903,10 @@ class DirectionsBody extends StatelessWidget {
     final pal = context.palette;
     final route = session.route;
     final op = session.operatorFilter;
-    final ready = session.trips.any(
-      (t) => t.routeId == route.id && t.offlinePrepared,
-    );
     final low = lowSignalMinutes(route, op);
     final gapKm = _firstGapKm(route, op);
     final why = low == 0 || gapKm == null
-        ? '${operatorLabel(op)} signal the whole way'
+        ? 'Estimated ${operatorLabel(op)} coverage throughout'
         : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal, '
               'starting ${gapKm.toStringAsFixed(0)} km in';
     final all = session.catalog.routes;
@@ -848,16 +916,19 @@ class DirectionsBody extends StatelessWidget {
     final mostSignal = all.reduce(
       (a, b) => lowSignalMinutes(a, op) <= lowSignalMinutes(b, op) ? a : b,
     );
-    String? tag(JourneyRoute r) => r.id == mostSignal.id
-        ? 'Most signal'
+    String? tag(JourneyRoute r) => all.length < 2
+        ? null
         : r.id == fastest.id
         ? 'Fastest'
+        : r.id == mostSignal.id &&
+              lowSignalMinutes(r, op) < lowSignalMinutes(fastest, op)
+        ? 'Most signal'
         : null;
     final others = session
         .rankedRoutes()
         .where((r) => r.id != route.id)
         .toList();
-    final blackspot = session.catalog.blackspots.isEmpty
+    final blackspot = route.id != 'nh765' || session.catalog.blackspots.isEmpty
         ? null
         : session.catalog.blackspots.first;
 
@@ -909,7 +980,7 @@ class DirectionsBody extends StatelessWidget {
                       ),
                       TextSpan(
                         text:
-                            '  (${route.distanceKm.toStringAsFixed(0)} km)'
+                            '  (${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km)'
                             '${routeTag == null ? '' : '  ·  $routeTag'}',
                         style: TextStyle(color: pal.muted, fontSize: 16),
                       ),
@@ -959,6 +1030,14 @@ class DirectionsBody extends StatelessWidget {
         const SizedBox(height: 4),
         divider,
         stagger(title('${operatorLabel(op)} signal on the way')),
+        if (route.id.startsWith('live-'))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            child: Text(
+              'Illustrative coverage · no live signal measurements',
+              style: TextStyle(fontSize: 13, color: pal.muted),
+            ),
+          ),
         stagger(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -979,9 +1058,8 @@ class DirectionsBody extends StatelessWidget {
             items: [
               (
                 ready,
-                ready
-                    ? 'Route saved for offline'
-                    : 'Save this route for offline',
+                ready ? 'Map downloaded' : 'Download the map for offline use',
+                onOffline,
               ),
               (
                 session.contacts.isNotEmpty,
@@ -989,6 +1067,7 @@ class DirectionsBody extends StatelessWidget {
                     ? '${session.contacts.length} emergency '
                           '${session.contacts.length == 1 ? 'contact' : 'contacts'} set'
                     : 'Add an emergency contact',
+                onContacts,
               ),
             ],
           ),

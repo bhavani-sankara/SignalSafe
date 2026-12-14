@@ -742,6 +742,8 @@ IconData categoryIcon(String category) {
     'hospital' => PhosphorIconsRegular.firstAid,
     'police' => PhosphorIconsRegular.shieldChevron,
     'fuel' => PhosphorIconsRegular.gasPump,
+    'mechanic' => PhosphorIconsRegular.wrench,
+    'pharmacy' => PhosphorIconsRegular.pill,
     'hotel' => PhosphorIconsRegular.bed,
     'restaurant' => PhosphorIconsRegular.forkKnife,
     'atm' => PhosphorIconsRegular.creditCard,

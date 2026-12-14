@@ -185,14 +185,32 @@ set SUPABASE_SECRET_KEY=sb_secret_...    # Project Settings → API Keys; never 
 python tool/import_osm_pois.py southern-zone-latest.osm.pbf
 ```
 
-Re-running updates the same rows. Tests: `python3 tool/test_import_osm_pois.py`.
+For a country-wide import, verify the extract checksum, then run
+`python tool/import_osm_pois.py india.osm.pbf --essentials --dry-run --csv india-help.csv`.
+This selects hospitals, police, fuel, mechanics, pharmacies, named cities,
+towns, railway stations/halts and bus stations. It handles nodes and ways.
+The CSV option never uploads. Keep the extract and CSV outside Git.
+Check database usage with `select pg_database_size(current_database()), pg_total_relation_size('public.pois');`
+and allow space for indexes. For an empty table, import the CSV into
+`public.pois` with the dashboard. For updates use the script with
+`--essentials` and the project credentials, without CSV or dry-run flags.
+Upserts do not remove places absent from later extracts.
 
-## Not built yet
+The map asks `nearest_pois` for the ten closest help points within 60 km.
+A category selection uses `nearest-help` for road times, falling back to
+straight-line distances if routing is unavailable. No fix means no query.
 
-- **Saved places** (Home/Work) on Profile still come from the demo catalog.
-- **Routes and search on screen:** the functions and the client are ready; the map and search
-  screens switch over after the screen cleanup. Colouring routes by signal waits for the
-  team's decision.
+Re-running the API upload updates the same rows. Tests: `python3 tool/test_import_osm_pois.py`.
+
+## App integration
+
+Search and Trips use saved places, including Home and Work. Drive fetches
+route geometry and turn instructions from the route function. Signal
+estimates still use the configured signal source, which defaults to the
+bundled sample data. They do not measure current reception.
+
+## Remaining work
+
 - **Base map tiles:** PMTiles built from the OSM south extract, for offline maps.
 - **Offline outbox:** a local Drift database that queues reports and saves until signal returns.
 - **Push notifications in the app:** the server side is ready (see below); the app still needs

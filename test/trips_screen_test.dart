@@ -19,7 +19,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Prepared offline'), findsNothing);
-    // Recent searches live in search, not here.
-    expect(find.text('Recent searches'), findsNothing);
+    expect(find.text('Recent searches'), findsOneWidget);
+    // A saved server flag alone does not prove the map exists on this device.
+    expect(find.text('Offline'), findsNothing);
+    await tester.tap(find.text('Offline maps'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Open a saved trip'), findsOneWidget);
+    await tester.tap(find.text('All'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hyderabad to Srisailam – Weekend Trip'), findsOneWidget);
   });
 }

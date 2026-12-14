@@ -67,11 +67,11 @@ List<SignalStretch> signalStretches(
   int count = 12,
 }) {
   final total = route.segments.fold<double>(0, (t, s) => t + s.km);
-  final step = total / count;
+  final step = route.distanceKm / count;
   final seed = '${route.id}$op'.codeUnits.fold<int>(7, (a, c) => a * 31 + c);
   final out = <SignalStretch>[];
   for (var i = 0; i < count; i++) {
-    final mid = step * (i + 0.5);
+    final mid = total * (i + 0.5) / count;
     var acc = 0.0;
     var seg = route.segments.last;
     for (final s in route.segments) {
@@ -178,8 +178,8 @@ class _SignalStretchChartState extends State<SignalStretchChart> {
                             ),
                             TextSpan(
                               text:
-                                  '  ·  km ${sel.fromKm.round()}–${sel.toKm.round()}'
-                                  '  ·  ${sel.segment.label}',
+                                  '  ·  km ${sel.fromKm.toStringAsFixed(total < 10 ? 2 : 1)}–${sel.toKm.toStringAsFixed(total < 10 ? 2 : 1)}'
+                                  '${sel.segment.label.startsWith("km ") ? "" : "  ·  ${sel.segment.label}"}',
                             ),
                           ],
                         ),
@@ -251,7 +251,11 @@ class _SignalStretchChartState extends State<SignalStretchChart> {
               for (final km in [0.0, total / 3, total * 2 / 3, total])
                 Expanded(
                   child: Text(
-                    km == 0 ? 'Start' : '${km.round()} km',
+                    km == 0
+                        ? 'Start'
+                        : km < 1
+                        ? '${(km * 1000).round()} m'
+                        : '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
                     textAlign: km == 0
                         ? TextAlign.left
                         : km == total
@@ -421,7 +425,7 @@ class SignalNotes extends StatelessWidget {
               ? 'No $name signal ${_near(s.label)}'
               : 'Weak $name signal ${_near(s.label)}',
           subtitle:
-              '${s.km.round()} km  ·  about ${formatDuration(s.min)}'
+              '${s.km.toStringAsFixed(s.km < 10 ? 1 : 0)} km  ·  ${s.min == 0 ? "under 1 min" : "about ${formatDuration(s.min)}"}'
               '${none ? '  ·  calls and SOS may not go through' : ''}',
         ),
       );
@@ -434,7 +438,7 @@ class SignalNotes extends StatelessWidget {
           bars: 'good',
           tint: SignalBand.strong,
           title: '$name signal returns near $back',
-          subtitle: 'Calls and messages work again from here',
+          subtitle: 'Estimated return of coverage',
         ),
       );
     }
@@ -454,8 +458,8 @@ class SignalNotes extends StatelessWidget {
           icon: PhosphorIconsBold.cellSignalFull,
           bars: 'good',
           tint: SignalBand.strong,
-          title: 'Steady $name signal the whole way',
-          subtitle: 'No dead zones expected on this route',
+          title: 'Estimated $name coverage throughout',
+          subtitle: 'No gaps in the sampled stretches',
         ),
       );
     }
@@ -566,9 +570,32 @@ class RouteStep {
   final double? km;
 }
 
-/// The step list. NH 765 has a hand-written one; other routes get one step
-/// per road stretch until real turn-by-turn directions are wired in.
+IconData _turnIcon(String instruction) {
+  final text = instruction.toLowerCase();
+  if (text.contains('arrive') || text.contains('destination')) {
+    return PhosphorIconsFill.mapPin;
+  }
+  if (text.contains('roundabout')) return PhosphorIconsBold.arrowsClockwise;
+  if (text.contains('u-turn')) return PhosphorIconsBold.arrowUDownLeft;
+  if (text.contains('left')) return PhosphorIconsBold.arrowBendUpLeft;
+  if (text.contains('right')) return PhosphorIconsBold.arrowBendUpRight;
+  return PhosphorIconsBold.arrowUp;
+}
+
+/// Saved journeys from older builds can lack turn instructions.
 List<RouteStep> routeSteps(JourneyRoute route, String op, String destination) {
+  if (route.maneuvers.isNotEmpty) {
+    return [
+      for (final step in route.maneuvers)
+        RouteStep(
+          _turnIcon(step.text),
+          step.text,
+          km: step.km > 0 ? step.km : null,
+        ),
+      if (_turnIcon(route.maneuvers.last.text) != PhosphorIconsFill.mapPin)
+        RouteStep(PhosphorIconsFill.mapPin, destination),
+    ];
+  }
   if (route.id == 'nh765') {
     return [
       const RouteStep(
@@ -681,7 +708,7 @@ class StepList extends StatelessWidget {
               ],
             ),
           ),
-          text: 'Your location',
+          text: origin,
         ),
         const _StepDivider(),
         for (final s in steps) ...[

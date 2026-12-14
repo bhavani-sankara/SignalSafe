@@ -20,6 +20,10 @@ Run (from the repo folder):
     # Check what it would import, without uploading anything:
     python tool/import_osm_pois.py southern-zone-latest.osm.pbf --dry-run
 
+    # Country extract: essentials + named towns, cities and major stations.
+    # CSV export is local only, for the table editor on an empty database.
+    python tool/import_osm_pois.py india.osm.pbf --essentials --dry-run --csv pois.csv
+
     # Upload. The service-role key is in Supabase → Project Settings → API
     # Keys → "secret". It stays in your terminal: never put it in the app,
     # in git, or in a chat.
@@ -37,6 +41,7 @@ OSM data is © OpenStreetMap contributors, ODbL. The app must show that credit.
 """
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -46,10 +51,11 @@ import sys
 RULES = [
     # (tag, values, kind, notable, needs_name)
     ("amenity", {"hospital"}, "hospital", 3, False),
-    ("amenity", {"clinic"}, "hospital", 1, True),
+    ("healthcare", {"hospital"}, "hospital", 3, False),
     ("amenity", {"police"}, "police", 2, False),
     ("amenity", {"fuel"}, "fuel", 2, False),
     ("amenity", {"pharmacy"}, "pharmacy", 1, False),
+    ("healthcare", {"pharmacy"}, "pharmacy", 1, False),
     ("shop", {"car_repair", "motorcycle_repair", "tyres"}, "mechanic", 1, False),
     ("craft", {"mechanic"}, "mechanic", 1, False),
     ("amenity", {"place_of_worship"}, "place_of_worship", 2, True),
@@ -75,15 +81,23 @@ FALLBACK_NAMES = {
 }
 
 
-def classify(tags):
+def selected_rules(essentials):
+    return [r for r in RULES if not essentials or r[2] in FALLBACK_NAMES
+            or r[2] in {"town", "city", "railway_station"}
+            or r[1] == {"bus_station"}]
+
+
+def classify(tags, rules=RULES):
     """OSM tags → (kind, notable, name), or None if we don't keep it."""
     name = (tags.get("name:en") or tags.get("name") or "").strip()
-    for key, values, kind, notable, needs_name in RULES:
+    if tags.get("access") in {"private", "no"} or tags.get("amenity") == "clinic":
+        return None
+    for key, values, kind, notable, needs_name in rules:
         if tags.get(key) in values:
             if not name:
                 if needs_name:
                     return None
-                name = FALLBACK_NAMES.get(kind, kind.replace("_", " ").title())
+                name = tags.get("brand") or FALLBACK_NAMES.get(kind, kind.replace("_", " ").title())
             # A Wikipedia / Wikidata entry means people know the place.
             if tags.get("wikidata") or tags.get("wikipedia"):
                 notable = min(3, notable + 1)
@@ -92,9 +106,9 @@ def classify(tags):
 
 
 def subtitle(tags):
-    """'Achampet, Nagarkurnool' or '24h emergency', whatever OSM knows."""
+    """Emergency capability alone says nothing about opening hours."""
     parts = []
-    if tags.get("emergency") == "yes" or tags.get("opening_hours") == "24/7":
+    if tags.get("opening_hours") == "24/7":
         parts.append("24h")
     for key in ("addr:city", "addr:district", "is_in:district", "addr:state"):
         value = tags.get(key)
@@ -108,9 +122,9 @@ def details(tags):
     return {k: tags[k] for k in keep if k in tags}
 
 
-def row(osm_type, osm_id, lat, lng, tags):
+def row(osm_type, osm_id, lat, lng, tags, rules=RULES):
     """One pois row, or None."""
-    hit = classify(tags)
+    hit = classify(tags, rules)
     if hit is None:
         return None
     kind, notable, name = hit
@@ -133,44 +147,35 @@ def inside(bbox, lat, lng):
     return south <= lat <= north and west <= lng <= east
 
 
-def read(path, bbox):
-    """Yields rows from the .osm.pbf file."""
+def read(path, bbox, essentials=False):
+    """Resolve only the nodes needed by matching ways, not all of India."""
     import osmium  # only needed for real runs, not for the tests
 
-    class Handler(osmium.SimpleHandler):
-        def __init__(self):
-            super().__init__()
-            self.rows = []
+    rules = selected_rules(essentials)
+    pairs = [(k, v) for k, values, *_ in rules for v in values]
+    ways, rows = [], []
+    for obj in osmium.FileProcessor(path, osmium.osm.NODE | osmium.osm.WAY).with_filter(
+            osmium.filter.TagFilter(*pairs)):
+        tags = dict(obj.tags)
+        if obj.is_node():
+            if obj.location.valid() and inside(bbox, obj.location.lat, obj.location.lon):
+                item = row("node", obj.id, obj.location.lat, obj.location.lon, tags, rules)
+                if item:
+                    rows.append(item)
+        elif classify(tags, rules):
+            ways.append((obj.id, tags, {nd.ref for nd in obj.nodes}))
 
-        def node(self, n):
-            if not n.tags or not n.location.valid():
-                return
-            lat, lng = n.location.lat, n.location.lon
-            if inside(bbox, lat, lng):
-                r = row("node", n.id, lat, lng, dict(n.tags))
-                if r:
-                    self.rows.append(r)
-
-        def way(self, w):
-            # Buildings drawn as shapes (a hospital campus): use their middle.
-            if not w.tags:
-                return
-            tags = dict(w.tags)
-            if classify(tags) is None:
-                return
-            points = [(nd.lat, nd.lon) for nd in w.nodes if nd.location.valid()]
-            if not points:
-                return
-            lat = sum(p[0] for p in points) / len(points)
-            lng = sum(p[1] for p in points) / len(points)
-            if inside(bbox, lat, lng):
-                r = row("way", w.id, lat, lng, tags)
-                if r:
-                    self.rows.append(r)
-
-    h = Handler()
-    h.apply_file(path, locations=True)
-    return h.rows
+    wanted = osmium.filter.IdFilter(ref for _, _, refs in ways for ref in refs)
+    coords = {n.id: (n.location.lat, n.location.lon)
+              for n in osmium.FileProcessor(path, osmium.osm.NODE).with_filter(wanted)
+              if n.location.valid()}
+    for osm_id, tags, refs in ways:
+        if not refs or not all(ref in coords for ref in refs):
+            continue
+        lat, lng = [sum(axis) / len(refs) for axis in zip(*(coords[r] for r in refs))]
+        if inside(bbox, lat, lng):
+            rows.append(row("way", osm_id, lat, lng, tags, rules))
+    return rows
 
 
 def upload(rows, url, key, batch=1000):
@@ -196,11 +201,13 @@ def main():
     ap.add_argument("pbf", help="path to the .osm.pbf extract")
     ap.add_argument("--bbox", help="south,west,north,east to keep only part of the map")
     ap.add_argument("--dry-run", action="store_true", help="count, don't upload")
+    ap.add_argument("--essentials", action="store_true", help="only help points and major landmarks")
+    ap.add_argument("--csv", help="write a UTF-8 CSV instead of uploading")
     args = ap.parse_args()
 
     bbox = tuple(float(x) for x in args.bbox.split(",")) if args.bbox else None
     print(f"Reading {args.pbf} (this can take a few minutes)…")
-    rows = read(args.pbf, bbox)
+    rows = read(args.pbf, bbox, args.essentials)
 
     counts = {}
     for r in rows:
@@ -209,7 +216,16 @@ def main():
     for kind, n in sorted(counts.items(), key=lambda kv: -kv[1]):
         print(f"  {kind:18} {n}")
 
-    if args.dry_run:
+    if args.csv and rows:
+        with open(args.csv, "w", encoding="utf-8", newline="") as out:
+            writer = csv.DictWriter(out, fieldnames=rows[0].keys())
+            writer.writeheader()
+            for item in rows:
+                # Dashboard CSV imports can treat empty fields as NULL.
+                writer.writerow(dict(item, subtitle=item["subtitle"] or "OpenStreetMap",
+                                     details=json.dumps(item["details"], ensure_ascii=False)))
+        print(f"CSV: {os.path.getsize(args.csv):,} bytes")
+    if args.dry_run or args.csv:
         print("Dry run: nothing uploaded.")
         return
     url = os.environ.get("SUPABASE_URL")

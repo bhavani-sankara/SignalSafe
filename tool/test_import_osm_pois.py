@@ -8,7 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from import_osm_pois import classify, inside, row, subtitle  # noqa: E402
+from import_osm_pois import classify, inside, row, subtitle, selected_rules  # noqa: E402
 
 
 class Rules(unittest.TestCase):
@@ -37,9 +37,25 @@ class Rules(unittest.TestCase):
     def test_subtitle(self):
         self.assertEqual(
             subtitle({"emergency": "yes", "addr:city": "Achampet", "addr:district": "Nagarkurnool"}),
-            "24h · Achampet · Nagarkurnool",
+            "Achampet · Nagarkurnool",
         )
         self.assertEqual(subtitle({}), "")
+
+        self.assertEqual(subtitle({"opening_hours": "24/7"}), "24h")
+
+    def test_essentials(self):
+        rules = selected_rules(True)
+        for tags in [{"amenity": "clinic"}, {"place": "village"}, {"amenity": "school"},
+                     {"highway": "bus_stop"}, {"amenity": "fuel", "access": "private"}]:
+            self.assertIsNone(classify(dict(tags, name="Example"), rules))
+        for key, value, kind in [
+            ("healthcare", "hospital", "hospital"), ("amenity", "police", "police"),
+            ("shop", "car_repair", "mechanic"), ("amenity", "fuel", "fuel"),
+            ("amenity", "pharmacy", "pharmacy"), ("railway", "station", "railway_station"),
+            ("amenity", "bus_station", "bus_stop"), ("place", "town", "town"),
+            ("place", "city", "city")
+        ]:
+            self.assertEqual(classify({key: value, "name": "Example"}, rules)[0], kind)
 
     def test_row_and_bbox(self):
         r = row("node", 42, 16.0733, 78.8687, {"amenity": "police", "phone": "100"})
