@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+
+import '../../core/location.dart';
+import '../../backend/backend.dart';
+import '../../widgets/location_sheet.dart';
+
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
@@ -13,6 +17,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/section_layout.dart';
 import '../map/map_widgets.dart' show MetaLine;
 
 class CommunityScreen extends ConsumerStatefulWidget {
@@ -23,136 +28,154 @@ class CommunityScreen extends ConsumerStatefulWidget {
 }
 
 class _CommunityScreenState extends ConsumerState<CommunityScreen> {
-  /// Your own network by default; carriers differ by country, so the only
-  /// other choice is every network.
   bool _allNetworks = false;
-
-  /// The report button shrinks to a round "+" while you scroll down, so it
-  /// never sits on top of a report you're reading.
-  final _scroll = ScrollController();
-  bool _compactFab = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _scroll.addListener(() {
-      final dir = _scroll.position.userScrollDirection;
-      final compact = _scroll.offset > 40 && dir != ScrollDirection.forward;
-      if (dir == ScrollDirection.idle) return;
-      if (compact != _compactFab) setState(() => _compactFab = compact);
-    });
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
+  bool _weakOnly = false;
+  bool _nearest = false;
 
   @override
   Widget build(BuildContext context) {
+    final online = ref.watch(backendEnabledProvider);
+    final fix = ref.watch(userLocationProvider.select((s) => s.fix));
     return SessionGate(
       builder: (context, session) {
         final pal = context.palette;
+        final here = online ? fix : session.here;
         final mine = session.preferredOperator;
+        final nearest = _nearest && here != null;
         final reports = session.reports
-            .where((r) => _allNetworks || r.operator == mine)
-            .toList()
-          ..sort((a, b) => a.minutesAgo.compareTo(b.minutesAgo));
-        final filters = [
-          (false, 'My network (${operatorLabel(mine)})'),
-          (true, 'All networks'),
-        ];
-
+            .where(
+              (r) =>
+                  (_allNetworks || r.operator == mine) &&
+                  (!_weakOnly || r.level == 'weak' || r.level == 'none'),
+            )
+            .toList();
+        if (nearest) {
+          reports.sort(
+            (a, b) =>
+                distance(here, a.point).compareTo(distance(here, b.point)),
+          );
+        } else {
+          reports.sort((a, b) => a.minutesAgo.compareTo(b.minutesAgo));
+        }
+        final post = FilledButton.icon(
+          onPressed: () => _submit(context, session),
+          icon: const Icon(PhosphorIconsRegular.plus, size: 18),
+          label: const Text('Report signal'),
+        );
         return Scaffold(
-          appBar: AppBar(title: const Text('Community')),
-          body: MaxWidthContent(
-            child: Stack(
-              children: [
-                ListView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-                  children: [
-                    // ── Operator filter chips ──────────────────────────
-                    SizedBox(
-                      height: PillMetrics.chipHeight + 8,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        clipBehavior: Clip.none,
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        itemCount: filters.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(width: PillMetrics.gap),
-                        itemBuilder: (_, i) {
-                          final (value, label) = filters[i];
-                          return FilterChipPill(
-                            label: label,
-                            selected: _allNetworks == value,
-                            onTap: () => setState(() => _allNetworks = value),
-                          );
-                        },
+          appBar: SectionBar(
+            'Community',
+            action: here == null || session.reports.isEmpty
+                ? null
+                : PopupMenuButton<bool>(
+                    tooltip: 'Sort reports',
+                    icon: Icon(
+                      PhosphorIconsRegular.arrowsDownUp,
+                      color: pal.beacon,
+                    ),
+                    onSelected: (v) => setState(() => _nearest = v),
+                    itemBuilder: (_) => [
+                      CheckedPopupMenuItem(
+                        value: false,
+                        checked: !nearest,
+                        child: const Text('Most recent'),
                       ),
-                    ),
-
-                    const SizedBox(height: 8),
-                    Text(
-                      'Signal reports from people on the road.',
-                      style: TextStyle(color: pal.muted, fontSize: 13),
-                    ),
-                    const SizedBox(height: 6),
-
-                    // ── Empty state ────────────────────────────────────
-                    if (reports.isEmpty)
-                      _emptyState(context, pal)
-                          .animate()
-                          .fadeIn(duration: 350.ms),
-
-                    // ── Report cards ───────────────────────────────────
-                    for (var i = 0; i < reports.length; i++) ...[
-                      _reportCard(context, session, reports[i])
-                          .animate(delay: (i * 50).ms)
-                          .fadeIn(duration: 280.ms)
-                          .slideY(
-                              begin: 0.04,
-                              end: 0,
-                              duration: 300.ms,
-                              curve: Curves.easeOut),
-                      if (i < reports.length - 1)
-                        Divider(
-                          height: 1,
-                          indent: 54,
-                          color: pal.border.withValues(alpha: 0.7),
-                        ),
+                      CheckedPopupMenuItem(
+                        value: true,
+                        checked: nearest,
+                        child: const Text('Nearest'),
+                      ),
                     ],
-                  ],
-                ),
-
-                // ── FAB ────────────────────────────────────────────────
-                Positioned(
-                  right: 16,
-                  bottom: 16,
-                  child: SafeArea(
-                    top: false,
-                    child: FloatingActionButton.extended(
-                      backgroundColor: pal.beacon,
-                      // White on the light dark-mode blue was hard to read.
-                      foregroundColor:
-                          Theme.of(context).colorScheme.onPrimary,
-                      elevation: 3,
-                      isExtended: !_compactFab,
-                      shape: const StadiumBorder(),
-                      onPressed: () => _submit(context, session),
-                      tooltip: 'Report signal',
-                      icon: const Icon(PhosphorIconsBold.plus, size: 20),
-                      label: const Text(
-                        'Report signal',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
+                  ),
+          ),
+          body: MaxWidthContent(
+            child: ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 112),
+              itemCount: reports.length + 1,
+              itemBuilder: (context, i) {
+                if (i > 0) {
+                  return _reportCard(reports[i - 1], session, here, online);
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final (all, label) in [
+                          (false, 'My network (${operatorLabel(mine)})'),
+                          (true, 'All networks'),
+                        ])
+                          FilterChipPill(
+                            label: label,
+                            selected: _allNetworks == all,
+                            onTap: () => setState(() => _allNetworks = all),
+                          ),
+                        if (session.reports.isNotEmpty)
+                          FilterChipPill(
+                            label: 'Weak or none',
+                            selected: _weakOnly,
+                            onTap: () => setState(() => _weakOnly = !_weakOnly),
+                          ),
+                      ],
                     ),
-                  ).animate().fadeIn(duration: 400.ms, delay: 200.ms).slideY(
-                        begin: 0.2, end: 0, duration: 400.ms, curve: Curves.easeOut),
-                ),
-              ],
+                    if (reports.isNotEmpty)
+                      SectionTitle(
+                        nearest ? 'Nearest reports' : 'Latest reports',
+                        action: post,
+                      )
+                    else
+                      Container(
+                        margin: const EdgeInsets.only(top: 20),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 28,
+                        ),
+                        decoration: BoxDecoration(
+                          color: pal.surface,
+                          borderRadius: BorderRadius.circular(26),
+                        ),
+                        child: Column(
+                          children: [
+                            const RoadIllustration(broadcast: true),
+                            const SizedBox(height: 20),
+                            Text(
+                              _weakOnly
+                                  ? 'No weak signal reports'
+                                  : _allNetworks
+                                  ? 'No signal reports yet'
+                                  : 'No reports for ${operatorLabel(mine)} yet',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 20,
+                                color: pal.text,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Share how well your network works here to help other drivers plan their route.',
+                              style: TextStyle(color: pal.muted, height: 1.45),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 20),
+                            post,
+                            if (_weakOnly ||
+                                (!_allNetworks && session.reports.isNotEmpty))
+                              TextButton(
+                                onPressed: () => setState(() {
+                                  _weakOnly = false;
+                                  _allNetworks = true;
+                                }),
+                                child: const Text('Show all reports'),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         );
@@ -160,142 +183,91 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     );
   }
 
-  Widget _emptyState(BuildContext context, SignalPalette pal) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 48),
-      child: Column(
-        children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: pal.secondaryContainer,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(PhosphorIconsRegular.broadcast,
-                color: pal.beacon, size: 28),
-          ),
-          const SizedBox(height: 16),
-          Text('No reports for this network yet',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          Text(
-            'Tap Report signal to add the first one.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: pal.muted),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// The report itself is the headline; who and when sit under it in grey,
-  /// then the signal badge and how many people agree.
   Widget _reportCard(
-      BuildContext context, Session session, SignalReport report) {
-    final flagged = session.flaggedIds.contains(report.id);
+    SignalReport report,
+    Session session,
+    LatLng? here,
+    bool online,
+  ) {
     final pal = context.palette;
-    final headline = report.comment.isNotEmpty
-        ? report.comment
-        : report.level == 'none'
-        ? 'No signal here'
-        : '${levelWord(report.level)} signal here';
-    final km = distance(session.here, report.point) / 1000;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Row(
+    final flagged = session.flaggedIds.contains(report.id);
+    final km = here == null ? null : distance(here, report.point) / 1000;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 16),
+      decoration: BoxDecoration(
+        color: pal.surface,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: pal.levelContainer(report.level),
-              shape: BoxShape.circle,
-            ),
-            child: Center(child: SignalBars(level: report.level)),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  headline,
-                  style: TextStyle(
-                    fontSize: 15.5,
-                    height: 1.35,
-                    fontWeight: FontWeight.w600,
-                    color: pal.text,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                MetaLine([
-                  nearLabel(session.catalog.places, report.point),
-                  '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
-                  agoLabel(report.minutesAgo),
-                  // Wraps instead of cutting "3h ago" to "3h a…".
-                ], maxLines: 2),
-                const SizedBox(height: 10),
-                Row(
+          Row(
+            children: [
+              CircleAvatar(
+                backgroundColor: pal.levelContainer(report.level),
+                child: SignalBars(level: report.level),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SignalChip(level: report.level, compact: true),
-                    const SizedBox(width: 8),
                     Text(
                       '${operatorLabel(report.operator)} ${report.tech}'.trim(),
-                      style: TextStyle(color: pal.muted, fontSize: 12.5),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: pal.text,
+                      ),
                     ),
-                    const SizedBox(width: 10),
-                    Icon(PhosphorIconsRegular.thumbsUp,
-                        size: 14, color: pal.muted),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${(report.agreement * 100).round()}% agree',
-                      style: TextStyle(color: pal.muted, fontSize: 12.5),
-                    ),
+                    MetaLine([
+                      if (!online)
+                        nearLabel(session.catalog.places, report.point),
+                      if (km != null)
+                        '${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
+                      agoLabel(report.minutesAgo),
+                    ], maxLines: 2),
                   ],
                 ),
-                if (flagged) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Icon(PhosphorIconsRegular.flag,
-                          color: pal.moderate, size: 14),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Flagged as possibly outdated',
-                        style: TextStyle(
-                            color: pal.moderate,
-                            fontSize: 12,
-                            fontStyle: FontStyle.italic),
-                      ),
-                    ],
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'Report options',
+                icon: Icon(
+                  PhosphorIconsRegular.dotsThreeVertical,
+                  color: pal.muted,
+                ),
+                onSelected: (_) => _toggleFlag(report, flagged),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'flag',
+                    child: Text(flagged ? 'Remove flag' : 'Flag as outdated'),
                   ),
                 ],
-              ],
-            ),
+              ),
+            ],
           ),
-          SizedBox(
-            width: 32,
-            height: 32,
-            child: PopupMenuButton<String>(
-              tooltip: 'Report options',
-              padding: EdgeInsets.zero,
-              iconSize: 18,
-              icon: Icon(PhosphorIconsRegular.dotsThreeVertical,
-                  color: pal.muted, size: 18),
-              onSelected: (_) => _toggleFlag(report, flagged),
-              itemBuilder: (ctx) => [
-                PopupMenuItem(
-                  value: 'flag',
-                  child: Text(flagged ? 'Remove flag' : 'Flag as outdated'),
-                ),
-              ],
+          if (report.comment.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 10, 10, 0),
+              child: Text(
+                report.comment,
+                style: TextStyle(color: pal.text, fontSize: 15, height: 1.4),
+              ),
             ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SignalChip(level: report.level, compact: true),
+              if (flagged)
+                Text(
+                  'Flagged as possibly outdated',
+                  style: TextStyle(color: pal.moderate, fontSize: 12),
+                ),
+            ],
           ),
         ],
       ),
@@ -328,6 +300,28 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         !context.mounted) {
       return;
     }
+    final fix = ref.read(backendEnabledProvider)
+        ? await ensureLocation(
+            context,
+            ref,
+            why: 'Use your approximate location for this signal report.',
+          )
+        : session.here;
+    if (!context.mounted) return;
+    if (fix == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Location unavailable. Try again when you have a GPS fix.',
+          ),
+        ),
+      );
+      return;
+    }
+    final point = LatLng(
+      (fix.latitude * 100).round() / 100,
+      (fix.longitude * 100).round() / 100,
+    );
     var level = 'moderate';
     var tech = '4G';
     final operator = session.preferredOperator;
@@ -343,20 +337,27 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         return SafeArea(
           child: SingleChildScrollView(
             padding: EdgeInsets.fromLTRB(
-                16, 0, 16, 16 + MediaQuery.viewInsetsOf(ctx).bottom),
+              16,
+              0,
+              16,
+              16 + MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
             child: StatefulBuilder(
               builder: (ctx, setSheet) => Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Report signal',
-                      style: Theme.of(ctx).textTheme.titleLarge),
+                  Text(
+                    'Report signal',
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
                   const SizedBox(height: 6),
                   Text(
-                    'Reporting from ${nearLabel(session.catalog.places, session.here).replaceFirst('Near', 'near')} '
-                    'on ${operatorLabel(operator)}.',
+                    'Your report includes your approximate location and network (${operatorLabel(operator)}).',
                     style: TextStyle(
-                        color: context.palette.muted, fontSize: 13),
+                      color: context.palette.muted,
+                      fontSize: 13,
+                    ),
                   ),
                   const SizedBox(height: 14),
                   SectionLabel('How is the signal?'),
@@ -368,19 +369,21 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                         'good',
                         'moderate',
                         'weak',
-                        'none'
+                        'none',
                       ])
                         GestureDetector(
                           onTap: () => setSheet(() => level = item),
                           child: AnimatedContainer(
                             duration: 150.ms,
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 8),
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
                             decoration: BoxDecoration(
                               color: level == item
                                   ? context.palette.levelContainer(item)
                                   : context.palette.surface,
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(24),
                               border: Border.all(
                                 color: level == item
                                     ? context.palette.level(item)
@@ -394,8 +397,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
                                 color: level == item
-                                    ? context.palette
-                                        .onLevelContainer(item)
+                                    ? context.palette.onLevelContainer(item)
                                     : context.palette.text,
                               ),
                             ),
@@ -420,7 +422,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   TextField(
                     controller: comment,
                     decoration: const InputDecoration(
-                        labelText: 'What did you notice? (optional)'),
+                      labelText: 'What did you notice? (optional)',
+                    ),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -442,10 +445,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
 
     final report = SignalReport(
       id: 'r${DateTime.now().millisecondsSinceEpoch}',
-      point: LatLng(
-        session.here.latitude + 0.01,
-        session.here.longitude + 0.01,
-      ),
+      point: point,
       level: level,
       operator: operator,
       tech: tech,
@@ -457,9 +457,8 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
         .read(sessionProvider.notifier)
         .update((s) => s.copyWith(reports: [report, ...s.reports]));
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Thanks! Your report is on the map.')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Report saved.')));
     }
   }
 }

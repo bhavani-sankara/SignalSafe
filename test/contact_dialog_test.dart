@@ -33,6 +33,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(container.read(sessionProvider)!.contacts.length, before + 1);
+    await tester.scrollUntilVisible(find.text('Amma'), 180);
     expect(find.text('Amma'), findsOneWidget);
   });
 

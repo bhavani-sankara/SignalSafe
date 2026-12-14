@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -10,9 +10,10 @@ import '../map/offline_map_sheet.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
-import '../../theme/motion.dart';
+import '../../widgets/pills.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/section_layout.dart';
 import '../../widgets/text_prompt.dart';
 import '../map/live_routes.dart' show TripCatalog, planLiveTrip;
 import '../map/map_screen.dart' show directionsRequestProvider;
@@ -46,103 +47,92 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
             ? saved.where(downloaded).toList()
             : saved;
         final pal = context.palette;
-        final reduced = Motion.reduced(context);
-
-        Widget enter(Widget w, int i) => reduced
-            ? w
-            : w
-                  .animate(delay: (50 * i).ms)
-                  .fadeIn(duration: 280.ms, curve: Motion.enter)
-                  .slideY(
-                    begin: 0.05,
-                    end: 0,
-                    duration: 320.ms,
-                    curve: Motion.enter,
-                  );
-
+        final places = session.catalog.savedPlaces;
+        final savedLabels = places
+            .map((entry) => entry['label']!.split(' · ').first)
+            .toSet();
         return Scaffold(
-          // Same title bar as Safety, Community and Profile (it used to be a
-          // bigger, bolder one-off heading that jumped when switching tabs).
-          appBar: AppBar(title: const Text('Trips')),
+          appBar: SectionBar(
+            'Trips',
+            action: IconButton.filledTonal(
+              tooltip: 'Search for a destination',
+              onPressed: () => _search(context, ''),
+              icon: const Icon(PhosphorIconsRegular.magnifyingGlass, size: 21),
+            ),
+          ),
           body: SafeArea(
             bottom: false,
             child: MaxWidthContent(
               child: ListView(
                 padding: const EdgeInsets.only(bottom: 120),
                 children: [
-                  // ── Saved places as pills ───────────────────────────────
-                  // Titled like "Saved trips" below, so a lone "Add place"
-                  // pill on a fresh install doesn't float without context.
-                  const SheetSectionTitle('Saved places'),
-                  enter(
-                    SizedBox(
-                      height: 56,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                        children: [
-                          for (final label in ['Home', 'Work'])
-                            if (!session.catalog.savedPlaces.any(
-                              (entry) =>
-                                  entry['label']?.split(' · ').first == label,
-                            ))
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: OutlinedButton.icon(
-                                  icon: Icon(
-                                    label == 'Home'
-                                        ? PhosphorIconsRegular.house
-                                        : PhosphorIconsRegular.briefcase,
-                                    size: 18,
+                  SectionTitle(
+                    'Saved places',
+                    inset: 16,
+                    action: TextButton.icon(
+                      onPressed: () => context.push('/search?mode=save'),
+                      icon: const Icon(PhosphorIconsRegular.plus, size: 17),
+                      label: const Text('Add place'),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        for (final label in ['Home', 'Work']) ...[
+                          if (label == 'Work') const SizedBox(width: 10),
+                          Expanded(
+                            child: savedLabels.contains(label)
+                                ? _placePill(
+                                    context,
+                                    ref,
+                                    places.firstWhere(
+                                      (place) =>
+                                          place['label']!.split(' · ').first ==
+                                          label,
+                                    ),
+                                  )
+                                : _shortcut(
+                                    context,
+                                    label,
+                                    'Set location',
+                                    () => context.push(
+                                      '/search?mode=save&label=$label',
+                                    ),
                                   ),
-                                  label: Text('Set $label'),
-                                  onPressed: () => context.push(
-                                    '/search?mode=save&label=$label',
-                                  ),
-                                ),
-                              ),
-                          for (final place in session.catalog.savedPlaces) ...[
-                            _placePill(context, ref, place),
-                            const SizedBox(width: 8),
-                          ],
-                          OutlinedButton.icon(
-                            onPressed: () => context.push('/search?mode=save'),
-                            icon: const Icon(
-                              PhosphorIconsRegular.plus,
-                              size: 16,
-                            ),
-                            label: const Text('Add place'),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                    0,
                   ),
-
-                  SheetSectionTitle(
-                    'Saved trips',
-                    subtitle: journeys.length > 1
-                        ? '${journeys.length} saved'
-                        : null,
-                  ),
-
+                  for (final place in places)
+                    if (![
+                      'Home',
+                      'Work',
+                    ].contains(place['label']!.split(' · ').first))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: _placePill(context, ref, place),
+                      ),
+                  const SizedBox(height: 10),
+                  const SectionTitle('Saved trips', inset: 16),
                   if (saved.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
                       child: Wrap(
                         spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          ChoiceChip(
-                            label: const Text('All'),
+                          FilterChipPill(
+                            label: 'All',
                             selected: !_offlineOnly,
-                            onSelected: (_) =>
-                                setState(() => _offlineOnly = false),
+                            onTap: () => setState(() => _offlineOnly = false),
                           ),
-                          ChoiceChip(
-                            label: const Text('Offline maps'),
+                          FilterChipPill(
+                            label: 'Offline maps',
+                            icon: PhosphorIconsRegular.downloadSimple,
                             selected: _offlineOnly,
-                            onSelected: (_) =>
-                                setState(() => _offlineOnly = true),
+                            onTap: () => setState(() => _offlineOnly = true),
                           ),
                         ],
                       ),
@@ -157,25 +147,22 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                   else if (journeys.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: enter(_emptyJourneys(context, pal), 1),
+                      child: _emptyJourneys(context, pal),
                     )
                   else
-                    for (final (i, trip) in journeys.indexed)
+                    for (final trip in journeys)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                        child: enter(
-                          _tripCard(
-                            context,
-                            ref,
-                            session,
-                            trip,
-                            downloaded(trip),
-                          ),
-                          i + 1,
+                        child: _tripCard(
+                          context,
+                          ref,
+                          session,
+                          trip,
+                          downloaded(trip),
                         ),
                       ),
                   if (session.recents.isNotEmpty) ...[
-                    const SheetSectionTitle('Recent searches'),
+                    const SectionTitle('Recent searches', inset: 16),
                     for (final query in session.recents.take(5))
                       ListTile(
                         contentPadding: const EdgeInsets.only(
@@ -266,34 +253,104 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
   }
 
   Widget _emptyJourneys(BuildContext context, SignalPalette pal) {
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: pal.secondaryContainer.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(22),
+    return Material(
+      color: pal.surface,
+      borderRadius: BorderRadius.circular(24),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+        child: Column(
+          children: [
+            const RoadIllustration(),
+            const SizedBox(height: 14),
+            Text(
+              'No saved trips yet',
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w600,
+                color: pal.text,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Find a route and tap Save to keep its directions and signal details here.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, height: 1.4, color: pal.muted),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: () => _search(context, ''),
+              icon: const Icon(PhosphorIconsFill.arrowBendUpRight, size: 18),
+              label: const Text('Find a route'),
+            ),
+          ],
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(PhosphorIconsRegular.path, color: pal.beacon, size: 28),
-          const SizedBox(height: 12),
-          Text(
-            'No saved trips yet',
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w700),
+    );
+  }
+
+  Widget _shortcut(
+    BuildContext context,
+    String name,
+    String detail,
+    VoidCallback onTap, {
+    VoidCallback? remove,
+  }) {
+    final pal = context.palette;
+    final icon = switch (name) {
+      'Home' => PhosphorIconsFill.house,
+      'Work' => PhosphorIconsFill.briefcase,
+      _ => PhosphorIconsFill.bookmarkSimple,
+    };
+    return Material(
+      color: pal.surface,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: remove,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: pal.secondaryContainer,
+                child: Icon(icon, color: pal.beacon, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: pal.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (detail.isNotEmpty)
+                      Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: pal.muted, fontSize: 12.5),
+                      ),
+                  ],
+                ),
+              ),
+              if (remove != null && name != 'Home' && name != 'Work')
+                IconButton(
+                  tooltip: 'Remove $name',
+                  onPressed: remove,
+                  icon: const Icon(PhosphorIconsRegular.x, size: 17),
+                ),
+            ],
           ),
-          const SizedBox(height: 6),
-          Text(
-            'Search for a place, check the route\'s signal, then tap Save to keep it here.',
-            style: TextStyle(color: pal.muted, height: 1.4),
-          ),
-          const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: () => _search(context, ''),
-            icon: const Icon(PhosphorIconsRegular.mapTrifold, size: 18),
-            label: const Text('Find a route'),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -304,93 +361,48 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     Map<String, String> place,
   ) {
     final label = place['label']!.split(' · ');
-    final isHome = label.first.toLowerCase() == 'home';
-    final pal = context.palette;
-    return Material(
-      color: pal.surface,
-      shape: const StadiumBorder(),
-      elevation: 0,
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onLongPress: () => _removePlace(context, ref, place),
-        onTap: () async {
-          if (_opening) return;
-          final destination = ref
-              .read(sessionProvider)
-              ?.catalog
-              .places
-              .where((p) => p.id == place['id'])
-              .firstOrNull;
-          if (destination == null) {
-            await _search(context, place['name'] ?? label.last);
-            return;
-          }
-          _opening = true;
-          try {
-            if (ref.read(placesAndRoutesProvider) != null) {
-              if (!await ensureRouteStart(context, ref) || !context.mounted) {
-                return;
-              }
-              await planLiveTrip(ref, destination: destination);
-            } else {
-              ref
-                  .read(sessionProvider.notifier)
-                  .update((s) => s.copyWith(destinationId: destination.id));
+    return _shortcut(
+      context,
+      label.first,
+      label.length > 1 ? label.last : '',
+      () async {
+        if (_opening) return;
+        final destination = ref
+            .read(sessionProvider)
+            ?.catalog
+            .places
+            .where((p) => p.id == place['id'])
+            .firstOrNull;
+        if (destination == null) {
+          await _search(context, place['name'] ?? label.last);
+          return;
+        }
+        _opening = true;
+        try {
+          if (ref.read(placesAndRoutesProvider) != null) {
+            if (!await ensureRouteStart(context, ref) || !context.mounted) {
+              return;
             }
-            if (!context.mounted) return;
-            ref.read(directionsRequestProvider.notifier).open();
-            context.go('/map');
-          } catch (e) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(routeFailureText(e, destination.name))),
-              );
-            }
-          } finally {
-            _opening = false;
+            await planLiveTrip(ref, destination: destination);
+          } else {
+            ref
+                .read(sessionProvider.notifier)
+                .update((s) => s.copyWith(destinationId: destination.id));
           }
-        },
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: softShadow(context),
-            color: pal.surface,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: isHome
-                      ? pal.secondaryContainer
-                      : pal.destination.withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  isHome
-                      ? PhosphorIconsFill.houseLine
-                      : label.first == 'Work'
-                      ? PhosphorIconsFill.briefcase
-                      : PhosphorIconsFill.mapPin,
-                  size: 15,
-                  color: isHome ? pal.beacon : pal.destination,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                label.first,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+          if (!context.mounted) return;
+          ref.read(directionsRequestProvider.notifier).open();
+          context.go('/map');
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(routeFailureText(e, destination.name))),
+            );
+          }
+        } finally {
+          _opening = false;
+        }
+      },
+      remove: () => _removePlace(context, ref, place),
     );
   }
 
@@ -409,129 +421,180 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     final to =
         trip.destinationIn(catalog)?.name.split(',').first ?? 'Destination';
     final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final op = session.preferredOperator;
-
+    final segments =
+        route?.segments.where((s) => s.km > 0).toList() ??
+        const <RouteSegment>[];
+    final low = route == null ? 0 : lowSignalMinutes(route, op);
+    final operator = operatorLabel(op);
+    final warning = Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xffffb74d)
+        : const Color(0xffbc6200);
     return Material(
-      color: dark ? pal.elevated : pal.surface,
-      borderRadius: BorderRadius.circular(24),
+      color: pal.surface,
+      borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _details(context, ref, trip),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: pal.border.withValues(alpha: 0.6)),
-          ),
-          padding: const EdgeInsets.fromLTRB(16, 14, 6, 16),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Name, time and distance, like a Google Maps saved list row.
               Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: pal.secondaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      PhosphorIconsFill.path,
-                      size: 20,
-                      color: pal.beacon,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          trip.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 16.5,
-                            height: 1.25,
-                            color: pal.text,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        MetaLine([
-                          if (route != null) ...[
-                            formatDuration(route.durationMin),
-                            '${route.distanceKm.toStringAsFixed(0)} km',
-                            if (route.name != 'Route via local roads')
-                              route.name.startsWith('Via ')
-                                  ? route.name.replaceFirst('Via ', 'via ')
-                                  : route.name,
-                          ],
-                        ]),
-                      ],
+                    child: Text(
+                      trip.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -.35,
+                        height: 1.3,
+                        color: pal.text,
+                      ),
                     ),
                   ),
                   _menu(context, ref, trip, pal),
                 ],
               ),
-              const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: _Stops(from: from, to: to),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (route != null)
+                    MetaLine([
+                      formatDuration(route.durationMin),
+                      '${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km',
+                    ]),
+                  if (downloaded)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          PhosphorIconsRegular.checkCircle,
+                          size: 15,
+                          color: pal.good,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Offline',
+                          style: TextStyle(fontSize: 13, color: pal.muted),
+                        ),
+                      ],
+                    ),
+                ],
               ),
-              if (route != null && route.segments.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: _SignalAlongRoute(route: route, op: op),
-                ),
-              ],
               const SizedBox(height: 16),
               Row(
                 children: [
+                  Expanded(
+                    child: Text(
+                      from,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, color: pal.text),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      to,
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, color: pal.text),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              // Keep stretches in driving order so the gaps line up with the journey.
+              ExcludeSemantics(
+                child: Row(
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: pal.route, width: 3),
+                      ),
+                      child: const SizedBox.square(dimension: 11),
+                    ),
+                    if (segments.isEmpty)
+                      Expanded(
+                        child: ColoredBox(
+                          color: pal.border,
+                          child: const SizedBox(height: 3),
+                        ),
+                      ),
+                    for (final segment in segments)
+                      Expanded(
+                        flex: (segment.km * 1000).round().clamp(1, 100000000),
+                        child: ColoredBox(
+                          color: switch (segment.levelFor(op)) {
+                            'weak' || 'none' => warning,
+                            'good' || 'moderate' => pal.route,
+                            _ => pal.border,
+                          },
+                          child: const SizedBox(height: 4),
+                        ),
+                      ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: pal.destination,
+                      ),
+                      child: const SizedBox.square(dimension: 11),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: segments.isEmpty
+                        ? Text(
+                            route?.name ?? 'Route details',
+                            style: TextStyle(color: pal.muted, fontSize: 13),
+                          )
+                        : Row(
+                            children: [
+                              Icon(
+                                low == 0
+                                    ? PhosphorIconsRegular.cellSignalHigh
+                                    : PhosphorIconsRegular.cellSignalSlash,
+                                color: low == 0 ? pal.good : warning,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  low == 0
+                                      ? '$operator signal the whole way'
+                                      : '${formatDuration(low)} with weak or no $operator signal',
+                                  style: TextStyle(
+                                    color: pal.text,
+                                    fontSize: 13,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(width: 10),
                   FilledButton.icon(
                     onPressed: () => _start(context, ref, trip),
                     icon: const Icon(
                       PhosphorIconsFill.navigationArrow,
-                      size: 17,
+                      size: 16,
                     ),
                     label: const Text('Start'),
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
-                    onPressed: () => _details(context, ref, trip),
-                    child: const Text('Details'),
-                  ),
-                  const Spacer(),
-                  if (downloaded)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 10),
-                      child: Tooltip(
-                        message: 'Saved for offline',
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              PhosphorIconsBold.checkCircle,
-                              size: 15,
-                              color: pal.good,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Offline',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: pal.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ],
@@ -548,17 +611,20 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     SignalPalette pal,
   ) {
     return SizedBox(
-      width: 40,
+      width: 36,
       height: 36,
       child: PopupMenuButton<String>(
         tooltip: 'Trip options',
         padding: EdgeInsets.zero,
         iconSize: 20,
         icon: Icon(PhosphorIconsBold.dotsThreeVertical, color: pal.muted),
-        onSelected: (v) => v == 'rename'
+        onSelected: (v) => v == 'details'
+            ? _details(context, ref, trip)
+            : v == 'rename'
             ? _rename(context, ref, trip)
             : _remove(context, ref, trip),
         itemBuilder: (_) => const [
+          PopupMenuItem(value: 'details', child: Text('Details')),
           PopupMenuItem(value: 'rename', child: Text('Rename')),
           PopupMenuItem(value: 'remove', child: Text('Remove')),
         ],
@@ -676,141 +742,5 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
           ),
         );
     context.push('/navigate');
-  }
-}
-
-/// Start and destination as a little Google-Maps-style timeline:
-/// ring, dotted line, pin.
-class _Stops extends StatelessWidget {
-  const _Stops({required this.from, required this.to});
-
-  final String from;
-  final String to;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    Widget row(Widget icon, String label, {bool strong = false}) => SizedBox(
-      height: 26,
-      child: Row(
-        children: [
-          SizedBox(width: 40, child: Center(child: icon)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14.5,
-                color: strong ? pal.text : pal.muted,
-                fontWeight: strong ? FontWeight.w600 : FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    return Semantics(
-      label: 'From $from to $to',
-      excludeSemantics: true,
-      child: Column(
-        children: [
-          row(
-            Container(
-              width: 12,
-              height: 12,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: pal.beacon, width: 3),
-              ),
-            ),
-            from,
-          ),
-          SizedBox(
-            height: 10,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 40,
-                  child: Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        for (var i = 0; i < 2; i++)
-                          Container(
-                            width: 3,
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: pal.muted.withValues(alpha: 0.6),
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          row(
-            Icon(PhosphorIconsFill.mapPin, size: 17, color: pal.destination),
-            to,
-            strong: true,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// One line on what the signal is like on this route for your network,
-/// in the same words as the Drive sheet.
-class _SignalAlongRoute extends StatelessWidget {
-  const _SignalAlongRoute({required this.route, required this.op});
-
-  final JourneyRoute route;
-  final String op;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final low = lowSignalMinutes(route, op);
-    final name = operatorLabel(op);
-    final ok = low == 0;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 7, 12, 7),
-      decoration: BoxDecoration(
-        color: ok ? pal.successContainer : pal.warningContainer,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            ok
-                ? PhosphorIconsFill.cellSignalHigh
-                : PhosphorIconsBold.cellSignalSlash,
-            size: 15,
-            color: ok ? pal.onSuccessContainer : pal.onWarningContainer,
-          ),
-          const SizedBox(width: 7),
-          Flexible(
-            child: Text(
-              ok
-                  ? '$name signal the whole way'
-                  : '${formatDuration(low)} with weak or no $name signal',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: ok ? pal.onSuccessContainer : pal.onWarningContainer,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

@@ -1,14 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../backend/backend_config.dart';
+import '../../core/location.dart';
+import '../../widgets/location_sheet.dart';
 import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
@@ -16,6 +18,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/staged_sheet.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/section_layout.dart';
 import '../sos/sos_logic.dart';
 
 class SafetyScreen extends ConsumerWidget {
@@ -30,63 +33,84 @@ class SafetyScreen extends ConsumerWidget {
         final region = emergencyRegion();
 
         return Scaffold(
-          appBar: AppBar(title: const Text('Safety')),
+          appBar: SectionBar(
+            'Safety',
+            action: Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    PhosphorIconsRegular.globeHemisphereEast,
+                    size: 17,
+                    color: pal.muted,
+                  ),
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * .42,
+                    ),
+                    child: Text(
+                      region.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: pal.muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           body: MaxWidthContent(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 112),
               children: [
-                // ── SOS card ────────────────────────────────────────────
-                _SosCard(
-                      session: session,
-                      onActivate: () => context.push('/sos'),
-                    )
-                    .animate()
-                    .fadeIn(duration: 350.ms)
-                    .slideY(begin: 0.05, end: 0),
-
-                // ── Emergency numbers for this country ─────────────────
-                SectionHeading(
-                  'Emergency numbers',
-                  subtitle:
-                      'Free to call in ${region.name}, even without credit.',
+                _HoldSosButton(onActivate: () => context.push('/sos')),
+                const SizedBox(height: 8),
+                Text(
+                  'Hold for 3 seconds to open call and text options.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13.5, color: pal.muted),
                 ),
-                Row(
-                  children: [
-                    for (final n in region.emergency) ...[
-                      if (n != region.emergency.first) const SizedBox(width: 8),
-                      Expanded(child: _EmergencyNumberTile(number: n)),
-                    ],
-                  ],
+                const SizedBox(height: 18),
+                const _SafetyLocation(),
+                const SectionTitle('Emergency numbers'),
+                LayoutBuilder(
+                  builder: (context, box) {
+                    final numbers = region.emergency;
+                    if (numbers.isEmpty) return const SizedBox.shrink();
+                    final count = (box.maxWidth / 94).floor().clamp(
+                      1,
+                      numbers.length,
+                    );
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final number in numbers)
+                          SizedBox(
+                            width: (box.maxWidth - (count - 1) * 8) / count,
+                            child: _EmergencyNumberTile(number: number),
+                          ),
+                      ],
+                    );
+                  },
                 ),
-
-                // ── Emergency contacts ─────────────────────────────────
-                // Bottom-aligned so "Add" sits on the heading's line, not
-                // above it. With no contacts the empty card already has the
-                // add buttons, so this one stays out of the way.
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Expanded(child: SectionHeading('Emergency contacts')),
-                    if (session.contacts.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: TextButton.icon(
+                SectionTitle(
+                  'Emergency contacts',
+                  action: session.contacts.isEmpty
+                      ? null
+                      : TextButton.icon(
                           onPressed: () => _editContact(context, ref, null),
                           icon: const Icon(PhosphorIconsRegular.plus, size: 16),
                           label: const Text('Add'),
                         ),
-                      ),
-                  ],
                 ),
-
                 if (session.contacts.isEmpty)
                   _emptyContacts(context, ref)
                 else
-                  for (var i = 0; i < session.contacts.length; i++)
-                    _contactCard(context, ref, session, session.contacts[i])
-                        .animate(delay: (i * 50).ms)
-                        .fadeIn(duration: 280.ms)
-                        .slideX(begin: 0.04, end: 0),
+                  for (final contact in session.contacts)
+                    _contactCard(context, ref, session, contact),
 
                 // ── Test tools (debug and demo builds only) ────────────
                 if (showTestTools) ...[
@@ -143,47 +167,54 @@ class SafetyScreen extends ConsumerWidget {
 
   Widget _emptyContacts(BuildContext context, WidgetRef ref) {
     final pal = context.palette;
-    return Glass(
-      padding: const EdgeInsets.all(20),
+    final canPick =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    return Material(
+      color: pal.surface,
+      borderRadius: BorderRadius.circular(22),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: pal.secondaryContainer,
-              borderRadius: BorderRadius.circular(12),
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: pal.secondaryContainer,
+              child: Icon(
+                PhosphorIconsRegular.userPlus,
+                color: pal.beacon,
+                size: 21,
+              ),
             ),
-            child: Icon(PhosphorIconsRegular.user, color: pal.beacon, size: 22),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'No contacts added',
-            style: Theme.of(context).textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Add someone to call in an emergency.',
-            style: TextStyle(color: pal.muted, fontSize: 13),
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              FilledButton.icon(
-                onPressed: () => _pickContact(context, ref),
-                icon: const Icon(PhosphorIconsRegular.addressBook, size: 16),
-                label: const Text('Choose from contacts'),
+            title: Text(
+              canPick ? 'Choose from contacts' : 'Add a contact',
+              style: TextStyle(
+                color: pal.beacon,
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
               ),
-              OutlinedButton(
-                onPressed: () => _editContact(context, ref, null),
-                child: const Text('Type a number'),
-              ),
-            ],
+            ),
+            subtitle: const Text(
+              'Choose who you can call or text from SOS.',
+              style: TextStyle(fontSize: 13),
+            ),
+            trailing: const Icon(PhosphorIconsRegular.caretRight, size: 16),
+            onTap: () => canPick
+                ? _pickContact(context, ref)
+                : _editContact(context, ref, null),
           ),
+          if (canPick) ...[
+            Divider(indent: 70, height: 1, color: pal.border),
+            ListTile(
+              leading: Icon(Icons.dialpad_rounded, color: pal.beacon),
+              minLeadingWidth: 40,
+              title: const Text(
+                'Type a number',
+                style: TextStyle(fontSize: 15),
+              ),
+              onTap: () => _editContact(context, ref, null),
+            ),
+          ],
         ],
       ),
     );
@@ -217,20 +248,18 @@ class SafetyScreen extends ConsumerWidget {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: contact.preferred
-                            ? [pal.beacon, pal.beacon.withValues(alpha: 0.7)]
-                            : [pal.elevated, pal.elevated],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
+                      shape: BoxShape.circle,
+                      color: contact.preferred
+                          ? pal.beacon
+                          : pal.secondaryContainer,
                     ),
                     child: Center(
                       child: Text(
                         _initials(contact.name),
                         style: TextStyle(
-                          color: contact.preferred ? Colors.white : pal.text,
+                          color: contact.preferred
+                              ? Theme.of(context).colorScheme.onPrimary
+                              : pal.onSecondaryContainer,
                           fontWeight: FontWeight.w700,
                           fontSize: 15,
                         ),
@@ -242,7 +271,10 @@ class SafetyScreen extends ConsumerWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               contact.name,
@@ -252,7 +284,6 @@ class SafetyScreen extends ConsumerWidget {
                               ),
                             ),
                             if (contact.preferred) ...[
-                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 7,
@@ -506,44 +537,164 @@ Future<void> _dial(BuildContext context, String number, String who) async {
   );
 }
 
+class _SafetyLocation extends ConsumerWidget {
+  const _SafetyLocation();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pal = context.palette;
+    final state = ref.watch(userLocationProvider);
+    final fix = state.granted ? state.fix : null;
+    final coordinates = fix == null
+        ? null
+        : '${fix.latitude.toStringAsFixed(5)}, ${fix.longitude.toStringAsFixed(5)}';
+    Future<void> refresh() async {
+      final result = await ensureLocation(
+        context,
+        ref,
+        why: 'Show coordinates here so you can read them out or copy them. Nothing is sent automatically.',
+      );
+      if (result == null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Location unavailable. You can still open the dialler.',
+            ),
+          ),
+        );
+      }
+    }
+
+    return Material(
+      color: pal.secondaryContainer.withValues(alpha: .65),
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: coordinates == null && !state.locating ? refresh : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          child: Row(
+            children: [
+              Icon(PhosphorIconsFill.mapPin, color: pal.beacon, size: 24),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      coordinates == null
+                          ? 'Your location'
+                          : 'Last known location',
+                      style: TextStyle(color: pal.muted, fontSize: 12.5),
+                    ),
+                    Text(
+                      coordinates ??
+                          (state.locating
+                              ? 'Finding location…'
+                              : 'Show coordinates'),
+                      style: TextStyle(
+                        color: pal.text,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (coordinates != null)
+                IconButton(
+                  tooltip: 'Copy coordinates',
+                  icon: Icon(
+                    PhosphorIconsRegular.copy,
+                    size: 20,
+                    color: pal.beacon,
+                  ),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: coordinates));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Coordinates copied')),
+                      );
+                    }
+                  },
+                ),
+              IconButton(
+                tooltip: coordinates == null
+                    ? 'Show location'
+                    : 'Refresh location',
+                onPressed: state.locating ? null : refresh,
+                icon: state.locating
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(
+                        PhosphorIconsRegular.crosshair,
+                        color: pal.beacon,
+                        size: 22,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _EmergencyNumberTile extends StatelessWidget {
   const _EmergencyNumberTile({required this.number});
-
   final EmergencyNumber number;
-
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
+    final (symbol, color) = switch (number.label.toLowerCase()) {
+      'police' => (PhosphorIconsFill.shieldCheck, pal.beacon),
+      'ambulance' => (PhosphorIconsFill.firstAid, pal.good),
+      'fire' => (PhosphorIconsFill.fire, pal.moderate),
+      _ => (PhosphorIconsFill.phoneCall, pal.sos),
+    };
     return Semantics(
       button: true,
       label: 'Call ${number.number}, ${number.label}',
       excludeSemantics: true,
       child: Material(
         color: pal.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => _dial(context, number.number, number.number),
-          child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-              border: Border.all(color: pal.border),
-              borderRadius: BorderRadius.circular(16),
-            ),
+          onTap: () => _dial(context, number.number, number.label),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 3),
             child: Column(
               children: [
-                Text(
-                  number.number,
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: pal.sos,
-                  ),
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: color.withValues(alpha: .11),
+                  child: Icon(symbol, color: color, size: 19),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 6),
                 Text(
                   number.label,
-                  style: TextStyle(fontSize: 12.5, color: pal.muted),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: pal.muted),
+                ),
+                const SizedBox(height: 2),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 5,
+                  children: [
+                    Icon(PhosphorIconsFill.phone, size: 15, color: pal.text),
+                    Text(
+                      number.number,
+                      style: TextStyle(
+                        color: pal.text,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -562,84 +713,6 @@ String _initials(String name) {
 
 // ---------------------------------------------------------------------------
 // SOS card widget
-// ---------------------------------------------------------------------------
-
-class _SosCard extends StatelessWidget {
-  const _SosCard({required this.session, required this.onActivate});
-
-  final Session session;
-  final VoidCallback onActivate;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    return Container(
-      decoration: BoxDecoration(
-        color: pal.surface,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: pal.sos.withValues(alpha: 0.28), width: 1.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 50,
-                  height: 50,
-                  decoration: BoxDecoration(
-                    color: pal.sos.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Icon(
-                    PhosphorIconsFill.shieldWarning,
-                    color: pal.sos,
-                    size: 26,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Emergency SOS',
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          color: pal.sos,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Hold to call ${emergencyRegion().emergency.first.number} '
-                        'or text your location to your contacts.',
-                        style: TextStyle(
-                          color: pal.muted,
-                          height: 1.4,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            child: _HoldSosButton(onActivate: onActivate),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Hold-to-activate SOS button
 // ---------------------------------------------------------------------------
 
 class _HoldSosButton extends StatefulWidget {
@@ -701,60 +774,102 @@ class _HoldSosButtonState extends State<_HoldSosButton>
     final dark = Theme.of(context).brightness == Brightness.dark;
     final fill = dark ? sosDarkFill : pal.sos;
     final fg = dark ? Colors.white : Theme.of(context).colorScheme.onError;
-    return Semantics(
-      button: true,
-      label: 'Emergency SOS',
-      hint: 'Press and hold for three seconds to choose who to call.',
-      onTap: widget.onActivate,
-      child: ExcludeSemantics(
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (_) => _startHold(),
-          onPointerUp: (_) => _cancelHold(),
-          onPointerCancel: (_) => _cancelHold(),
-          child: Material(
-            color: fill,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: SizedBox(
-              height: 54,
-              width: double.infinity,
-              child: AnimatedBuilder(
-                animation: _progress,
-                builder: (context, child) => Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: _progress.value,
-                        heightFactor: 1,
-                        child: ColoredBox(
-                          color: Colors.white.withValues(alpha: 0.2),
-                        ),
+    return Center(
+      child: Semantics(
+        button: true,
+        label: 'Emergency SOS',
+        hint: 'Open call and text options.',
+        onTap: widget.onActivate,
+        child: ExcludeSemantics(
+          child: SizedBox.square(
+            dimension: 184,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                for (final size in [184.0, 158.0])
+                  Container(
+                    width: size,
+                    height: size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: pal.sos.withValues(alpha: size == 184 ? .055 : .1),
+                    ),
+                  ),
+                SizedBox.square(
+                  dimension: 146,
+                  child: AnimatedBuilder(
+                    animation: _progress,
+                    builder: (context, _) => CircularProgressIndicator(
+                      value: _progress.value,
+                      strokeWidth: 5,
+                      strokeCap: StrokeCap.round,
+                      color: pal.sos,
+                    ),
+                  ),
+                ),
+                Material(
+                  color: fill,
+                  shape: const CircleBorder(),
+                  clipBehavior: Clip.antiAlias,
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (_) => _startHold(),
+                    onPointerMove: (event) {
+                      if ((event.localPosition - const Offset(66, 66))
+                              .distance >
+                          66) {
+                        _cancelHold();
+                      }
+                    },
+                    onPointerUp: (_) => _cancelHold(),
+                    onPointerCancel: (_) => _cancelHold(),
+                    child: SizedBox.square(
+                      dimension: 132,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            height: 38,
+                            child: AnimatedBuilder(
+                              animation: _progress,
+                              builder: (context, _) =>
+                                  _progress.status == AnimationStatus.forward
+                                  ? Text(
+                                      '${(3 * (1 - _progress.value)).ceil().clamp(1, 3)}',
+                                      style: TextStyle(
+                                        color: fg,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 28,
+                                      ),
+                                    )
+                                  : Icon(
+                                      PhosphorIconsFill.siren,
+                                      color: fg,
+                                      size: 36,
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Hold for SOS',
+                                style: TextStyle(
+                                  color: fg,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child!,
-                  ],
+                  ),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(PhosphorIconsFill.siren, color: fg, size: 20),
-                    const SizedBox(width: 10),
-                    Text(
-                      'Hold for SOS',
-                      style: TextStyle(
-                        color: fg,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              ],
             ),
           ),
         ),

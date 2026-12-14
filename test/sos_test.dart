@@ -350,6 +350,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(SosScreen), findsNothing);
 
+    final cancelled = await tester.startGesture(tester.getCenter(button));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1200));
+    expect(find.text('2'), findsOneWidget);
+    await cancelled.up();
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.byType(SosScreen), findsNothing);
     final gesture = await tester.startGesture(tester.getCenter(button));
     await tester.pump(const Duration(seconds: 3));
     await gesture.up();

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -19,17 +19,25 @@ import '../../theme/app_theme.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
 import '../../widgets/session_gate.dart';
+import '../../widgets/section_layout.dart';
 import '../../widgets/text_prompt.dart';
 import '../../widgets/staged_sheet.dart';
 
 /// Keep in step with `version:` in pubspec.yaml.
 const appVersion = '1.0.0';
 
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _searching = false;
+  String _query = '';
+  @override
+  Widget build(BuildContext context) {
     final online = ref.watch(backendEnabledProvider);
     final maps = ref.watch(savedMapsProvider);
     final supportsMaps = ref.watch(offlineMapsProvider) != null;
@@ -52,226 +60,235 @@ class ProfileScreen extends ConsumerWidget {
         void set(Session Function(Session) change) =>
             ref.read(sessionProvider.notifier).update(change);
 
+        final groups = <String, List<Widget>>{
+          'Travel preferences': [
+            _Row(
+              icon: PhosphorIconsRegular.simCard,
+              title: 'Your network',
+              // The value itself, like a settings row: a long
+              // name ("Vodafone UK") gets the full width.
+              subtitle: _networkValue(
+                session.preferredOperator,
+                ref.watch(localStoreProvider).networkChosen(),
+              ),
+              onTap: () => _pickNetwork(context, ref),
+              trailing: Icon(
+                PhosphorIconsRegular.caretRight,
+                size: 16,
+                color: context.palette.muted,
+              ),
+            ),
+            if (supportsMaps)
+              _Row(
+                icon: PhosphorIconsRegular.downloadSimple,
+                title: 'Offline maps',
+                subtitle: maps.when(
+                  data: (items) => items.isEmpty
+                      ? 'No maps on this device'
+                      : '${formatBytes(items.fold<int>(0, (total, m) => total + m.sizeBytes))} on this device',
+                  loading: () => 'Checking storage…',
+                  error: (_, _) => 'Unable to read downloads',
+                ),
+                trailing: Icon(
+                  PhosphorIconsRegular.caretRight,
+                  size: 16,
+                  color: context.palette.muted,
+                ),
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  useSafeArea: true,
+                  builder: (_) => const _Downloads(),
+                ),
+              ),
+          ],
+          'Driving alerts': [
+            _ToggleRow(
+              icon: PhosphorIconsRegular.cellSignalSlash,
+              title: 'Dead zones ahead',
+              value: session.notify.blackspots,
+              onChanged: (v) => set(
+                (s) => s.copyWith(notify: s.notify.copyWith(blackspots: v)),
+              ),
+            ),
+            _ToggleRow(
+              icon: PhosphorIconsRegular.arrowsCounterClockwise,
+              title: 'Signal lost or restored',
+              value: session.notify.lossRestore,
+              onChanged: (v) => set(
+                (s) => s.copyWith(notify: s.notify.copyWith(lossRestore: v)),
+              ),
+            ),
+            _ToggleRow(
+              icon: PhosphorIconsRegular.wifiHigh,
+              title: 'Where signal comes back',
+              value: session.notify.recovery,
+              onChanged: (v) => set(
+                (s) => s.copyWith(notify: s.notify.copyWith(recovery: v)),
+              ),
+            ),
+            _ToggleRow(
+              icon: PhosphorIconsRegular.bellRinging,
+              title: 'Safety alerts',
+              value: session.notify.safety,
+              onChanged: (v) =>
+                  set((s) => s.copyWith(notify: s.notify.copyWith(safety: v))),
+            ),
+          ],
+          'Help and privacy': [
+            _Row(
+              icon: PhosphorIconsRegular.shieldCheck,
+              title: 'Location and search history',
+              subtitle: 'How to manage your data',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: const Text('Your location and searches'),
+                  content: const SingleChildScrollView(
+                    child: Text(
+                      'Nearby help uses your location to look up places. Route planning sends the start and destination to the routing service. You can change location access in your device settings.\n\nRemove a recent search with the × beside it in Search or Trips. Signed-in changes sync with your account.',
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Done'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _Row(
+              icon: PhosphorIconsRegular.compass,
+              title: 'How SignalSafe works',
+              subtitle: 'A one-minute tour',
+              onTap: () => context.push('/welcome'),
+              trailing: Icon(
+                PhosphorIconsRegular.caretRight,
+                size: 16,
+                color: context.palette.muted,
+              ),
+            ),
+          ],
+          'Appearance': [
+            _ToggleRow(
+              icon: PhosphorIconsRegular.moon,
+              title: 'Dark theme',
+              subtitle: 'Easier on the eyes at night',
+              value: session.darkMode,
+              onChanged: (v) => set((s) => s.copyWith(darkMode: v)),
+            ),
+          ],
+          if (online && account != null)
+            'Account': [
+              _Row(
+                icon: PhosphorIconsRegular.cloudCheck,
+                title: 'Backed up',
+                subtitle:
+                    'Trips, contacts and settings sync to '
+                    'your account',
+              ),
+              _Row(
+                icon: PhosphorIconsRegular.signOut,
+                title: 'Sign out',
+                onTap: () => _signOut(context, ref),
+              ),
+              _Row(
+                icon: PhosphorIconsRegular.trash,
+                title: 'Delete account',
+                subtitle: 'Removes your data for good',
+                onTap: () => _deleteAccount(context, ref),
+              ),
+            ],
+          'About': [
+            _Row(
+              icon: PhosphorIconsRegular.info,
+              title: 'SignalSafe',
+              subtitle: 'Version $appVersion',
+            ),
+          ],
+        };
+        final query = _query.trim().toLowerCase();
+        final settings = <Widget>[];
+        for (final group in groups.entries) {
+          final rows = group.value.where((row) {
+            final label = switch (row) {
+              _Row(:final title, :final subtitle) ||
+              _ToggleRow(
+                :final title,
+                :final subtitle,
+              ) => '$title ${subtitle ?? ''}',
+              _ => '',
+            };
+            return '${group.key} $label'.toLowerCase().contains(query);
+          }).toList();
+          if (rows.isNotEmpty) {
+            settings.add(SectionTitle(group.key, inset: 16));
+            settings.add(_Group(children: rows));
+          }
+        }
         return Scaffold(
-          appBar: AppBar(title: const Text('Profile')),
+          appBar: SectionBar(
+            'Profile',
+            action: CircleAction(
+              icon: _searching
+                  ? PhosphorIconsRegular.x
+                  : PhosphorIconsRegular.magnifyingGlass,
+              tooltip: _searching ? 'Close search' : 'Search settings',
+              onTap: () => setState(() {
+                _searching = !_searching;
+                _query = '';
+              }),
+            ),
+          ),
           body: MaxWidthContent(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(0, 4, 0, 112),
+            child: Column(
               children: [
-                _ProfileHeader(
-                  initials: initials,
-                  name: displayName,
-                  handle: handle,
-                  // Signed out there's no name to edit yet: the Sign in row
-                  // right below is the next step, not a pencil.
-                  onEdit: online && account == null
-                      ? null
-                      : () => _rename(context, ref, session.userName),
-                ).animate().fadeIn(duration: 300.ms),
-
-                if (online && account == null) ...[
-                  const SizedBox(height: 16),
-                  _Group(
-                    children: [
-                      _Row(
-                        icon: PhosphorIconsRegular.cloudArrowUp,
-                        title: 'Sign in',
-                        subtitle: 'Back up your trips and SOS contacts',
-                        onTap: () => context.push('/sign-in'),
-                        trailing: Icon(
-                          PhosphorIconsRegular.caretRight,
-                          size: 16,
-                          color: context.palette.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-
-                const _GroupTitle('Travel preferences'),
-                // The one travel setting that matters, set once: everything
-                // else (route ranking) lives on the Drive sheet.
-                _Group(
-                  children: [
-                    _Row(
-                      icon: PhosphorIconsRegular.simCard,
-                      title: 'Your network',
-                      // The value itself, like a settings row: a long
-                      // name ("Vodafone UK") gets the full width.
-                      subtitle: _networkValue(
-                        session.preferredOperator,
-                        ref.watch(localStoreProvider).networkChosen(),
-                      ),
-                      onTap: () => _pickNetwork(context, ref),
-                      trailing: Icon(
-                        PhosphorIconsRegular.caretRight,
-                        size: 16,
-                        color: context.palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-
-                if (supportsMaps)
+                if (_searching)
                   Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: _Group(
-                      children: [
-                        _Row(
-                          icon: PhosphorIconsRegular.downloadSimple,
-                          title: 'Offline maps',
-                          subtitle: maps.when(
-                            data: (items) => items.isEmpty
-                                ? 'No maps on this device'
-                                : '${formatBytes(items.fold<int>(0, (total, m) => total + m.sizeBytes))} on this device',
-                            loading: () => 'Checking storage…',
-                            error: (_, _) => 'Unable to read downloads',
-                          ),
-                          trailing: Icon(
-                            PhosphorIconsRegular.caretRight,
-                            size: 16,
-                            color: context.palette.muted,
-                          ),
-                          onTap: () => showModalBottomSheet<void>(
-                            context: context,
-                            showDragHandle: true,
-                            useSafeArea: true,
-                            builder: (_) => const _Downloads(),
-                          ),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: TextField(
+                      autofocus: true,
+                      onChanged: (v) => setState(() => _query = v),
+                      decoration: InputDecoration(
+                        hintText: 'Search settings',
+                        filled: true,
+                        fillColor: context.palette.surface,
+                        prefixIcon: const Icon(
+                          PhosphorIconsRegular.magnifyingGlass,
                         ),
-                      ],
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(30),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
                     ),
                   ),
-                const _GroupTitle('Driving alerts'),
-                _Group(
-                  children: [
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.cellSignalSlash,
-                      title: 'Dead zones ahead',
-                      value: session.notify.blackspots,
-                      onChanged: (v) => set(
-                        (s) => s.copyWith(
-                          notify: s.notify.copyWith(blackspots: v),
-                        ),
-                      ),
-                    ),
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.arrowsCounterClockwise,
-                      title: 'Signal lost or restored',
-                      value: session.notify.lossRestore,
-                      onChanged: (v) => set(
-                        (s) => s.copyWith(
-                          notify: s.notify.copyWith(lossRestore: v),
-                        ),
-                      ),
-                    ),
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.wifiHigh,
-                      title: 'Where signal comes back',
-                      value: session.notify.recovery,
-                      onChanged: (v) => set(
-                        (s) =>
-                            s.copyWith(notify: s.notify.copyWith(recovery: v)),
-                      ),
-                    ),
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.bellRinging,
-                      title: 'Safety alerts',
-                      value: session.notify.safety,
-                      onChanged: (v) => set(
-                        (s) => s.copyWith(notify: s.notify.copyWith(safety: v)),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const _GroupTitle('Help and privacy'),
-                _Group(
-                  children: [
-                    _Row(
-                      icon: PhosphorIconsRegular.shieldCheck,
-                      title: 'Location and search history',
-                      subtitle: 'How to manage your data',
-                      onTap: () => showDialog<void>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: const Text('Your location and searches'),
-                          content: const SingleChildScrollView(
-                            child: Text(
-                              'Nearby help uses your location to look up places. Route planning sends the start and destination to the routing service. You can change location access in your device settings.\n\nRemove a recent search with the × beside it in Search or Trips. Signed-in changes sync with your account.',
-                            ),
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c),
-                              child: const Text('Done'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    _Row(
-                      icon: PhosphorIconsRegular.compass,
-                      title: 'How SignalSafe works',
-                      subtitle: 'A one-minute tour',
-                      onTap: () => context.push('/welcome'),
-                      trailing: Icon(
-                        PhosphorIconsRegular.caretRight,
-                        size: 16,
-                        color: context.palette.muted,
-                      ),
-                    ),
-                  ],
-                ),
-
-                const _GroupTitle('Appearance'),
-                _Group(
-                  children: [
-                    _ToggleRow(
-                      icon: PhosphorIconsRegular.moon,
-                      title: 'Dark theme',
-                      subtitle: 'Easier on the eyes at night',
-                      value: session.darkMode,
-                      onChanged: (v) => set((s) => s.copyWith(darkMode: v)),
-                    ),
-                  ],
-                ),
-
-                if (online && account != null) ...[
-                  const _GroupTitle('Account'),
-                  _Group(
+                Expanded(
+                  child: ListView(
+                    key: ValueKey(_searching),
+                    padding: const EdgeInsets.fromLTRB(0, 4, 0, 112),
                     children: [
-                      _Row(
-                        icon: PhosphorIconsRegular.cloudCheck,
-                        title: 'Backed up',
-                        subtitle:
-                            'Trips, contacts and settings sync to '
-                            'your account',
-                      ),
-                      _Row(
-                        icon: PhosphorIconsRegular.signOut,
-                        title: 'Sign out',
-                        onTap: () => _signOut(context, ref),
-                      ),
-                      _Row(
-                        icon: PhosphorIconsRegular.trash,
-                        title: 'Delete account',
-                        subtitle: 'Removes your data for good',
-                        onTap: () => _deleteAccount(context, ref),
-                      ),
+                      if (!_searching)
+                        _ProfileHeader(
+                          initials: initials,
+                          name: displayName,
+                          handle: handle,
+                          onEdit: online && account == null
+                              ? null
+                              : () => _rename(context, ref, session.userName),
+                        ),
+                      ...settings,
+                      if (settings.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(36),
+                          child: Text(
+                            'No matching settings',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                     ],
                   ),
-                ],
-
-                const _GroupTitle('About'),
-                _Group(
-                  children: [
-                    _Row(
-                      icon: PhosphorIconsRegular.info,
-                      title: 'SignalSafe',
-                      subtitle: 'Version $appVersion',
-                    ),
-                  ],
                 ),
               ],
             ),
@@ -645,7 +662,10 @@ class _ProfileHeader extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(handle, style: TextStyle(color: pal.muted, fontSize: 13)),
+                Text(
+                  onEdit == null ? 'Back up trips and SOS contacts' : handle,
+                  style: TextStyle(color: pal.muted, fontSize: 13),
+                ),
               ],
             ),
           ),
@@ -654,30 +674,13 @@ class _ProfileHeader extends StatelessWidget {
               icon: PhosphorIconsRegular.pencilSimple,
               tooltip: 'Edit name',
               onTap: onEdit!,
+            )
+          else
+            FilledButton(
+              onPressed: () => context.push('/sign-in'),
+              child: const Text('Sign in'),
             ),
         ],
-      ),
-    );
-  }
-}
-
-/// Section label that sits just above its card.
-class _GroupTitle extends StatelessWidget {
-  const _GroupTitle(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
-          color: context.palette.text,
-        ),
       ),
     );
   }
@@ -745,7 +748,9 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final accent = icon == PhosphorIconsRegular.trash
+        ? Theme.of(context).colorScheme.error
+        : pal.beacon;
     return InkWell(
       onTap: onTap,
       child: Container(
@@ -757,10 +762,10 @@ class _Row extends StatelessWidget {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: dark ? pal.elevated : const Color(0xFFEEF1F5),
+                color: accent.withValues(alpha: .1),
                 shape: BoxShape.circle,
               ),
-              child: Icon(icon, size: 18, color: pal.text),
+              child: Icon(icon, size: 19, color: accent),
             ),
             const SizedBox(width: 14),
             Expanded(
