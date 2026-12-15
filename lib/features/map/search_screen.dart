@@ -411,7 +411,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 PhosphorIconsRegular.x,
                                 color: pal.muted,
                               ),
-                            )
+                            ),
                           if (voiceSearchSupported)
                             IconButton(
                               tooltip: 'Search by voice',
