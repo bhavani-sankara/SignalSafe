@@ -117,10 +117,11 @@ void main() {
         (w) => w is Semantics && w.properties.label == 'Your position',
       );
       expect(tester.getCenter(marker).dy, greaterThan(450));
-      final arrow = tester.widget<Transform>(
+      expect(tester.getSize(marker), const Size.square(38));
+      Transform arrow() => tester.widget<Transform>(
         find.descendant(of: marker, matching: find.byType(Transform)).first,
       );
-      expect(arrow.transform.isIdentity(), isTrue);
+      expect(arrow().transform.isIdentity(), isTrue);
       final startZoom = camera.zoom!;
       await tester.tap(find.byTooltip('Zoom in'));
       await tester.pumpAndSettle();
@@ -142,6 +143,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(camera.bearing, 0);
       expect(camera.pitch, 0);
+      expect(arrow().transform.isIdentity(), isFalse);
       await tester.tap(find.byTooltip('Follow driving direction'));
       await tester.pumpAndSettle();
       expect(camera.pitch, 52);

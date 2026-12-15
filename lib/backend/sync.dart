@@ -517,7 +517,7 @@ class SessionSync {
     _syncTrips(before, next);
     _syncRecents(before, next);
     _syncReports(before, next);
-    _syncFlags(before, next);
+    _syncVotes(before, next);
     _syncPlaces(before, next);
   }
 
@@ -731,18 +731,35 @@ class SessionSync {
     }
   }
 
-  void _syncFlags(Session a, Session b) {
-    for (final id in b.flaggedIds.difference(a.flaggedIds)) {
+  void _syncVotes(Session a, Session b) {
+    if (identical(a.reports,b.reports) && identical(a.flaggedIds,b.flaggedIds)) return;
+    final old = {for (final r in a.reports) r.id:r.myVote};
+    final changes = <String,String?>{
+      for (final id in b.flaggedIds.difference(a.flaggedIds)) id:'outdated',
+      for (final id in a.flaggedIds.difference(b.flaggedIds)) id:null,
+      for (final r in b.reports)
+        if (old.containsKey(r.id) && old[r.id] != r.myVote) r.id:r.myVote,
+    };
+    for(final entry in changes.entries){
+      final id = entry.key;
       if (!isServerId(id)) continue;
-      _run(
-        () => _community.vote(id, 'outdated'),
-        failMessage: "Couldn't send your flag.",
-        later: {'op': 'vote', 'id': id, 'vote': 'outdated'},
-      );
-    }
-    for (final id in a.flaggedIds.difference(b.flaggedIds)) {
-      if (!isServerId(id)) continue;
-      _run(() => _community.clearVote(id), later: {'op': 'unvote', 'id': id});
+      final vote = entry.value;
+      _run(() async {
+        try {
+          if (vote == null) {
+            await _community.clearVote(id);
+          } else {
+            await _community.vote(id, vote);
+          }
+        } catch (e) {
+          if (classifySyncError(e) == SyncFailure.permanent) _run(_loadReports);
+          rethrow;
+        }
+      },failMessage: "Couldn't save your vote.",later: {
+        'op': vote == null ? 'unvote' : 'vote',
+        'id': id,
+        'vote': ?vote,
+      });
     }
   }
 

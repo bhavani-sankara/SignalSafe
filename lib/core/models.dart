@@ -233,7 +233,10 @@ class SignalReport {
     required this.tech,
     required this.comment,
     required this.minutesAgo,
-    required this.agreement,
+    this.agreeCount = 0,
+    this.disagreeCount = 0,
+    this.myVote,
+    this.mine = false,
   });
 
   final String id;
@@ -243,7 +246,20 @@ class SignalReport {
   final String tech;
   final String comment;
   final int minutesAgo;
-  final double agreement;
+  final int agreeCount;
+  final int disagreeCount;
+  final String? myVote;
+  final bool mine;
+
+  int get voteCount => agreeCount + disagreeCount;
+  String? get voteSummary {
+    if (voteCount == 0) return 'No votes yet';
+    if (voteCount < 10) return null;
+    final percent = 100 * agreeCount / voteCount;
+    final label = percent >= 99.5 && disagreeCount > 0 ? '>99' :
+        percent < .5 && agreeCount > 0 ? '<1' : percent.round().toString();
+    return '$label% agreement · $voteCount votes';
+  }
 
   factory SignalReport.fromJson(Map<String, dynamic> json) => SignalReport(
         id: json['id'] as String,
@@ -256,10 +272,15 @@ class SignalReport {
         tech: json['tech'] as String,
         comment: json['comment'] as String? ?? '',
         minutesAgo: json['minutesAgo'] as int? ?? 0,
-        agreement: (json['agreement'] as num?)?.toDouble() ?? 0.5,
+        agreeCount: json['agree_count'] as int? ?? 0,
+        disagreeCount: json['disagree_count'] as int? ?? 0,
       );
 
-  SignalReport copyWith({int? minutesAgo}) => SignalReport(
+  SignalReport copyWith({int? minutesAgo}) => _copy(minutesAgo, myVote);
+
+  SignalReport withVote(String? vote) => _copy(null, vote);
+
+  SignalReport _copy(int? minutesAgo, String? vote) => SignalReport(
         id: id,
         point: point,
         level: level,
@@ -267,8 +288,14 @@ class SignalReport {
         tech: tech,
         comment: comment,
         minutesAgo: minutesAgo ?? this.minutesAgo,
-        agreement: agreement,
+        mine: mine,
+        myVote: vote,
+        agreeCount: _count(agreeCount, 'agree', vote),
+        disagreeCount: _count(disagreeCount, 'disagree', vote),
       );
+
+  int _count(int count, String side, String? vote) =>
+      count - (myVote == side && count > 0 ? 1 : 0) + (vote == side ? 1 : 0);
 }
 
 class SafetyAlert {

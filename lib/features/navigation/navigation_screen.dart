@@ -29,6 +29,7 @@ import '../../maps/map_style.dart' show MapLook;
 import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
 import '../map/route_details.dart' show routeSteps;
+import '../map/route_signal.dart';
 
 /// Heading-up driving with a route overview and an optional north-up mode.
 class NavigationScreen extends ConsumerStatefulWidget {
@@ -1399,12 +1400,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   Widget _navMap(Session session, LatLng here) {
     final pal = context.palette;
-    final slices = splitByWeight(
-      session.route.points,
-      session.route.segments.map((s) => s.km).toList(),
-    );
-    bool low(int i) =>
-        _isLow(session.route.segments[i].levelFor(session.operatorFilter));
     return AppMap(
       controller: _map,
       onReady: () {
@@ -1426,17 +1421,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         if (_following) _gestureZoom = _map.zoom;
         if (_following) setState(() => _following = false);
       },
-      lines: [
-        for (final pts in slices)
-          MapLine(points: pts, color: const Color(0xFF153C85), width: 11),
-        for (var i = 0; i < slices.length; i++)
-          MapLine(
-            points: slices[i],
-            color: low(i) ? context.palette.moderate : context.palette.route,
-            width: 7,
-            dashed: low(i),
-          ),
-      ],
+      lines: signalRouteLines(session.route, session.operatorFilter, pal),
       markers: [
         MapMarker(
           point: session.destination.point,
@@ -1451,7 +1436,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         if (!_live || _fix != null)
           MapMarker(
             point: here,
-            size: const Size(52, 52),
+            size: const Size.square(38),
             child: Semantics(
               label: 'Your position',
               child: ValueListenableBuilder<double>(
@@ -1470,8 +1455,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       ],
     );
   }
-
-  bool _isLow(String level) => level == 'none' || level == 'weak';
 }
 
 class _NavPuck extends StatelessWidget {
@@ -1485,14 +1468,14 @@ class _NavPuck extends StatelessWidget {
         DecoratedBox(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: context.palette.route.withValues(alpha: .16),
+            color: context.palette.route.withValues(alpha: .11),
           ),
-          child: const SizedBox.square(dimension: 52),
+          child: const SizedBox.square(dimension: 38),
         ),
         const Icon(
           Icons.navigation_rounded,
           color: Colors.white,
-          size: 49,
+          size: 36,
           shadows: [
             Shadow(
               color: Color(0x55000000),
@@ -1504,7 +1487,7 @@ class _NavPuck extends StatelessWidget {
         const Icon(
           Icons.navigation_rounded,
           color: Color(0xFF1765E6),
-          size: 38,
+          size: 29,
         ),
       ],
     );
@@ -1684,9 +1667,10 @@ class _RouteCoveragePainter extends CustomPainter {
     var left = 0.0;
     for (final segment in segments) {
       final width = size.width * segment.km / totalKm;
-      final level = segment.levelFor(operator);
-      if (level == 'none' || level == 'weak') {
-        final dot = Paint()..color = palette.moderate;
+      final level = segment.levels[operator] ?? 'unknown';
+      final color = routeSignalColor(level, palette);
+      if (level == 'none') {
+        final dot = Paint()..color = color;
         for (var x = left + 2.5; x < left + width; x += 8) {
           canvas.drawCircle(Offset(x, centerY), 2.2, dot);
         }
@@ -1695,7 +1679,7 @@ class _RouteCoveragePainter extends CustomPainter {
           Offset(left, centerY),
           Offset(left + width, centerY),
           Paint()
-            ..color = palette.level(level)
+            ..color = color
             ..strokeWidth = 5
             ..strokeCap = StrokeCap.round,
         );

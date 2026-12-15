@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/backend/backend_config.dart';
 import 'package:signalsafe/backend/rows.dart';
+import 'package:signalsafe/backend/mappers.dart';
 
 void main() {
   test('connects to the hosted project unless told otherwise', () {
@@ -102,6 +103,13 @@ void main() {
       'mine': false,
     });
     expect(r.agreement, 0.9);
+    final report = reportFromRow(r, now);
+    expect(report.agreeCount, 18);
+    expect(report.disagreeCount, 2);
+    expect(report.voteSummary, contains('90% agreement'));
+    expect(report.voteSummary, contains('20 votes'));
+    expect(report.withVote('disagree').withVote('agree').voteCount, 21);
+    expect(report.withVote('agree').withVote('outdated').voteCount, 20);
     expect(r.minutesAgo(now), 12);
     expect(r.myVote, isNull);
     expect(

@@ -5,6 +5,7 @@ import '../../core/models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
+import 'route_signal.dart';
 
 // ===========================================================================
 // Signal along the route (dummy data until the backend exists)
@@ -28,18 +29,19 @@ class SignalStretch {
   SignalBand get band => SignalBand.of(strength);
 }
 
-/// Colour bands for bar heights: tall green, mid amber, short red, and a
-/// near-black stub for no signal at all.
 enum SignalBand {
   strong('Good'),
   fair('Fair'),
   weak('Weak'),
-  none('No signal');
+  none('No signal'),
+  unknown('Unknown');
 
   const SignalBand(this.word);
   final String word;
 
-  static SignalBand of(int strength) => strength >= 70
+  static SignalBand of(int strength) => strength < 0
+      ? unknown
+      : strength >= 70
       ? strong
       : strength >= 45
       ? fair
@@ -47,15 +49,13 @@ enum SignalBand {
       ? weak
       : none;
 
-  Color color(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return switch (this) {
-      strong => dark ? const Color(0xFF81C995) : const Color(0xFF4CAF6A),
-      fair => dark ? const Color(0xFFFDD663) : const Color(0xFFF2B526),
-      weak => dark ? const Color(0xFFF28B82) : const Color(0xFFE8685D),
-      none => dark ? const Color(0xFFBFC5CE) : const Color(0xFF2B3036),
-    };
-  }
+  Color color(BuildContext context) => routeSignalColor(switch (this) {
+    strong => 'good',
+    fair => 'moderate',
+    weak => 'weak',
+    none => 'none',
+    unknown => 'unknown',
+  }, context.palette);
 }
 
 /// Splits [route] into ~[count] equal stretches and gives each a strength
@@ -82,17 +82,18 @@ List<SignalStretch> signalStretches(
       }
     }
     final wobble = ((seed + i * 977) % 17) - 8; // −8 … +8
-    final strength = switch (seg.levelFor(op)) {
+    final strength = switch (seg.levels[op]) {
       'good' => 84 + wobble,
       'moderate' => 58 + wobble,
       'weak' => 30 + wobble,
-      _ => (wobble + 8) ~/ 3, // 0 … 5
+      'none' => (wobble + 8) ~/ 3,
+      _ => -1,
     };
     out.add(
       SignalStretch(
         fromKm: step * i,
         toKm: step * (i + 1),
-        strength: strength.clamp(0, 100),
+        strength: strength.clamp(-1, 100),
         segment: seg,
       ),
     );
@@ -141,7 +142,11 @@ class _SignalStretchChartState extends State<SignalStretchChart> {
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    final bars = signalStretches(widget.route, widget.op);
+    final bars = signalStretches(
+      widget.route,
+      widget.op,
+      count: widget.route.segments.length == 16 ? 16 : 12,
+    );
     final total = bars.last.toKm;
     const plot = 84.0;
     final sel = _selected == null ? null : bars[_selected!];
@@ -154,13 +159,19 @@ class _SignalStretchChartState extends State<SignalStretchChart> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Caption row: the tapped stretch, or the legend.
-          SizedBox(
-            height: 22,
+          // The legend is shown with the route summary.
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 22),
             child: AnimatedSwitcher(
               duration: Motion.quick,
               child: sel == null
-                  ? const _Legend(key: ValueKey('legend'))
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Tap a stretch for details',
+                        style: TextStyle(fontSize: 12, color: pal.muted),
+                      ),
+                    )
                   : Align(
                       key: ValueKey(_selected),
                       alignment: Alignment.centerLeft,
@@ -292,7 +303,7 @@ class _Bar extends StatelessWidget {
     final band = stretch.band;
     // No signal still gets a short stub, so the gap reads as "black bar",
     // not "missing data".
-    final target = band == SignalBand.none
+    final target = band == SignalBand.none || band == SignalBand.unknown
         ? 0.07
         : (stretch.strength / 100).clamp(0.12, 1.0);
     return Semantics(
@@ -341,27 +352,39 @@ class _Bar extends StatelessWidget {
   }
 }
 
-class _Legend extends StatelessWidget {
-  const _Legend({super.key});
-
+class RouteSignalLegend extends StatelessWidget {
+  const RouteSignalLegend({super.key, this.showUnknown = false});
+  final bool showUnknown;
   @override
   Widget build(BuildContext context) {
-    final pal = context.palette;
-    return Row(
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
       children: [
-        for (final b in SignalBand.values) ...[
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: b.color(context),
-              borderRadius: BorderRadius.circular(2),
+        for (final band in SignalBand.values)
+          if (band != SignalBand.unknown || showUnknown)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < (band == SignalBand.none ? 2 : 1); i++)
+                  Container(
+                    width: band == SignalBand.none ? 5 : 12,
+                    height: 5,
+                    margin: EdgeInsets.only(
+                      right: i == 0 && band == SignalBand.none ? 2 : 0,
+                    ),
+                    decoration: BoxDecoration(
+                      color: band.color(context),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Text(
+                  band.word,
+                  style: TextStyle(fontSize: 12, color: context.palette.muted),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(width: 5),
-          Text(b.word, style: TextStyle(fontSize: 12, color: pal.muted)),
-          const SizedBox(width: 12),
-        ],
       ],
     );
   }
@@ -863,7 +886,9 @@ class MiniSignalBars extends StatelessWidget {
                   child: TweenAnimationBuilder<double>(
                     tween: Tween(
                       begin: 0,
-                      end: bars[i].band == SignalBand.none
+                      end:
+                          bars[i].band == SignalBand.none ||
+                              bars[i].band == SignalBand.unknown
                           ? 0.1
                           : (bars[i].strength / 100).clamp(0.15, 1.0),
                     ),

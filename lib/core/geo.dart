@@ -19,29 +19,50 @@ LatLng pointAlong(List<LatLng> points, double t) {
   );
 }
 
+/// Split by road distance, not vertex count. Dense bends and sparse straight
+/// roads must not shift the coverage transitions or the first gap marker.
 List<List<LatLng>> splitByWeight(List<LatLng> points, List<double> weights) {
-  if (points.length < 2 || weights.isEmpty) return [points];
+  if (points.length < 2 || weights.length < 2) return [points];
   final total = weights.fold<double>(0, (sum, w) => sum + w);
   if (total <= 0) return [points];
+  final lengths = [
+    for (var i = 1; i < points.length; i++) distance(points[i - 1], points[i]),
+  ];
+  final metres = lengths.fold<double>(0, (sum, m) => sum + m);
+  if (metres <= 0) return [points];
   final slices = <List<LatLng>>[];
-  var start = 0;
-  for (var i = 0; i < weights.length; i++) {
-    final isLast = i == weights.length - 1;
-    var end = isLast
-        ? points.length - 1
-        : (start + (weights[i] / total) * (points.length - 1)).round();
-    end = end.clamp(start + 1, points.length - 1);
-    slices.add(points.sublist(start, end + 1));
-    start = end;
+  var part = [points.first];
+  var covered = 0.0;
+  var weight = weights.first;
+  for (var i = 0; i < lengths.length; i++) {
+    final a = points[i], b = points[i + 1];
+    final end = covered + lengths[i];
+    while (slices.length < weights.length - 1 &&
+        (weight / total * metres <= end || i == lengths.length - 1)) {
+      final t = lengths[i] == 0
+          ? 0.0
+          : ((weight / total * metres - covered) / lengths[i]).clamp(0.0, 1.0);
+      final cut = LatLng(
+        a.latitude + (b.latitude - a.latitude) * t,
+        a.longitude + (b.longitude - a.longitude) * t,
+      );
+      part.add(cut);
+      slices.add(part);
+      part = [cut];
+      weight += weights[slices.length];
+    }
+    if (part.last != b || i == lengths.length - 1) part.add(b);
+    covered = end;
   }
-  return slices;
+  return [...slices, part];
 }
 
 int segmentIndex(JourneyRoute route, double progress) {
   if (route.segments.isEmpty) return 0;
-  return (progress * route.segments.length)
-      .floor()
-      .clamp(0, route.segments.length - 1);
+  return (progress * route.segments.length).floor().clamp(
+    0,
+    route.segments.length - 1,
+  );
 }
 
 RouteSegment? nextGap(JourneyRoute route, String operator, double progress) {

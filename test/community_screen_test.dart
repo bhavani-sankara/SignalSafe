@@ -56,4 +56,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Remove flag'), findsOneWidget);
   });
+  testWidgets('vote counts follow switching and undo', (tester) async {
+    final c = await openScreen(tester);
+    expect(find.text('No votes yet'), findsWidgets);
+    await tester.tap(find.text('Agree').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Agree  1'), findsOneWidget);
+    expect(find.textContaining('% agreement'), findsNothing);
+    await tester.tap(find.text('Disagree  0'));
+    await tester.pumpAndSettle();
+    expect(find.text('Agree  0'), findsOneWidget);
+    await tester.tap(find.text('Disagree  1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Disagree  1'), findsNothing);
+    expect(
+      c.read(sessionProvider)!.reports.every((r) => r.voteCount == 0),
+      isTrue,
+    );
+  });
 }

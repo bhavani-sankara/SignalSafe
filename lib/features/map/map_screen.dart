@@ -42,6 +42,8 @@ import 'map_sheets.dart';
 import 'map_widgets.dart';
 import 'offline_map_sheet.dart';
 import 'voice_search.dart';
+import 'route_signal.dart';
+import '../community/report_votes.dart';
 import 'search_screen.dart'
     show
         ensureRouteStart,
@@ -638,10 +640,6 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (t <= 0) return const [];
     final route = session.route;
     final op = session.operatorFilter;
-    final slices = splitByWeight(
-      trimPolyline(route.points, 1), // full slices, trimmed below
-      route.segments.map((s) => s.km).toList(),
-    );
     final alternates = session.catalog.routes.where((r) => r.id != route.id);
 
     // Alternates underneath, pale, and tappable.
@@ -665,37 +663,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ],
     ];
 
-    // Selected route drawn progressively: slices are trimmed so the whole
-    // line grows from start to end. One white casing under all of it, then
-    // each slice in blue, or dashed amber where your signal is weak.
-    final totalSlices = slices.length;
-    final drawn = <(List<LatLng>, bool)>[];
-    for (var i = 0; i < totalSlices; i++) {
-      final sliceStart = i / totalSlices;
-      final sliceEnd = (i + 1) / totalSlices;
-      if (t <= sliceStart) break;
-      final local = ((t - sliceStart) / (sliceEnd - sliceStart)).clamp(
-        0.0,
-        1.0,
-      );
-      drawn.add((
-        trimPolyline(slices[i], local),
-        _isLow(route.segments[i].levelFor(op)),
-      ));
-    }
-    for (final (pts, _) in drawn) {
-      lines.add(MapLine(points: pts, color: pal.surface, width: 10));
-    }
-    for (final (pts, low) in drawn) {
-      lines.add(
-        MapLine(
-          points: pts,
-          color: low ? pal.moderate : pal.route,
-          width: 7,
-          dashed: low,
-        ),
-      );
-    }
+    lines.addAll(signalRouteLines(route,op,pal,progress:t));
     return lines;
   }
 
@@ -762,7 +730,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       1,
       curve: Motion.enter,
     ).transform(_reveal.value);
-    if (gap >= 0 && slices[gap].isNotEmpty && cp > 0) {
+    if (gap >= 0 && gap < slices.length && slices[gap].isNotEmpty && cp > 0) {
       final seg = route.segments[gap];
       final none = seg.levelFor(op) == 'none';
       final duration = seg.min == 0 ? 'under 1 min' : '${seg.min} min';
@@ -1723,16 +1691,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 style: TextStyle(color: pal.text, height: 1.5),
               ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                const SourceTag(source: 'community'),
-                const Spacer(),
-                Text(
-                  '${(report.agreement * 100).round()}% of drivers agree',
-                  style: dataStyle(context, size: 13),
-                ),
-              ],
-            ),
+            const SourceTag(source: 'community'),
+            ReportVotes(report: report),
           ],
         ),
       ),

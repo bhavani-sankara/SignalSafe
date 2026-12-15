@@ -429,7 +429,6 @@ void main() {
             tech: '4G',
             comment: '',
             minutesAgo: 0,
-            agreement: 0.5,
           ),
           ...s.reports,
         ],
@@ -440,6 +439,15 @@ void main() {
     final posted = session().reports.single;
     expect(isServerId(posted.id), isTrue);
 
+    change((s) => s.copyWith(reports:[posted.withVote('agree')]));
+    await settle(sync);
+    expect(log,contains('vote ${posted.id} agree'));
+    change((s) => s.copyWith(reports:[posted.withVote('disagree')]));
+    await settle(sync);
+    expect(log,contains('vote ${posted.id} disagree'));
+    change((s) => s.copyWith(reports:[posted]));
+    await settle(sync);
+    expect(log,contains('unvote ${posted.id}'));
     change((s) => s.copyWith(flaggedIds: {posted.id}));
     await settle(sync);
     expect(log, contains('vote ${posted.id} outdated'));
@@ -510,7 +518,6 @@ void main() {
             tech: '4G',
             comment: 'dead zone',
             minutesAgo: 0,
-            agreement: 0.5,
           ),
           ...s.reports,
         ],
@@ -787,7 +794,6 @@ void main() {
             tech: '4G',
             comment: '',
             minutesAgo: 0,
-            agreement: 0.5,
           ),
           ...s.reports,
         ],

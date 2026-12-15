@@ -151,7 +151,10 @@ SignalReport reportFromRow(ReportRow row, [DateTime? now]) => SignalReport(
   tech: row.tech,
   comment: row.comment,
   minutesAgo: row.minutesAgo(now),
-  agreement: row.agreement,
+  agreeCount: row.agreeCount,
+  disagreeCount: row.disagreeCount,
+  mine: row.mine,
+  myVote: row.myVote,
 );
 
 /// A box around everything the app knows about (places and routes), with a
@@ -225,7 +228,7 @@ SignalReport reportFromJson(Map<String, dynamic> j) => SignalReport(
   tech: j['tech'] as String,
   comment: j['comment'] as String? ?? '',
   minutesAgo: 0,
-  agreement: 0.5,
+  mine: true,
 );
 
 // ── Saved places ────────────────────────────────────────────────────────────

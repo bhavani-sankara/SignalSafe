@@ -13,6 +13,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../backend/backend_config.dart' show showTestTools;
 import '../core/models.dart';
 import '../core/region.dart';
 import '../core/session.dart';
@@ -39,6 +40,26 @@ class MockSignalProvider implements SignalProvider {
   MockSignalProvider(this._session);
 
   final Session _session;
+
+  // Temporary route preview for development only. Keep this separate from
+  // real measurements, the map renderer and the backend.
+  static const previewRoutes = showTestTools;
+  SignalLevel previewLevel(int stretch, int count, int carrier) {
+    const profiles = [
+      'ggggmmwnwmggmmgg',
+      'ggmmwwmmgggmnwgg',
+      'gmmnggggmwwwmggg',
+      'ggwwmgggmnnmggmg',
+    ];
+    final profile = profiles[carrier % profiles.length];
+    final index = (stretch * profile.length ~/ count).clamp(0,profile.length-1);
+    return switch (profile[index]) {
+      'g' => 'good',
+      'm' => 'moderate',
+      'w' => 'weak',
+      _ => 'none',
+    };
+  }
 
 
   static const _distance = Distance();

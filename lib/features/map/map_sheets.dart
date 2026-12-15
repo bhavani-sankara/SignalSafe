@@ -1019,7 +1019,14 @@ class DirectionsBody extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 14),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+          child: RouteSignalLegend(
+            showUnknown: route.segments.any(
+              (s) => s.levels[op] == null || s.levels[op] == 'unknown',
+            ),
+          ),
+        ),
         stagger(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1034,14 +1041,6 @@ class DirectionsBody extends StatelessWidget {
         const SizedBox(height: 4),
         divider,
         stagger(title('${operatorLabel(op)} signal on the way')),
-        if (route.id.startsWith('live-'))
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-            child: Text(
-              'Illustrative coverage · no live signal measurements',
-              style: TextStyle(fontSize: 13, color: pal.muted),
-            ),
-          ),
         stagger(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),

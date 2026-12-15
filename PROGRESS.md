@@ -217,6 +217,10 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 - Review dark-theme contrast, reduced motion and accessibility on physical devices; UI polish has already been merged.
 - Configure and verify Sentry crash reporting if required; the integration is present but needs configuration.
 
+## Route coverage handoff
+
+In local debug builds, planned routes use the per-carrier profiles in `MockSignalProvider.previewLevel` when the mock provider is active. These are sample values only. Do not use them for travel decisions. When measured data arrives, replace the preview branch in `journeyFromPlanned` with the real provider, preserve missing coverage as unknown, and refresh saved route snapshots. Verify the same carrier and distance boundaries in Directions, Drive and the chart.
+
 ## Known gaps
 
 The signal provider still uses mock data by default. Android voice search and automatic rerouting need physical-device validation. Web voice search, multi-stop routing, route avoidance and client push delivery remain pending. Route and place sharing, custom starting locations, MapLibre and offline map rendering are implemented.

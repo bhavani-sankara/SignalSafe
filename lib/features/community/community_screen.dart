@@ -11,6 +11,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../core/geo.dart';
 import '../auth/require_account.dart';
+import 'report_votes.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -231,7 +232,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                   ],
                 ),
               ),
-              PopupMenuButton<String>(
+              if (!report.mine) PopupMenuButton<String>(
                 tooltip: 'Report options',
                 icon: Icon(
                   PhosphorIconsRegular.dotsThreeVertical,
@@ -269,6 +270,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
                 ),
             ],
           ),
+          ReportVotes(report: report),
         ],
       ),
     );
@@ -282,11 +284,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
     )) {
       return;
     }
-    ref.read(sessionProvider.notifier).update((s) {
-      final next = {...s.flaggedIds};
-      flagged ? next.remove(report.id) : next.add(report.id);
-      return s.copyWith(flaggedIds: next);
-    });
+    if (mounted) setReportVote(ref, report.id, flagged ? null : 'outdated');
   }
 
   Future<void> _submit(BuildContext context, Session session) async {
@@ -451,7 +449,7 @@ class _CommunityScreenState extends ConsumerState<CommunityScreen> {
       tech: tech,
       comment: comment.text.trim(),
       minutesAgo: 0,
-      agreement: 0.5,
+      mine: true,
     );
     ref
         .read(sessionProvider.notifier)

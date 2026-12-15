@@ -10,6 +10,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/backend/backend.dart' show backendEnabledProvider;
 import 'package:signalsafe/backend/places_and_routes.dart';
 import 'package:signalsafe/core/location.dart';
+import 'package:signalsafe/core/geo.dart' show splitByWeight;
+import 'package:signalsafe/features/map/route_signal.dart';
+import 'package:signalsafe/theme/app_theme.dart';
 import 'package:signalsafe/core/models.dart' show JourneyRoute;
 import 'package:signalsafe/features/map/route_details.dart' show routeSteps;
 import 'package:signalsafe/features/navigation/route_progress.dart';
@@ -124,6 +127,74 @@ void main() {
       expect(parts[i].first, parts[i - 1].last);
     }
   });
+
+  test('coverage boundaries use distance even on unevenly sampled roads', () {
+    final slices = splitByWeight(
+      const [LatLng(0, 0), LatLng(0, .01), LatLng(0, 1)],
+      [1, 2, 1],
+    );
+    expect(slices, hasLength(3));
+    expect(slices.first.last.longitude, closeTo(.25, .001));
+    expect(slices[1].last.longitude, closeTo(.75, .001));
+    expect(slices[1].first, slices.first.last);
+    expect(slices.last.last, const LatLng(0, 1));
+  });
+
+  test(
+    'operator changes recolour the route and only dead zones are dashed',
+    () {
+      final route = journeyFromPlanned(
+        line(17.4, 16),
+        id: 'test',
+        signal: FakeSignal(),
+        operators: ['jio', 'vi'],
+      );
+      for (final palette in [SignalPalette.light, SignalPalette.dark]) {
+        final good = signalRouteLines(route, 'jio', palette);
+        final weak = signalRouteLines(route, 'vi', palette);
+        expect(good[1].color, routeSignalColor('good', palette));
+        expect(weak[1].color, routeSignalColor('weak', palette));
+        expect(weak[1].dashed, isFalse);
+        expect(good.last.dashed, isTrue);
+        expect(good.last.color, routeSignalColor('none', palette));
+        expect(
+          signalRouteLines(route, 'missing', palette)[1].color,
+          routeSignalColor('unknown', palette),
+        );
+        expect(good.first.points.last, route.points.last);
+        expect(
+          signalRouteLines(
+            route,
+            'jio',
+            palette,
+            progress: .5,
+          ).first.points.last,
+          isNot(route.points.last),
+        );
+      }
+    },
+  );
+
+  test(
+    'sample data stays stable across searches and varies by network',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await container.read(catalogProvider.future);
+      final signal = container.read(signalProvider);
+      JourneyRoute create(String id) =>
+          journeyFromPlanned(line(17.4, 16, n: 2), id: id, signal: signal);
+      final route = create('one');
+      final other = create('two');
+      final jio = route.segments.map((s) => s.levelFor('jio')).toList();
+      expect(jio.toSet(), {'good', 'moderate', 'weak', 'none'});
+      expect(other.segments.map((s) => s.levelFor('jio')), orderedEquals(jio));
+      expect(
+        route.segments.map((s) => s.levelFor('airtel')),
+        isNot(orderedEquals(jio)),
+      );
+    },
+  );
 
   test('real routes get signal per stretch from the signal provider', () {
     final routes = journeysFromPlanned(

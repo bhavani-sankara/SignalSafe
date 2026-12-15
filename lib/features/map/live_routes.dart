@@ -13,6 +13,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../backend/places_and_routes.dart';
 import '../../core/models.dart';
+import '../../core/geo.dart' show splitByWeight;
 import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../signal/signal_provider.dart';
@@ -80,10 +81,11 @@ JourneyRoute journeyFromPlanned(
   List<String>? operators,
 }) {
   final ops = operators ?? currentRegion().operatorIds;
-  final parts = stretches(
-    planned.points,
-    count: planned.distanceKm < 30 ? 4 : 8,
-  );
+  final preview =
+      signal is MockSignalProvider && MockSignalProvider.previewRoutes;
+  final parts = preview
+      ? splitByWeight(planned.points, List.filled(16, 1.0))
+      : stretches(planned.points, count: planned.distanceKm < 30 ? 4 : 8);
   final lengths = [for (final p in parts) _lengthKm(p)];
   final lineKm = lengths.fold<double>(0, (a, b) => a + b);
   final segments = <RouteSegment>[];
@@ -99,7 +101,10 @@ JourneyRoute journeyFromPlanned(
     final km = planned.distanceKm * share;
     final mid = parts[i][parts[i].length ~/ 2];
     final levels = <String, String>{
-      for (final op in ops) op: signal?.levelAt(mid, op) ?? 'moderate',
+      for (final (index, op) in ops.indexed)
+        op: preview
+            ? signal.previewLevel(i, parts.length, index)
+            : signal?.levelAt(mid, op) ?? 'unknown',
     };
     levels['all'] = levels.values.fold<String>(
       'none',
