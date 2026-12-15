@@ -43,7 +43,8 @@ The screenshots below are historical progress snapshots from web builds in Chrom
 | Saved trip/place data and cleaner cards | ✅ Merged (#65) |
 | Supabase project migration and keepalive | ✅ Merged (#61, #72) |
 | Custom origin, route/place sharing, live GPS navigation and spoken directions | ✅ Implemented on main; device validation still needed |
-| Voice search, multi-stop routing, automatic rerouting | 🔴 Pending |
+| Voice search (Android) | 🟡 Implemented on feature branch; CI and physical-device validation pending |
+| Multi-stop routing, automatic rerouting | 🔴 Pending |
 | Route avoidance preferences (tolls/highways/ferries) | 🔴 Not implemented in route API |
 | Client push notification integration | 🟡 Backend groundwork only; Firebase setup pending |
 
@@ -95,7 +96,7 @@ Picking a place fetches up to 3 real road routes from openrouteservice, and the 
 
 **PR #41** moved the functions to `api.heigit.org`. Automatic Supabase deployment after merges is implemented (#46, #49, #50, #73); live function health was not independently checked in this review. The route API supports car/bike and alternatives where allowed; long trips avoid unnecessary alternative-route requests (#48). Search/routing errors and caching have also been improved (#45, #69, #70).
 
-The origin can be changed in the directions UI. Route sharing opens the native share sheet with a directions link; place sharing works from the place sheet, with a copy fallback. Tapping map places and long-pressing to drop a pin are supported (#71). Voice search still shows an unavailable message, and intermediate stops and route-avoidance preferences are not supported by the current route API.
+The origin can be changed in the directions UI. Route sharing opens the native share sheet with a directions link; place sharing works from the place sheet, with a copy fallback. Tapping map places and long-pressing to drop a pin are supported (#71). Voice search opens Android's installed speech recognizer from the map or the search screen and sends recognized text through the existing editable place search. No destination is chosen automatically. Web and other platforms retain typed search. The speech provider may require internet; SignalSafe receives text only. Intermediate stops and route-avoidance preferences are not supported by the current route API.
 
 ### Active navigation
 
@@ -198,7 +199,7 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 
 | Feature | Current state / remaining work |
 |---|---|
-| Voice search | Microphone button exists in [map_screen.dart](lib/features/map/map_screen.dart), but its handler shows "Voice search isn't available yet". Add speech recognition, permissions and search integration. |
+| Voice search | Android implementation in [voice_search.dart](lib/features/map/voice_search.dart) is ready for CI and device testing (recognition, cancellation, missing provider and network errors). Web voice input is not implemented. |
 | Multi-stop routing | [Route function](supabase/functions/route/index.ts) accepts only origin and destination. Add waypoints and a stop editor. |
 | Automatic rerouting | [Navigation screen](lib/features/navigation/navigation_screen.dart) detects deviations and pauses directions. Fetch and apply a replacement route from the current GPS position when online. |
 | Route avoidance preferences | The route API does not pass avoidance options. Add supported options and UI for tolls, highways and ferries. |
@@ -217,7 +218,7 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 
 ## Known gaps
 
-The signal provider still uses mock data by default. Voice search, multi-stop routing, automatic rerouting, route avoidance and client push delivery are not complete. Device and deployment checks above are unverified, not claims that the features are broken. Route/place sharing, custom starting location, MapLibre and offline map rendering are already implemented and should not be listed as pending.
+The signal provider still uses mock data by default. Android voice search needs CI and device testing; web voice search, multi-stop routing, automatic rerouting, route avoidance and client push delivery remain pending. Device and deployment checks above are unverified, not claims that the features are broken. Route/place sharing, custom starting location, MapLibre and offline map rendering are already implemented and should not be listed as pending.
 
 ## Earlier history (before 2026-11-27)
 
