@@ -43,7 +43,8 @@ The screenshots below are historical progress snapshots from web builds in Chrom
 | Saved trip/place data and cleaner cards | ✅ Merged (#65) |
 | Supabase project migration and keepalive | ✅ Merged (#61, #72) |
 | Custom origin, route/place sharing, live GPS navigation and spoken directions | ✅ Implemented on main; device validation still needed |
-| Voice search, multi-stop routing, automatic rerouting | 🔴 Pending |
+| Voice search, multi-stop routing | 🔴 Pending on main at review time |
+| Automatic rerouting | 🟡 Implemented on feature branch; CI and physical-device testing pending |
 | Route avoidance preferences (tolls/highways/ferries) | 🔴 Not implemented in route API |
 | Client push notification integration | 🟡 Backend groundwork only; Firebase setup pending |
 
@@ -99,7 +100,7 @@ The origin can be changed in the directions UI. Route sharing opens the native s
 
 ### Active navigation
 
-Live navigation uses GPS position updates, route progress matching, real turn instructions and text-to-speech. When the GPS position is off route, directions pause; automatic route recalculation is not implemented. The navigation screen also includes a demo/simulation mode. Validate live GPS, spoken instructions and offline behavior on physical devices before release.
+Live navigation uses GPS position updates, route progress matching, real turn instructions and text-to-speech. When GPS consistently shows the driver is off route, navigation pauses old instructions and automatically requests a new route from the current location to the same destination. Requests are debounced, limited to one at a time and at least 30 seconds apart. The old route is retained if the request fails; no ETA is shown while off route. If connectivity returns, the next eligible GPS fix triggers another attempt. The navigation screen also includes a demo/simulation mode. Validate live GPS, spoken instructions and offline behavior on physical devices before release.
 
 ### Drive sheet
 
@@ -200,7 +201,7 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 |---|---|
 | Voice search | Microphone button exists in [map_screen.dart](lib/features/map/map_screen.dart), but its handler shows "Voice search isn't available yet". Add speech recognition, permissions and search integration. |
 | Multi-stop routing | [Route function](supabase/functions/route/index.ts) accepts only origin and destination. Add waypoints and a stop editor. |
-| Automatic rerouting | [Navigation screen](lib/features/navigation/navigation_screen.dart) detects deviations and pauses directions. Fetch and apply a replacement route from the current GPS position when online. |
+| Automatic rerouting | Implemented in [navigation_screen.dart](lib/features/navigation/navigation_screen.dart) with [reroute gating](lib/features/navigation/reroute_gate.dart). Needs CI and physical-device validation, including weak/no connectivity, stale responses and returning to the original route. |
 | Route avoidance preferences | The route API does not pass avoidance options. Add supported options and UI for tolls, highways and ferries. |
 | Push notifications | [Client groundwork](lib/backend/push.dart) and server-side notification logic exist; Firebase configuration, token registration and device delivery remain pending. |
 | Live location sharing | Backend repository and RPC groundwork exist. End-to-end location updates, link lifecycle and viewer behavior need verification; ordinary route/place sharing is already implemented. |
@@ -217,7 +218,7 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 
 ## Known gaps
 
-The signal provider still uses mock data by default. Voice search, multi-stop routing, automatic rerouting, route avoidance and client push delivery are not complete. Device and deployment checks above are unverified, not claims that the features are broken. Route/place sharing, custom starting location, MapLibre and offline map rendering are already implemented and should not be listed as pending.
+The signal provider still uses mock data by default. Voice search, multi-stop routing, route avoidance and client push delivery are not complete on main at review time. Automatic rerouting is implemented on its feature branch pending validation. Device and deployment checks above are unverified, not claims that the features are broken. Route/place sharing, custom starting location, MapLibre and offline map rendering are already implemented and should not be listed as pending.
 
 ## Earlier history (before 2026-11-27)
 
