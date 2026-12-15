@@ -276,7 +276,7 @@ void main() {
         expect(plan.tileIds, isNotEmpty);
         expect(plan.tileIds, orderedEquals([...plan.tileIds]..sort()));
         expect(plan.sample, isNotEmpty);
-        expect(plan.sample.length, lessThanOrEqualTo(6));
+        expect(plan.sample.length, lessThan(plan.tileIds.length));
         expect(plan.estimatedBytes, greaterThan(0));
         expect(plan.sizeLabel, startsWith('About '));
         expect(plan.west, lessThan(78.4867));
@@ -285,6 +285,19 @@ void main() {
         expect(server.requests, 1 + plan.sample.length);
       },
     );
+
+    test('estimate weights overview and street tiles separately', () async {
+      int size(int id) => ZXY.fromTileId(id).z == 10 ? 100 : 2000;
+      server.bytesFor = (id) => List.filled(size(id), 0)
+        ..[0] = 0x1f
+        ..[1] = 0x8b;
+      final plan = await maps.plan([hyderabad, srisailam]);
+      expect(
+        plan.estimatedBytes,
+        plan.tileIds.map(size).reduce((a, b) => a + b),
+      );
+      expect(server.mostInFlight, lessThanOrEqualTo(maxParallelRequests));
+    });
 
     test(
       'a long trip drops street detail to stay within 3,000 tiles',

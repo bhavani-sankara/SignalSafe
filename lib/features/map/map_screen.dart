@@ -378,6 +378,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                           onStart: () => _start(context, session),
                           onCheck: () => _openAssistant(session),
                           onShare: () => _share(context, session),
+                          saved: session.isRouteSaved,
                           onSave: () => _save(context),
                           onOffline: () => _offline(context),
                         )
@@ -1080,13 +1081,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     }
     var already = false;
     ref.read(sessionProvider.notifier).update((s) {
-      already = s.trips.any(
-        (t) =>
-            t.kind == 'saved' &&
-            t.routeId == s.selectedRouteId &&
-            t.originId == s.originId &&
-            t.destinationId == s.destinationId,
-      );
+      already = s.isRouteSaved;
       if (already) return s;
       return s.copyWith(
         trips: [

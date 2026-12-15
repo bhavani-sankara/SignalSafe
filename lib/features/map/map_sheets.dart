@@ -706,6 +706,7 @@ class DirectionsFooter extends StatelessWidget {
     required this.onStart,
     required this.onCheck,
     required this.onShare,
+    required this.saved,
     required this.onSave,
     required this.onOffline,
   });
@@ -713,6 +714,7 @@ class DirectionsFooter extends StatelessWidget {
   final VoidCallback onStart;
   final VoidCallback onCheck;
   final VoidCallback onShare;
+  final bool saved;
   final VoidCallback onSave;
   final VoidCallback onOffline;
 
@@ -747,8 +749,10 @@ class DirectionsFooter extends StatelessWidget {
               onTap: onShare,
             ),
             ActionPill(
-              icon: PhosphorIconsRegular.bookmarkSimple,
-              label: 'Save',
+              icon: saved
+                  ? PhosphorIconsFill.bookmarkSimple
+                  : PhosphorIconsRegular.bookmarkSimple,
+              label: saved ? 'Saved' : 'Save',
               onTap: onSave,
             ),
             ActionPill(

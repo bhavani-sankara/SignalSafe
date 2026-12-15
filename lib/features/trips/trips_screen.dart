@@ -7,6 +7,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../backend/places_and_routes.dart';
 import '../map/search_screen.dart' show ensureRouteStart, routeFailureText;
 import '../map/offline_map_sheet.dart';
+import '../../maps/offline_maps.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
@@ -32,19 +33,26 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final maps =
-        ref.watch(savedTripMapsProvider).asData?.value ?? const <String>{};
-    bool downloaded(SavedTrip trip) => maps.contains(
-      tripMapId(trip.originId, trip.destinationId, trip.routeId),
-    );
+    final downloads = ref.watch(savedMapsProvider);
+    final maps = {
+      for (final item in downloads.asData?.value ?? const <SavedMap>[])
+        item.id: item,
+    };
+    String mapId(SavedTrip trip) =>
+        tripMapId(trip.originId, trip.destinationId, trip.routeId);
 
     return SessionGate(
       builder: (context, session) {
         final saved = session.trips
             .where((t) => t.kind == 'saved' || t.offlinePrepared)
             .toList();
+        // A download can outlive its trip or be made directly in Directions.
+        final linked = {for (final trip in saved) mapId(trip)};
+        final standalone = maps.values.where(
+          (item) => !linked.contains(item.id),
+        );
         final journeys = _offlineOnly
-            ? saved.where(downloaded).toList()
+            ? saved.where((trip) => maps.containsKey(mapId(trip))).toList()
             : saved;
         final pal = context.palette;
         final places = session.catalog.savedPlaces;
@@ -116,7 +124,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                       ),
                   const SizedBox(height: 10),
                   const SectionTitle('Saved trips', inset: 16),
-                  if (saved.isNotEmpty)
+                  if (saved.isNotEmpty || maps.isNotEmpty || _offlineOnly)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
                       child: Wrap(
@@ -137,14 +145,29 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                         ],
                       ),
                     ),
-                  if (journeys.isEmpty && saved.isNotEmpty)
+                  if (downloads.hasError)
+                    ListTile(
+                      title: const Text('Unable to read offline maps'),
+                      trailing: TextButton(
+                        onPressed: () => ref.invalidate(savedMapsProvider),
+                        child: const Text('Try again'),
+                      ),
+                    )
+                  else if (_offlineOnly && downloads.isLoading && maps.isEmpty)
+                    const LinearProgressIndicator(),
+                  if (journeys.isEmpty &&
+                      maps.isEmpty &&
+                      downloads.hasValue &&
+                      _offlineOnly)
                     const Padding(
                       padding: EdgeInsets.all(20),
                       child: Text(
-                        'Open a saved trip and tap Offline to download its map.',
+                        'Open Directions and tap Offline to download a map.',
                       ),
                     )
-                  else if (journeys.isEmpty)
+                  else if (journeys.isEmpty &&
+                      maps.isEmpty &&
+                      downloads.hasValue)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       child: _emptyJourneys(context, pal),
@@ -158,9 +181,32 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                           ref,
                           session,
                           trip,
-                          downloaded(trip),
+                          maps[mapId(trip)],
                         ),
                       ),
+                  for (final item in standalone)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Material(
+                        color: pal.surface,
+                        borderRadius: BorderRadius.circular(18),
+                        child: ListTile(
+                          leading: Icon(
+                            PhosphorIconsRegular.mapTrifold,
+                            color: pal.beacon,
+                          ),
+                          title: Text(item.name),
+                          subtitle: Text(
+                            'Offline map · ${formatBytes(item.sizeBytes)}',
+                          ),
+                          trailing: IconButton(
+                            tooltip: 'Delete map',
+                            icon: const Icon(PhosphorIconsRegular.trash),
+                            onPressed: () => _deleteMap(item),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (session.recents.isNotEmpty) ...[
                     const SectionTitle('Recent searches', inset: 16),
                     for (final query in session.recents.take(5))
@@ -411,7 +457,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     WidgetRef ref,
     Session session,
     SavedTrip trip,
-    bool downloaded,
+    SavedMap? download,
   ) {
     // Everything comes from the trip's own copy of its places and route,
     // never from the live map, which only knows the latest search.
@@ -457,7 +503,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                       ),
                     ),
                   ),
-                  _menu(context, ref, trip, pal),
+                  _menu(context, ref, trip, pal, download),
                 ],
               ),
               Wrap(
@@ -470,7 +516,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                       formatDuration(route.durationMin),
                       '${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km',
                     ]),
-                  if (downloaded)
+                  if (download != null)
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -481,7 +527,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          'Offline',
+                          'Offline · ${formatBytes(download.sizeBytes)}',
                           style: TextStyle(fontSize: 13, color: pal.muted),
                         ),
                       ],
@@ -604,11 +650,42 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
     );
   }
 
+  Future<void> _deleteMap(SavedMap item) async {
+    final remove = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Delete downloaded map?'),
+        content: Text(item.name),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (remove != true || !mounted) return;
+    try {
+      await ref.read(offlineMapsProvider)?.delete(item.id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Couldn’t delete this map.')),
+        );
+      }
+    }
+  }
+
   Widget _menu(
     BuildContext context,
     WidgetRef ref,
     SavedTrip trip,
     SignalPalette pal,
+    SavedMap? download,
   ) {
     return SizedBox(
       width: 36,
@@ -618,15 +695,24 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
         padding: EdgeInsets.zero,
         iconSize: 20,
         icon: Icon(PhosphorIconsBold.dotsThreeVertical, color: pal.muted),
-        onSelected: (v) => v == 'details'
-            ? _details(context, ref, trip)
-            : v == 'rename'
-            ? _rename(context, ref, trip)
-            : _remove(context, ref, trip),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'details', child: Text('Details')),
-          PopupMenuItem(value: 'rename', child: Text('Rename')),
-          PopupMenuItem(value: 'remove', child: Text('Remove')),
+        onSelected: (v) {
+          switch (v) {
+            case 'details':
+              _details(context, ref, trip);
+            case 'rename':
+              _rename(context, ref, trip);
+            case 'remove':
+              _remove(context, ref, trip);
+            case 'deleteMap':
+              if (download != null) _deleteMap(download);
+          }
+        },
+        itemBuilder: (_) => [
+          const PopupMenuItem(value: 'details', child: Text('Details')),
+          const PopupMenuItem(value: 'rename', child: Text('Rename')),
+          if (download != null)
+            const PopupMenuItem(value: 'deleteMap', child: Text('Delete map')),
+          const PopupMenuItem(value: 'remove', child: Text('Remove')),
         ],
       ),
     );

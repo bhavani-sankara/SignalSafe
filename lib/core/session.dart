@@ -80,6 +80,14 @@ class Session {
   /// them: a first-time user has no trip.
   final bool hasTrip;
 
+  bool get isRouteSaved => trips.any(
+    (t) =>
+        t.kind == 'saved' &&
+        t.routeId == selectedRouteId &&
+        t.originId == originId &&
+        t.destinationId == destinationId,
+  );
+
   LatLng get here => catalog.currentLocation;
   Place get origin => catalog.place(originId);
   Place get destination => catalog.place(destinationId);

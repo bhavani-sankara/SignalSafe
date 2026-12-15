@@ -13,6 +13,8 @@ import 'package:signalsafe/core/local_store.dart';
 import 'package:signalsafe/core/models.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/map/live_routes.dart';
+import 'package:signalsafe/features/map/map_sheets.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signalsafe/features/trips/trips_screen.dart';
 
 // A saved trip has to keep showing the route that was saved. The catalog
@@ -207,6 +209,50 @@ void main() {
     expect(thin.length, lessThanOrEqualTo(1001));
     expect(thin.first, line.first);
     expect(thin.last, line.last);
+  });
+
+  testWidgets('bookmark follows the saved route and its endpoints', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.runAsync(() => container.read(catalogProvider.future));
+    final trip = _trip();
+    final saved = container
+        .read(sessionProvider)!
+        .copyWith(
+          trips: [trip],
+          originId: trip.originId,
+          destinationId: trip.destinationId,
+          selectedRouteId: trip.routeId,
+        );
+    Future<void> show(Session s) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DirectionsFooter(
+            saved: s.isRouteSaved,
+            onStart: () {},
+            onCheck: () {},
+            onShare: () {},
+            onSave: () {},
+            onOffline: () {},
+          ),
+        ),
+      ),
+    );
+    await show(saved);
+    expect(find.byIcon(PhosphorIconsFill.bookmarkSimple), findsOneWidget);
+    expect(find.text('Saved'), findsOneWidget);
+    for (final other in [
+      saved.copyWith(selectedRouteId: 'alternate'),
+      saved.copyWith(originId: 'elsewhere'),
+      saved.copyWith(destinationId: 'elsewhere'),
+      saved.copyWith(trips: []),
+    ]) {
+      await show(other);
+      expect(find.byIcon(PhosphorIconsRegular.bookmarkSimple), findsOneWidget);
+      expect(find.text('Save'), findsOneWidget);
+    }
   });
 
   testWidgets('the card shows the saved route, not the latest search', (

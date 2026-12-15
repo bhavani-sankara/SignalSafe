@@ -300,22 +300,38 @@ class OfflineMaps {
     }
     if (ids == null) throw const MapTooBig();
 
-    // Fetch a few of the most detailed tiles, spread along the route, to
-    // estimate the size. They're the bulk of any trip map.
-    final deepest = ids.where((id) => ZXY.fromTileId(id).z == z).toList();
-    final pick = <int>{
-      for (var i = 0; i < 6 && deepest.isNotEmpty; i++)
-        deepest[(i * (deepest.length - 1) / 5).round()],
-    };
-    final sample = <int, List<int>>{};
-    var sampled = 0;
-    for (final id in pick) {
-      final bytes = await _fetch(src, id);
-      sampled += bytes?.length ?? 0;
-      if (bytes != null) sample[id] = bytes;
+    // Overview tiles can be much larger than street tiles. Estimate each
+    // zoom separately, spreading samples across its sorted spatial index.
+    final levels = <int, List<int>>{};
+    for (final id in ids) {
+      (levels[ZXY.fromTileId(id).z] ??= []).add(id);
     }
-    final average = pick.isEmpty ? 0 : sampled / pick.length;
-    final estimate = (average * ids.length).round();
+    final weights = <int, double>{};
+    for (final tiles in levels.values) {
+      // One per level plus up to 16 extra samples across a large route.
+      final count =
+          1 + (math.min(16, ids.length ~/ 10) * tiles.length ~/ ids.length);
+      for (var i = 0; i < count; i++) {
+        final id = tiles[((i + .5) * tiles.length / count).floor()];
+        weights[id] = tiles.length / count;
+      }
+    }
+    final sample = <int, List<int>>{};
+    final picks = weights.keys.toList();
+    for (var i = 0; i < picks.length; i += maxParallelRequests) {
+      await Future.wait(
+        picks.skip(i).take(maxParallelRequests).map((id) async {
+          final bytes = await _fetch(src, id);
+          if (bytes != null) sample[id] = bytes;
+        }),
+      );
+    }
+    final estimate = sample.entries
+        .fold<double>(
+          0,
+          (sum, tile) => sum + tile.value.length * weights[tile.key]!,
+        )
+        .round();
 
     final dLat = corridorKm / 111.32;
     final lats = route.map((p) => p.latitude);
@@ -351,7 +367,7 @@ class OfflineMaps {
     DateTime? now,
   }) async {
     if (plan.tileIds.length > maxTilesPerDownload) throw const MapTooBig();
-    final safeId = _safeId(id);
+    final safeId = mapFileId(id);
     final dir = await folder();
     final src = await _tileSource();
     final writer = await PmTilesWriter.create(
@@ -505,7 +521,7 @@ class OfflineMaps {
 
   /// The saved map file for [id], or null.
   Future<File?> fileFor(String id) async {
-    final f = File('${(await folder()).path}/${_safeId(id)}.pmtiles');
+    final f = File('${(await folder()).path}/${mapFileId(id)}.pmtiles');
     return await f.exists() ? f : null;
   }
 
@@ -523,7 +539,7 @@ class OfflineMaps {
   }
 }
 
-String _safeId(String id) {
+String mapFileId(String id) {
   final s = id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
   return s.isEmpty ? 'map' : s;
 }

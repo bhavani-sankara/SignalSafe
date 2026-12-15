@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:signalsafe/maps/offline_maps.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,11 +9,23 @@ import 'package:signalsafe/features/map/offline_map_sheet.dart';
 import 'package:signalsafe/features/trips/trips_screen.dart';
 import 'package:signalsafe/core/session.dart';
 
+SavedMap pack(String id) => SavedMap(
+  id: id,
+  name: 'Hyderabad to Srisailam',
+  file: File('unused'),
+  sizeBytes: 2048,
+  savedAt: null,
+  tileCount: 1,
+);
+
 void main() {
   setUp(() => rootBundle.evict('assets/mock/catalog.json'));
   testWidgets('an offline saved journey is listed only once', (tester) async {
     await tester.pumpWidget(
-      const ProviderScope(child: MaterialApp(home: TripsScreen())),
+      ProviderScope(
+        overrides: [savedMapsProvider.overrideWith((ref) async => [])],
+        child: const MaterialApp(home: TripsScreen()),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -27,7 +42,7 @@ void main() {
     expect(find.text('Offline'), findsNothing);
     await tester.tap(find.text('Offline maps'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Open a saved trip'), findsOneWidget);
+    expect(find.textContaining('Open Directions'), findsOneWidget);
     await tester.tap(find.text('All'));
     await tester.pumpAndSettle();
     expect(find.text('Hyderabad to Srisailam – Weekend Trip'), findsOneWidget);
@@ -43,8 +58,10 @@ void main() {
       addTearDown(tester.view.reset);
       final container = ProviderContainer(
         overrides: [
-          savedTripMapsProvider.overrideWith(
-            (ref) async => {tripMapId('gachibowli', 'srisailam', 'nh765')},
+          savedMapsProvider.overrideWith(
+            (ref) async => [
+              pack(tripMapId('gachibowli', 'srisailam', 'nh765')),
+            ],
           ),
         ],
       );
@@ -59,7 +76,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Offline maps'));
       await tester.pumpAndSettle();
-      expect(find.text('Offline'), findsOneWidget);
+      expect(find.textContaining('2 KB'), findsOneWidget);
+      expect(find.text('Hyderabad to Srisailam'), findsNothing);
       expect(find.text('Start'), findsOneWidget);
       expect(find.text('Details'), findsNothing);
       await tester.tap(find.byTooltip('Trip options'));
@@ -69,4 +87,40 @@ void main() {
       expect(find.text('Remove'), findsOneWidget);
     },
   );
+
+  testWidgets('device maps remain visible without any saved trips', (
+    tester,
+  ) async {
+    final container = ProviderContainer(
+      overrides: [
+        savedMapsProvider.overrideWith(
+          (ref) async => [pack('direct_download')],
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.runAsync(() => container.read(catalogProvider.future));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: TripsScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    container
+        .read(sessionProvider.notifier)
+        .update((s) => s.copyWith(trips: []));
+    await tester.pumpAndSettle();
+    expect(find.text('Hyderabad to Srisailam'), findsOneWidget);
+    expect(find.text('No saved trips yet'), findsNothing);
+    await tester.tap(find.text('Offline maps'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2 KB'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete map'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete downloaded map?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hyderabad to Srisailam'), findsOneWidget);
+  });
 }

@@ -9,7 +9,6 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
 import '../../backend/places_and_routes.dart';
-import '../../maps/offline_maps.dart';
 import '../../core/region.dart';
 import '../../core/local_store.dart';
 import '../../core/session.dart';
@@ -39,8 +38,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final online = ref.watch(backendEnabledProvider);
-    final maps = ref.watch(savedMapsProvider);
-    final supportsMaps = ref.watch(offlineMapsProvider) != null;
     final account = ref.watch(currentAccountProvider);
     return SessionGate(
       builder: (context, session) {
@@ -78,29 +75,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 color: context.palette.muted,
               ),
             ),
-            if (supportsMaps)
-              _Row(
-                icon: PhosphorIconsRegular.downloadSimple,
-                title: 'Offline maps',
-                subtitle: maps.when(
-                  data: (items) => items.isEmpty
-                      ? 'No maps on this device'
-                      : '${formatBytes(items.fold<int>(0, (total, m) => total + m.sizeBytes))} on this device',
-                  loading: () => 'Checking storage…',
-                  error: (_, _) => 'Unable to read downloads',
-                ),
-                trailing: Icon(
-                  PhosphorIconsRegular.caretRight,
-                  size: 16,
-                  color: context.palette.muted,
-                ),
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  showDragHandle: true,
-                  useSafeArea: true,
-                  builder: (_) => const _Downloads(),
-                ),
-              ),
           ],
           'Driving alerts': [
             _ToggleRow(
@@ -915,89 +889,6 @@ class _ChoiceRow extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _Downloads extends ConsumerWidget {
-  const _Downloads();
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final maps = ref.watch(savedMapsProvider);
-    return SafeArea(
-      top: false,
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-        children: [
-          ListTile(
-            title: Text(
-              'Offline maps',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            subtitle: const Text(
-              'Download a map from Directions to use it on this device.',
-            ),
-          ),
-          ...maps.when<List<Widget>>(
-            loading: () => [const LinearProgressIndicator()],
-            error: (_, _) => [
-              TextButton(
-                onPressed: () => ref.invalidate(savedMapsProvider),
-                child: const Text('Try again'),
-              ),
-            ],
-            data: (items) => [
-              if (items.isEmpty)
-                const ListTile(title: Text('No maps downloaded')),
-              for (final item in items)
-                ListTile(
-                  title: Text(item.name),
-                  subtitle: Text(formatBytes(item.sizeBytes)),
-                  leading: Icon(
-                    PhosphorIconsRegular.mapTrifold,
-                    color: context.palette.beacon,
-                  ),
-                  trailing: IconButton(
-                    tooltip: 'Delete map',
-                    icon: const Icon(PhosphorIconsRegular.trash),
-                    onPressed: () async {
-                      final remove = await showDialog<bool>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: const Text('Delete downloaded map?'),
-                          content: Text(item.name),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c, false),
-                              child: const Text('Cancel'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.pop(c, true),
-                              child: const Text('Delete'),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (remove != true || !context.mounted) return;
-                      try {
-                        await ref.read(offlineMapsProvider)?.delete(item.id);
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Couldn’t delete this map.'),
-                            ),
-                          );
-                        }
-                      }
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ],
       ),
     );
   }

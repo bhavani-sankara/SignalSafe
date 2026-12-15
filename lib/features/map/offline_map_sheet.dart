@@ -15,7 +15,7 @@ import '../../theme/app_theme.dart';
 
 /// Stable name for the saved map of one route between two places.
 String tripMapId(String originId, String destinationId, String routeId) =>
-    'trip_${originId}_${destinationId}_$routeId';
+    mapFileId('trip_${originId}_${destinationId}_$routeId');
 
 /// Opens the sheet. Returns true once a map for this route is on the phone.
 Future<bool> showOfflineMapSheet(
