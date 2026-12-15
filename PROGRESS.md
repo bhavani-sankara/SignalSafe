@@ -1,12 +1,12 @@
 # SignalSafe Progress
 
-**Last updated:** 2026-12-01 (covers everything merged up to PR #42, plus the open work)
+**Last updated:** 2026-12-15 (reviewed against the current `main` branch and merged PRs; deployment and device testing are tracked separately)
 
-SignalSafe helps drivers see where mobile signal drops along a route before they go, and keeps them safe when it does. It started as a Flutter demo on mock data. It is now a real app: there's a Supabase backend, real search and routes, phone-stored emergency contacts, an SOS that calls 112 and texts your location, offline map downloads, and a network picker that reads your SIM in any country.
+SignalSafe helps drivers see where mobile signal drops along a route before they go, and keeps them safe when it does. It started as a Flutter demo on mock data. It is now a real app: there's a Supabase backend, real search and routes, phone-stored emergency contacts, an SOS that calls 112 and texts your location, offline map downloads and rendering, GPS-based navigation with spoken directions, route/place sharing, and a network picker that reads your SIM in any country.
 
 The one big thing still on hold is **how signal is calculated**. Signal data still comes from the mock provider behind `lib/signal/signal_provider.dart`. A real candidate (towers + reports + phone readings) is built but switched off until the team picks an approach.
 
-All screenshots below are the latest version of each screen, taken from web builds in Chromium at phone size. Where an image shows "Before / After", the right-hand side is what's on `main` now.
+The screenshots below are historical progress snapshots from web builds in Chromium at phone size (mostly from the December 1 update). They illustrate the redesign but may not match current `main` pixel for pixel.
 
 ---
 
@@ -30,11 +30,22 @@ All screenshots below are the latest version of each screen, taken from web buil
 | Network picker from the SIM, all 242 countries | ✅ Merged (#34) |
 | Location permission sheet + routes from real GPS | ✅ Merged (#37) |
 | First-run cleanup (no demo Gachibowli/Srisailam) | ✅ Merged (#38) |
-| "My network" wording when network is unknown | 🟡 Open PR #40 |
-| openrouteservice moved to api.heigit.org | ✅ Merged (#41), functions need redeploying |
-| Rank networks by real tower counts (OpenCellID) | 🟡 Open PR #39, waiting on a tower count from Rehaan's laptop |
-| Draw maps with MapLibre (online + offline) | 🔨 In progress |
-| Where online map tiles come from | ❓ Decision pending (Rehaan) |
+| "My network" wording when network is unknown | ✅ Merged (#40) |
+| openrouteservice endpoint migration and automatic Supabase deployment | ✅ Merged (#41, #46, #49, #50, #73); live deployment not rechecked here |
+| Rank networks by real tower counts (OpenCellID) | ✅ Merged (#39) |
+| Network identification and roaming emergency numbers | ✅ Merged (#43) |
+| Draw maps with MapLibre (online + offline) | ✅ Merged (#47) |
+| Online and offline map tiles from OpenFreeMap | ✅ Merged (#51) |
+| Search/routing error handling, caching and quota protection | ✅ Merged (#45, #48, #59, #69, #70) |
+| UI polish, dark-mode fixes and bundled fonts | ✅ Merged (#52, #56, #68, #71) |
+| Offline sync, startup robustness, contacts and account email confirmation | ✅ Merged (#53, #54, #57, #60, #62) |
+| Crash reporting groundwork, release signing and Android toolchain | ✅ Merged (#55, #63, #64); crash reporting needs configuration |
+| Saved trip/place data and cleaner cards | ✅ Merged (#65) |
+| Supabase project migration and keepalive | ✅ Merged (#61, #72) |
+| Custom origin, route/place sharing, live GPS navigation and spoken directions | ✅ Implemented on main; device validation still needed |
+| Voice search, multi-stop routing, automatic rerouting | 🔴 Pending |
+| Route avoidance preferences (tolls/highways/ferries) | 🔴 Not implemented in route API |
+| Client push notification integration | 🟡 Backend groundwork only; Firebase setup pending |
 
 ---
 
@@ -82,7 +93,13 @@ Picking a place fetches up to 3 real road routes from openrouteservice, and the 
 
 <img src="docs/progress/09-routes-from-gps.jpg" width="200" alt="Route starting from your location"> <img src="docs/progress/10-real-routes.jpg" width="420" alt="Real road routes drawn on the map">
 
-> ⚠️ openrouteservice shut down its old URL on 2026-11-24. **PR #41** moved the functions to `api.heigit.org` (the existing API key works there). Live routes work again once `route`, `nearest-help` and `search` are redeployed.
+**PR #41** moved the functions to `api.heigit.org`. Automatic Supabase deployment after merges is implemented (#46, #49, #50, #73); live function health was not independently checked in this review. The route API supports car/bike and alternatives where allowed; long trips avoid unnecessary alternative-route requests (#48). Search/routing errors and caching have also been improved (#45, #69, #70).
+
+The origin can be changed in the directions UI. Route sharing opens the native share sheet with a directions link; place sharing works from the place sheet, with a copy fallback. Tapping map places and long-pressing to drop a pin are supported (#71). Voice search still shows an unavailable message, and intermediate stops and route-avoidance preferences are not supported by the current route API.
+
+### Active navigation
+
+Live navigation uses GPS position updates, route progress matching, real turn instructions and text-to-speech. When the GPS position is off route, directions pause; automatic route recalculation is not implemented. The navigation screen also includes a demo/simulation mode. Validate live GPS, spoken instructions and offline behavior on physical devices before release.
 
 ### Drive sheet
 
@@ -92,7 +109,7 @@ The title is the destination with "arrive around 3:45 PM". Carrier tabs are gone
 
 ### Signal Check
 
-The chat no longer greets an empty name or offers trip questions when there's no trip (#38). With PR #40, when we can't read the SIM and you haven't picked a network, it says "my network" instead of assuming Jio.
+The chat no longer greets an empty name or offers trip questions when there's no trip (#38). PR #40 is merged: when we can't read the SIM and you haven't picked a network, Signal Check says "my network" instead of assuming Jio.
 
 <img src="docs/progress/13-signal-check.jpg" width="420" alt="Signal Check chat before and after"> <img src="docs/progress/14-signal-check-unknown-network.jpg" width="200" alt="Signal Check with unknown network (PR #40)">
 
@@ -159,9 +176,9 @@ Setup steps are in `supabase/README.md`.
 
 ### Offline maps (#27, #30, #36)
 
-The whole world map is one PMTiles file (Protomaps' OpenStreetMap build, ~120 GB) on plain file storage. Before a trip the phone works out every tile within 5 km of the route, reads only the file's index to show the exact size ("38 MB download"), then fetches just those tiles and packs them into its own small file. "Save this route for offline" on the directions sheet walks through this with progress and cancel, and only marks the trip saved once the map is really on the phone. #36 fixed the web build (a 64-bit hash that JavaScript can't represent).
+MapLibre now draws the online and offline vector maps (#47), using OpenFreeMap's OpenStreetMap tiles (#51). The phone estimates and downloads the tiles within 5 km of a route into a local PMTiles file, subject to the 3,000-tile and 50 MB limits. The saved tiles are rendered when available; otherwise the app uses OpenFreeMap online. Fonts and map icons are bundled for offline use. The web build can display online maps but cannot save trip maps.
 
-What's missing: actually **drawing** the saved vector map. `flutter_map`'s vector plugin clashes with our dependencies, which is why the MapLibre switch is in progress (below). It also needs `MAP_TILES_URL` once the world file is hosted.
+No self-hosted world map is required with the current default. `MAP_TILES_URL` can override the TileJSON source if needed. See [docs/offline-maps.md](docs/offline-maps.md) for implementation details and download limits. Physical-device offline download/rendering tests remain to be confirmed.
 
 ### Signal coverage v1 (candidate, off by default) (#31, #32)
 
@@ -171,21 +188,36 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 
 ## In progress and waiting
 
-- **PR #40, "my network" wording:** ready for review.
-- **Redeploy functions after #41:** `npx supabase functions deploy route search nearest-help`, so live routes use `api.heigit.org`.
-- **PR #39, network ranking by OpenCellID:** built and tested with a fake export. The cloud can't reach opencellid.org, so the tower count has to run on Rehaan's laptop. Then the network order gets regenerated (e.g. the US comes out Verizon, T-Mobile, AT&T).
-- **MapLibre switch:** replacing `flutter_map` with `maplibre_gl` so one map source draws both online and downloaded maps (style, route lines, markers, camera). It's being built on a branch and tested with a small local map file.
-- **Map tile hosting (decision for Rehaan):** today the map loads from `tile.openstreetmap.org`, whose rules forbid heavy app use, so it can't ship. The recommended option is our own world map on Cloudflare R2 for online *and* offline (about $2–5/month to start, one ~15-minute setup). The alternatives are Protomaps' hosted API (non-commercial and bans navigation use), MapTiler ($30/month+, different look offline), or keeping OSM temporarily.
+### Signal-data-dependent work
+
+- Decide the final signal calculation/data source. The coverage v1 candidate remains off by default; the default provider is mock data.
+- Validate coverage accuracy, confidence, dead-zone predictions and network comparisons against real measurements before treating them as reliable.
+- Signal-based push alerts ultimately need reliable report/coverage inputs; the delivery infrastructure can be implemented independently.
+
+### Pending work independent of the signal dataset
+
+| Feature | Current state / remaining work |
+|---|---|
+| Voice search | Microphone button exists in [map_screen.dart](lib/features/map/map_screen.dart), but its handler shows "Voice search isn't available yet". Add speech recognition, permissions and search integration. |
+| Multi-stop routing | [Route function](supabase/functions/route/index.ts) accepts only origin and destination. Add waypoints and a stop editor. |
+| Automatic rerouting | [Navigation screen](lib/features/navigation/navigation_screen.dart) detects deviations and pauses directions. Fetch and apply a replacement route from the current GPS position when online. |
+| Route avoidance preferences | The route API does not pass avoidance options. Add supported options and UI for tolls, highways and ferries. |
+| Push notifications | [Client groundwork](lib/backend/push.dart) and server-side notification logic exist; Firebase configuration, token registration and device delivery remain pending. |
+| Live location sharing | Backend repository and RPC groundwork exist. End-to-end location updates, link lifecycle and viewer behavior need verification; ordinary route/place sharing is already implemented. |
+| Help tour | PR #66 (real recordings and guided help) was open at review time; PR #74 (handoff documentation) was also open. |
+
+### Deployment and release validation
+
+- Confirm the OSM help-point/landmark import is loaded into the current Supabase project; source code alone cannot verify the live dataset.
+- Confirm production search, routing and nearest-help functions are healthy after the endpoint and Supabase project migrations.
+- Test SIM identification, roaming emergency numbers, live GPS navigation, voice guidance, SOS and contact picking on real Android devices (and supported iOS flows where applicable).
+- Test offline trip downloads and rendering with connectivity disabled, including missing tiles and download limits.
+- Review dark-theme contrast, reduced motion and accessibility on physical devices; UI polish has already been merged.
+- Configure and verify Sentry crash reporting if required; the integration is present but needs configuration.
 
 ## Known gaps
 
-- Signal data is still the mock provider until the signal approach is decided.
-- Push notifications need a Firebase project.
-- Add stops and Share on the Drive sheet aren't wired up yet.
-- The OSM help-point import has to be run on a laptop and loaded into Supabase.
-- SIM reading has only been checked in tests and web builds, not on a real Android phone yet.
-- Dark theme contrast and reduced-motion handling haven't had a device-level review.
-- `README.md` still describes a generic Flutter starter.
+The signal provider still uses mock data by default. Voice search, multi-stop routing, automatic rerouting, route avoidance and client push delivery are not complete. Device and deployment checks above are unverified, not claims that the features are broken. Route/place sharing, custom starting location, MapLibre and offline map rendering are already implemented and should not be listed as pending.
 
 ## Earlier history (before 2026-11-27)
 
