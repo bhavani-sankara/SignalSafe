@@ -292,6 +292,7 @@ class PlacesAndRoutes {
     LatLng to, {
     bool bike = false,
     bool alternatives = true,
+    bool fresh = false,
   }) async {
     final data = await _ask(
       'route',
@@ -301,8 +302,11 @@ class PlacesAndRoutes {
         'mode': bike ? 'bike' : 'car',
         'alternatives': alternatives,
       },
-      key: _routeKey(from, to, bike, alternatives),
-      cache: routes,
+      // Rerouting uses an exact GPS origin instead of the rounded cache.
+      key: fresh
+          ? 'fresh|${from.latitude},${from.longitude}|${to.latitude},${to.longitude}|$bike|$alternatives'
+          : _routeKey(from, to, bike, alternatives),
+      cache: fresh ? null : routes,
       maxAge: routeMaxAge,
       // "No route" isn't kept: it may be a hiccup worth asking again.
       worthKeeping: (d) =>
