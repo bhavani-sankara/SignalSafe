@@ -13,7 +13,11 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/backend_config.dart';
+import '../../backend/places_and_routes.dart';
 import 'route_progress.dart';
+import 'reroute_gate.dart';
+import '../../signal/signal_provider.dart';
+import '../map/live_routes.dart' show LiveCatalog, journeysFromPlanned;
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
@@ -44,6 +48,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   int? _speed;
   RouteProgress? _match;
   String? _status;
+  final _rerouteGate = RerouteGate();
+  String? _rerouteFailure;
+  bool _offRoute = false;
+  String? _rerouteRouteId;
+  double? _fixAccuracy;
 
   @override
   void initState() {
@@ -57,6 +66,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_live) return;
     if (state == AppLifecycleState.resumed) {
       _listen();
     } else if (state == AppLifecycleState.paused ||
@@ -70,6 +80,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   void _unavailable(String reason) {
     if (!mounted) return;
+    _rerouteGate.reset();
+    _rerouteFailure = null;
+    _offRoute = false;
+    _fixAccuracy = null;
+    _spoken = null;
+    unawaited(_stopGuidance());
     setState(() {
       _match = null;
       _fix = null;
@@ -100,8 +116,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     if (!mounted || _positions == null) return;
     final session = ref.read(sessionProvider);
     if (session == null) return;
-    if (p.accuracy > 50 ||
-        DateTime.now().difference(p.timestamp).inSeconds > 20) {
+    final now = DateTime.now();
+    final age = now.difference(p.timestamp);
+    if (!p.accuracy.isFinite ||
+        p.accuracy < 0 ||
+        p.accuracy > 50 ||
+        age > const Duration(seconds: 20) ||
+        age < const Duration(seconds: -5)) {
       _unavailable('Waiting for accurate GPS');
       return;
     }
@@ -112,19 +133,143 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       const Duration(seconds: 20),
       () => _unavailable('Waiting for GPS'),
     );
+    final off = match == null || match.offsetMeters > 65;
+    if (_rerouteRouteId != session.route.id) {
+      _rerouteGate.reset();
+      _rerouteFailure = null;
+      _rerouteRouteId = session.route.id;
+    }
+    if (!off) {
+      _rerouteGate.reset();
+      _rerouteFailure = null;
+    } else if (!_offRoute) {
+      _spoken = null;
+      unawaited(_stopGuidance());
+    }
+    _offRoute = off;
+    _fixAccuracy = p.accuracy;
+    // Include GPS uncertainty before committing to a new route.
+    final confident = off &&
+        (match == null || match.offsetMeters > 65 + p.accuracy);
+    final token = confident
+        ? _rerouteGate.offRoute(p.timestamp, now)
+        : null;
+    if (off && !confident) _rerouteGate.reset();
     setState(() {
       _fix = point;
       _speed = p.speed.isFinite && p.speed >= 0
           ? (p.speed * 3.6).round()
           : null;
       _match = match;
-      _status = match == null || match.offsetMeters > 65
-          ? 'Off route · directions paused'
+      _status = off
+          ? (token != null || _rerouteGate.busy
+              ? 'Recalculating route…'
+              : _rerouteFailure ?? 'Off route · checking GPS')
           : session.route.maneuvers.isEmpty
           ? 'No turn instructions'
           : null;
     });
-    if (_status == null && session.voiceOn) _maybeSpeak();
+    if (token != null) {
+      unawaited(_reroute(session, point, token));
+    } else if (_status == null && session.voiceOn) {
+      unawaited(_maybeSpeak());
+    }
+  }
+
+  Future<void> _stopGuidance() async {
+    try {
+      await _tts.stop();
+    } catch (_) {}
+  }
+
+  bool _canApplyReroute(Session original, int token) {
+    if (!mounted || !_rerouteGate.accepts(token) ||
+        !_offRoute || _fix == null || _positions == null) {
+      return false;
+    }
+    final current = ref.read(sessionProvider);
+    return current != null &&
+        current.route.id == original.route.id &&
+        current.destinationId == original.destinationId &&
+        current.destination.point == original.destination.point &&
+        current.travelMode == original.travelMode;
+  }
+
+  Future<void> _reroute(Session original, LatLng from, int token) async {
+    try {
+      final api = ref.read(placesAndRoutesProvider);
+      if (api == null) throw StateError('Routing unavailable');
+      final planned = await api.route(
+        from,
+        original.destination.point,
+        bike: original.travelMode == 'bike',
+        alternatives: false,
+        fresh: true,
+      ).timeout(const Duration(seconds: 20));
+      if (!_canApplyReroute(original, token)) return;
+      final usable = planned.where((r) =>
+          r.points.length >= 2 &&
+          r.distanceKm.isFinite && r.distanceKm >= 0 &&
+          r.durationMin >= 0 &&
+          r.steps.any((step) => step.text.trim().isNotEmpty)).toList();
+      if (usable.isEmpty) throw StateError('No usable route');
+      final routes = journeysFromPlanned(
+        usable,
+        signal: ref.read(signalProvider),
+      );
+      final route = routes.first;
+      final latest = _fix!;
+      final progress = RouteProgress.locate(route.points, latest);
+      if (progress == null ||
+          progress.offsetMeters > 65 + (_fixAccuracy ?? 0)) {
+        throw StateError('Replacement route no longer matches GPS');
+      }
+      final originId = original.catalog.places
+          .where((place) => place.category == 'origin')
+          .firstOrNull?.id ?? 'gachibowli';
+      ref.read(sessionProvider.notifier).update((s) {
+        final origin = Place(
+          id: originId,
+          name: 'Your location',
+          category: 'origin',
+          point: from,
+          subtitle: '',
+        );
+        return s.copyWith(
+          catalog: s.catalog.atGps(latest).withLive(place: origin, routes: routes),
+          originId: originId,
+          selectedRouteId: route.id,
+          navProgress: progress.fraction,
+          navActive: true,
+          deviated: false,
+        );
+      });
+      _rerouteGate.reset();
+      _rerouteRouteId = route.id;
+      _rerouteFailure = null;
+      _spoken = null;
+      setState(() {
+        _match = progress;
+        _offRoute = false;
+        _status = null;
+      });
+      unawaited(_maybeSpeak());
+    } on Object catch (error) {
+      if (!_canApplyReroute(original, token)) return;
+      final failure = callFailure(error);
+      final message = error is StateError
+          ? 'Off route · no usable new route'
+          : failure == CallFailure.offline
+          ? 'Off route · no connection, will retry'
+          : 'Off route · reroute failed, will retry';
+      _rerouteFailure = message;
+      setState(() => _status = message);
+    } finally {
+      _rerouteGate.finish();
+      if (mounted && _offRoute && _status == 'Recalculating route…') {
+        setState(() => _status = _rerouteFailure ?? 'Off route · checking GPS');
+      }
+    }
   }
 
   Session _view(Session s) =>
@@ -177,7 +322,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _rerouteGate.reset();
     _positions?.cancel();
+    _positions = null;
     _expiry?.cancel();
     _timer?.cancel();
     if (_spoken != null) _tts.stop();
@@ -945,7 +1092,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        formatDuration(remainingMin),
+                        _offRoute ? '—' : formatDuration(remainingMin),
                         style: TextStyle(
                           color: gap == null
                               ? NavPalette.good
@@ -957,7 +1104,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${remainKm.toStringAsFixed(remainKm < 10 ? 1 : 0)} km · ${eta.format(context)}',
+                        _offRoute
+                            ? 'Waiting for new route'
+                            : '${remainKm.toStringAsFixed(remainKm < 10 ? 1 : 0)} km · ${eta.format(context)}',
                         style: const TextStyle(
                           color: NavPalette.muted,
                           fontSize: 13,
