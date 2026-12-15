@@ -410,23 +410,6 @@ TextStyle dataStyle(
   );
 }
 
-/// Night palette used by turn-by-turn navigation, whatever the app theme is.
-/// Deep navy instead of black so the map still reads as a map.
-abstract final class NavPalette {
-  static const night = Color(0xFF0B1626);
-  static const surface = Color(0xFF13233A);
-  static const raised = Color(0xFF1B2F4B);
-  static const text = Color(0xFFE8F0FA);
-  static const muted = Color(0xFF93A7C1);
-  static const route = Color(0xFF7DB0FF);
-  static const routeCasing = Color(0xFF123A80);
-  static const instruction = Color(0xFF1F5BD6);
-  static const instructionDeep = Color(0xFF16449F);
-  static const warning = Color(0xFFFFB547);
-  static const warningSurface = Color(0xFF3A2A10);
-  static const good = Color(0xFF5FD89A);
-}
-
 /// Soft, short shadow used for floating chrome over the map.
 List<BoxShadow> softShadow(BuildContext context, {double strength = 1}) {
   final dark = Theme.of(context).brightness == Brightness.dark;

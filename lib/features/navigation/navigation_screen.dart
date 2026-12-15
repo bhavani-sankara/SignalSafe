@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:go_router/go_router.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import 'package:geolocator/geolocator.dart';
@@ -15,6 +15,7 @@ import '../../backend/backend.dart' show backendEnabledProvider;
 import '../../backend/backend_config.dart';
 import '../../backend/places_and_routes.dart';
 import 'route_progress.dart';
+import 'drive_camera.dart';
 import 'reroute_gate.dart';
 import '../../signal/signal_provider.dart';
 import '../map/live_routes.dart' show LiveCatalog, journeysFromPlanned;
@@ -29,9 +30,7 @@ import '../../widgets/hud.dart';
 import '../../widgets/session_gate.dart';
 import '../map/route_details.dart' show routeSteps;
 
-/// Turn-by-turn driving in a night-navy theme. On entry the camera tilts
-/// into a 3D-style view and dives to your position. Coverage warnings sit
-/// right under the turn card, since that's the thing SignalSafe is for.
+/// Heading-up driving with a route overview and an optional north-up mode.
 class NavigationScreen extends ConsumerStatefulWidget {
   const NavigationScreen({super.key});
 
@@ -84,6 +83,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     _rerouteFailure = null;
     _offRoute = false;
     _fixAccuracy = null;
+    _heading.loseFix();
+    _target = null;
+    if (_following && _map.isReady) _map.stop();
     _spoken = null;
     unawaited(_stopGuidance());
     setState(() {
@@ -149,11 +151,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     _offRoute = off;
     _fixAccuracy = p.accuracy;
     // Include GPS uncertainty before committing to a new route.
-    final confident = off &&
-        (match == null || match.offsetMeters > 65 + p.accuracy);
-    final token = confident
-        ? _rerouteGate.offRoute(p.timestamp, now)
-        : null;
+    final confident =
+        off && (match == null || match.offsetMeters > 65 + p.accuracy);
+    final token = confident ? _rerouteGate.offRoute(p.timestamp, now) : null;
     if (off && !confident) _rerouteGate.reset();
     setState(() {
       _fix = point;
@@ -161,10 +161,22 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           ? (p.speed * 3.6).round()
           : null;
       _match = match;
+      _lastFix = point;
+      if (!off) _lastProgress = match.fraction;
+      _heading.update(
+        point: point,
+        speed: p.hasSpeed || p.speed > 0 ? p.speed : -1,
+        course: p.heading,
+        uncertainty: p.headingAccuracy,
+        accuracy: p.accuracy,
+        road: off
+            ? null
+            : roadBearing(session.route.points, match.pointFraction),
+      );
       _status = off
           ? (token != null || _rerouteGate.busy
-              ? 'Recalculating route…'
-              : _rerouteFailure ?? 'Off route · checking GPS')
+                ? 'Recalculating route…'
+                : _rerouteFailure ?? 'Off route · checking GPS')
           : session.route.maneuvers.isEmpty
           ? 'No turn instructions'
           : null;
@@ -183,8 +195,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   }
 
   bool _canApplyReroute(Session original, int token) {
-    if (!mounted || !_rerouteGate.accepts(token) ||
-        !_offRoute || _fix == null || _positions == null) {
+    if (!mounted ||
+        !_rerouteGate.accepts(token) ||
+        !_offRoute ||
+        _fix == null ||
+        _positions == null) {
       return false;
     }
     final current = ref.read(sessionProvider);
@@ -199,19 +214,26 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     try {
       final api = ref.read(placesAndRoutesProvider);
       if (api == null) throw StateError('Routing unavailable');
-      final planned = await api.route(
-        from,
-        original.destination.point,
-        bike: original.travelMode == 'bike',
-        alternatives: false,
-        fresh: true,
-      ).timeout(const Duration(seconds: 20));
+      final planned = await api
+          .route(
+            from,
+            original.destination.point,
+            bike: original.travelMode == 'bike',
+            alternatives: false,
+            fresh: true,
+          )
+          .timeout(const Duration(seconds: 20));
       if (!_canApplyReroute(original, token)) return;
-      final usable = planned.where((r) =>
-          r.points.length >= 2 &&
-          r.distanceKm.isFinite && r.distanceKm >= 0 &&
-          r.durationMin >= 0 &&
-          r.steps.any((step) => step.text.trim().isNotEmpty)).toList();
+      final usable = planned
+          .where(
+            (r) =>
+                r.points.length >= 2 &&
+                r.distanceKm.isFinite &&
+                r.distanceKm >= 0 &&
+                r.durationMin >= 0 &&
+                r.steps.any((step) => step.text.trim().isNotEmpty),
+          )
+          .toList();
       if (usable.isEmpty) throw StateError('No usable route');
       final routes = journeysFromPlanned(
         usable,
@@ -224,9 +246,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           progress.offsetMeters > 65 + (_fixAccuracy ?? 0)) {
         throw StateError('Replacement route no longer matches GPS');
       }
-      final originId = original.catalog.places
-          .where((place) => place.category == 'origin')
-          .firstOrNull?.id ?? 'gachibowli';
+      final originId =
+          original.catalog.places
+              .where((place) => place.category == 'origin')
+              .firstOrNull
+              ?.id ??
+          'gachibowli';
       ref.read(sessionProvider.notifier).update((s) {
         final origin = Place(
           id: originId,
@@ -236,7 +261,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           subtitle: '',
         );
         return s.copyWith(
-          catalog: s.catalog.atGps(latest).withLive(place: origin, routes: routes),
+          catalog: s.catalog
+              .atGps(latest)
+              .withLive(place: origin, routes: routes),
           originId: originId,
           selectedRouteId: route.id,
           navProgress: progress.fraction,
@@ -250,6 +277,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       _spoken = null;
       setState(() {
         _match = progress;
+        _lastProgress = progress.fraction;
+        _target = null;
+        _heading.degrees =
+            roadBearing(route.points, progress.pointFraction) ??
+            _heading.degrees;
         _offRoute = false;
         _status = null;
       });
@@ -273,7 +305,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   }
 
   Session _view(Session s) =>
-      !_live ? s : s.copyWith(navProgress: _match?.fraction ?? 0);
+      !_live ? s : s.copyWith(navProgress: _match?.fraction ?? _lastProgress);
   int _turnIndex(Session s) => s.route.maneuvers.isEmpty
       ? segmentIndex(s.route, s.navProgress)
       : upcomingTurn(s.route, s.navProgress).index;
@@ -282,17 +314,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   final _tts = FlutterTts();
   final _map = AppMapController();
 
-  /// True while the opening dive runs, so following doesn't cut it short.
-  bool _diving = false;
-
   String? _spoken;
   bool _playing = false;
   bool _expanded = false;
   bool _following = true;
-  bool _introDone = false;
-  double _cameraProgress = -1;
-
-  static const _driveZoom = 15.0;
 
   /// The driving view's 3D tilt, in degrees (MapLibre allows up to 60).
   static const _drivePitch = 52.0;
@@ -327,6 +352,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     _positions = null;
     _expiry?.cancel();
     _timer?.cancel();
+    _bearing.dispose();
     if (_spoken != null) _tts.stop();
     super.dispose();
   }
@@ -385,214 +411,259 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   // ── Camera ────────────────────────────────────────────────────────────────
 
-  /// Keeps your position in the lower third while driving, so you see more
-  /// of the road ahead.
-  EdgeInsets _drivePadding() =>
-      EdgeInsets.only(top: MediaQuery.sizeOf(context).height * 0.36);
+  // Measure the road visible between guidance and the arrival panel.
+  final _roadWindow = GlobalKey();
+  final _mapFrame = GlobalKey();
+  final _heading = DriveHeading();
+  final _bearing = ValueNotifier<double>(0);
+  bool _northUp = false;
+  bool _cameraQueued = false;
+  bool _moving = false;
+  bool _pending = false;
+  double _zoomBias = 0;
+  double? _gestureZoom;
+  double? _lastZoom;
+  LatLng? _lastFix;
+  double _lastProgress = 0;
+  ({
+    LatLng point,
+    double bearing,
+    double zoom,
+    EdgeInsets padding,
+    double pitch,
+  })?
+  _target;
 
-  /// Which way the road ahead points, so the map turns with you.
-  double _heading(Session session) {
-    final pts = session.route.points;
-    final progress = _match?.pointFraction ?? session.navProgress;
-    final a = pointAlong(pts, progress);
-    final b = pointAlong(
-      pts,
-      (progress + 1 / math.max(1, pts.length - 1)).clamp(0.0, 1.0),
+  double _direction(Session s) =>
+      (_live ? _heading.degrees : null) ??
+      roadBearing(s.route.points, _match?.pointFraction ?? s.navProgress) ??
+      _target?.bearing ??
+      0;
+
+  EdgeInsets _drivePadding({bool overview = false}) {
+    final area = _roadWindow.currentContext?.findRenderObject() as RenderBox?;
+    final frame = _mapFrame.currentContext?.findRenderObject() as RenderBox?;
+    if (area == null || frame == null || !area.hasSize || !frame.hasSize) {
+      return EdgeInsets.zero;
+    }
+    final top = area.localToGlobal(Offset.zero, ancestor: frame).dy;
+    final bottom = math.max(0.0, frame.size.height - top - area.size.height);
+    if (overview) return EdgeInsets.fromLTRB(32, top + 8, 32, bottom + 8);
+    // MapLibre centres the target inside the padded rectangle.
+    return EdgeInsets.only(
+      top: top + area.size.height * (_northUp ? 0 : .34),
+      bottom: bottom,
     );
-    if (a == b) return _map.bearing;
-    final lat1 = a.latitudeInRad, lat2 = b.latitudeInRad;
-    final dLng = b.longitudeInRad - a.longitudeInRad;
-    final y = math.sin(dLng) * math.cos(lat2);
-    final x =
-        math.cos(lat1) * math.sin(lat2) -
-        math.sin(lat1) * math.cos(lat2) * math.cos(dLng);
-    return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
   }
 
-  /// Cinematic entry: start on the whole route, then tilt and dive to you.
-  void _intro(Session session, LatLng here) {
-    if (_introDone) return;
-    _introDone = true;
-    final reduced = Motion.reduced(context);
-    _map.fitPoints(
-      session.route.points,
-      padding: const EdgeInsets.all(60),
-      duration: Duration.zero,
-    );
-    if (reduced) {
-      _map.moveTo(
-        here,
-        _driveZoom,
-        duration: Duration.zero,
-        pitch: _drivePitch,
-        bearing: _heading(session),
-        padding: _drivePadding(),
-      );
+  void _scheduleFollow() {
+    if (_cameraQueued || !_following) return;
+    _cameraQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _cameraQueued = false;
+      if (mounted) unawaited(_follow());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  double _autoZoom(Session s) {
+    final ahead = s.route.maneuvers.isEmpty || _offRoute
+        ? null
+        : upcomingTurn(s.route, s.navProgress).km;
+    return driveZoom(_live ? _speed : (_playing ? 55 : null), ahead);
+  }
+
+  Future<void> _follow() async {
+    if (!_following || !_map.isReady || (_live && _fix == null)) return;
+    if (_moving) {
+      _pending = true;
       return;
     }
-    _diving = true;
-    Future.delayed(const Duration(milliseconds: 260), () async {
-      if (!mounted) return;
-      await _map.moveTo(
-        here,
-        _driveZoom,
-        duration: Motion.cinematic,
-        curve: Motion.travel,
-        pitch: _drivePitch,
-        bearing: _heading(session),
-        padding: _drivePadding(),
-      );
-      _diving = false;
-    });
-  }
-
-  void _follow(Session session, LatLng here, double progress) {
-    if (!_following || !_introDone) return;
-    if (!_live && (_cameraProgress - progress).abs() < 0.012) return;
-    _cameraProgress = progress;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _diving) return;
-      _map.moveTo(
-        here,
-        _map.zoom ?? _driveZoom,
-        duration: Motion.of(context, const Duration(milliseconds: 650)),
-        curve: Curves.easeInOut,
-        bearing: _heading(session),
-        pitch: _drivePitch,
-        padding: _drivePadding(),
-      );
-    });
-  }
-
-  void _recenter(Session session, LatLng here) {
-    setState(() => _following = true);
-    _map.moveTo(
-      here,
-      _driveZoom,
-      duration: Motion.of(context, Motion.recenter),
-      pitch: _drivePitch,
-      bearing: _heading(session),
+    final state = ref.read(sessionProvider);
+    if (state == null) return;
+    final s = _view(state);
+    final point = _fix ?? pointAlong(s.route.points, s.navProgress);
+    final requested = (_autoZoom(s) + _zoomBias).clamp(13.0, 19.0).toDouble();
+    final zoom = _lastZoom != null && (requested - _lastZoom!).abs() < .18
+        ? _lastZoom!
+        : requested;
+    final next = (
+      point: point,
+      bearing: _northUp ? 0.0 : _direction(s),
+      zoom: zoom,
       padding: _drivePadding(),
+      pitch: _northUp ? 0.0 : _drivePitch,
     );
+    if (_target == next) return;
+    final initial = _target == null;
+    _target = next;
+    _lastZoom = zoom;
+    _moving = true;
+    try {
+      await _map.moveTo(
+        point,
+        zoom,
+        bearing: next.bearing,
+        pitch: next.pitch,
+        padding: next.padding,
+        duration: Motion.of(
+          context,
+          initial ? Motion.recenter : const Duration(milliseconds: 450),
+        ),
+        curve: Curves.easeOut,
+      );
+    } finally {
+      _moving = false;
+      if (mounted && _pending) {
+        _pending = false;
+        _scheduleFollow();
+      }
+    }
+  }
+
+  void _recenter() {
+    _gestureZoom = null;
+    _target = null;
+    _zoomBias = 0;
+    _lastZoom = null;
+    setState(() => _following = true);
+    _scheduleFollow();
   }
 
   void _overview(Session session) {
+    _gestureZoom = null;
     setState(() => _following = false);
     _map.fitPoints(
       session.route.points,
-      padding: const EdgeInsets.fromLTRB(48, 220, 48, 200),
+      padding: _drivePadding(overview: true),
       duration: Motion.of(context, Motion.recenter),
     );
   }
 
-  // ── Build ─────────────────────────────────────────────────────────────────
+  void _zoomIn() {
+    if (_following) {
+      _zoomBias = math.min(4, _zoomBias + 1);
+      _scheduleFollow();
+    } else if (_map.center != null) {
+      _map.moveTo(
+        _map.center!,
+        ((_map.zoom ?? 15) + 1).clamp(2, 19).toDouble(),
+        duration: Motion.of(context, Motion.standard),
+        pitch: _map.pitch,
+        bearing: _map.bearing,
+      );
+    }
+  }
+
+  void _gestureEnded() {
+    final before = _gestureZoom;
+    _gestureZoom = null;
+    final after = _map.zoom;
+    if (before == null || after == null || (after - before).abs() < .05) return;
+    // A pinch changes the zoom preference. A pan stays in free exploration.
+    _zoomBias = (_zoomBias + after - before).clamp(-4.0, 4.0).toDouble();
+    _target = null;
+    setState(() => _following = true);
+    _scheduleFollow();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Theme(
-      data: AppTheme.of(Brightness.dark),
-      child: SessionGate(
-        builder: (context, state) {
-          final session = _view(state);
-          final here =
-              _fix ?? pointAlong(session.route.points, session.navProgress);
-          final level = session.currentSegmentLevel();
-          final gap = _status != null
-              ? null
-              : nextGap(
-                  session.route,
-                  session.operatorFilter,
-                  session.navProgress,
-                );
-          final recovery = _live
-              ? null
-              : nextRecovery(
-                  session.catalog.places,
-                  here,
-                  session.destination.point,
-                );
-          final remainingMin =
-              (session.route.durationMin * (1 - session.navProgress)).round();
-          final remainKm = session.route.distanceKm * (1 - session.navProgress);
-          final eta = TimeOfDay.fromDateTime(
-            DateTime.now().add(Duration(minutes: remainingMin)),
-          );
-          final turns = _turnsFor(session);
-          final turnIndex = _turnIndex(session).clamp(0, turns.length - 1);
-          final nextTurn = turnIndex + 1 < turns.length
-              ? turns[turnIndex + 1].$1
-              : '';
-          final ahead = upcomingTurn(session.route, session.navProgress).km;
-          final distanceLabel = ahead < 1
-              ? '${(ahead * 1000).round()} m'
-              : '${ahead.toStringAsFixed(1)} km';
-          final speed = _live
-              ? _speed
-              : _playing
-              ? (session.simulateLoss
-                    ? 0
-                    : 42 + (session.navProgress * 28).round())
-              : null;
-          final kmToGap = gap == null ? null : _kmToGap(session, gap);
-          _follow(session, here, session.navProgress);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return SessionGate(
+      builder: (context, state) {
+        final session = _view(state);
+        final here =
+            _fix ??
+            _lastFix ??
+            pointAlong(session.route.points, session.navProgress);
+        final level = session.currentSegmentLevel();
+        final gap = _status != null
+            ? null
+            : nextGap(
+                session.route,
+                session.operatorFilter,
+                session.navProgress,
+              );
+        final recovery = _live
+            ? null
+            : nextRecovery(
+                session.catalog.places,
+                here,
+                session.destination.point,
+              );
+        final remainingMin =
+            (session.route.durationMin * (1 - session.navProgress)).round();
+        final remainKm = session.route.distanceKm * (1 - session.navProgress);
+        final eta = TimeOfDay.fromDateTime(
+          DateTime.now().add(Duration(minutes: remainingMin)),
+        );
+        final turns = _turnsFor(session);
+        final turnIndex = _turnIndex(session).clamp(0, turns.length - 1);
+        final nextTurn = turnIndex + 1 < turns.length
+            ? turns[turnIndex + 1].$1
+            : '';
+        final ahead = upcomingTurn(session.route, session.navProgress).km;
+        final distanceLabel = ahead < 1
+            ? '${(ahead * 1000).round()} m'
+            : '${ahead.toStringAsFixed(1)} km';
+        final speed = _live
+            ? _speed
+            : _playing
+            ? (session.simulateLoss
+                  ? 0
+                  : 42 + (session.navProgress * 28).round())
+            : null;
+        final kmToGap = gap == null ? null : _kmToGap(session, gap);
+        _scheduleFollow();
 
-          return AnnotatedRegion<SystemUiOverlayStyle>(
-            value: const SystemUiOverlayStyle(
-              statusBarColor: Colors.transparent,
-              statusBarIconBrightness: Brightness.light,
-              systemNavigationBarColor: NavPalette.surface,
-              systemNavigationBarIconBrightness: Brightness.light,
-            ),
-            child: Scaffold(
-              backgroundColor: NavPalette.night,
-              body: Stack(
-                children: [
-                  Positioned.fill(child: _navMap(session, here)),
-                  // Soft fade so the horizon melts into the night sky.
-                  const Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    height: 200,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [NavPalette.night, Color(0x000B1626)],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  SafeArea(
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 760),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final compact = constraints.maxHeight < 840;
-                            final veryCompact = constraints.maxHeight < 600;
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _instructionCard(
-                                  session,
-                                  _status ?? turns[turnIndex].$1,
-                                  _status == null
-                                      ? turns[turnIndex].$2
-                                      : PhosphorIconsRegular.gps,
-                                  _status == null ? nextTurn : '',
-                                  nextIcon: turnIndex + 1 < turns.length
-                                      ? turns[turnIndex + 1].$2
-                                      : PhosphorIconsFill.mapPin,
-                                  caption: _status == null && ahead > 0
-                                      ? 'In $distanceLabel'
-                                      : session.route.name,
-                                  compact: compact,
-                                ),
-                                SizedBox(height: veryCompact ? 6 : 10),
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+            systemNavigationBarColor: context.palette.surface,
+            systemNavigationBarIconBrightness: dark
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+          child: Scaffold(
+            backgroundColor: context.palette.ink,
+            body: Stack(
+              key: _mapFrame,
+              children: [
+                Positioned.fill(child: _navMap(session, here)),
+                SafeArea(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final compact = constraints.maxHeight < 840;
+                          final veryCompact = constraints.maxHeight < 600;
+                          final landscape = constraints.maxHeight < 480;
+                          final hideExtras =
+                              landscape || (_expanded && compact);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _instructionCard(
+                                session,
+                                _status ?? turns[turnIndex].$1,
+                                _status == null
+                                    ? turns[turnIndex].$2
+                                    : PhosphorIconsRegular.gps,
+                                _status == null && !hideExtras ? nextTurn : '',
+                                nextIcon: turnIndex + 1 < turns.length
+                                    ? turns[turnIndex + 1].$2
+                                    : PhosphorIconsFill.mapPin,
+                                caption: _status == null && ahead > 0
+                                    ? 'In $distanceLabel'
+                                    : session.route.name,
+                                compact: compact,
+                              ),
+                              SizedBox(height: veryCompact ? 6 : 10),
+                              if (!hideExtras &&
+                                  (!_live || (_fix != null && !_offRoute)))
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
@@ -602,52 +673,65 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                     child: _signalStatus(session, level),
                                   ),
                                 ),
-                                if (gap != null && !veryCompact)
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      12,
-                                      8,
-                                      12,
-                                      0,
-                                    ),
-                                    child: _coverageWarning(
-                                      session,
-                                      gap,
-                                      kmToGap!,
-                                      recovery,
-                                      here,
-                                      level,
-                                      compact: compact,
-                                    ),
+                              if (gap != null && !veryCompact && !hideExtras)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    8,
+                                    12,
+                                    0,
                                   ),
-                                Expanded(
-                                  child: _mapActions(session, here, speed),
+                                  child: _coverageWarning(
+                                    session,
+                                    gap,
+                                    kmToGap!,
+                                    recovery,
+                                    here,
+                                    level,
+                                    compact: compact,
+                                  ),
                                 ),
-                                _bottomBar(
-                                  session,
-                                  level,
-                                  gap,
-                                  recovery,
-                                  here,
-                                  remainKm,
-                                  remainingMin,
-                                  eta,
-                                  compact: compact,
-                                  veryCompact: veryCompact,
-                                ),
-                              ],
-                            );
-                          },
-                        ),
+                              Expanded(
+                                child:
+                                    NotificationListener<
+                                      SizeChangedLayoutNotification
+                                    >(
+                                      onNotification: (_) {
+                                        _scheduleFollow();
+                                        return false;
+                                      },
+                                      child: SizeChangedLayoutNotifier(
+                                        child: SizedBox(
+                                          key: _roadWindow,
+                                          child: _mapActions(session, speed),
+                                        ),
+                                      ),
+                                    ),
+                              ),
+                              _bottomBar(
+                                session,
+                                level,
+                                gap,
+                                recovery,
+                                here,
+                                remainKm,
+                                remainingMin,
+                                eta,
+                                compact: compact,
+                                veryCompact: veryCompact,
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -680,15 +764,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         children: [
           Container(
             decoration: BoxDecoration(
-              color: NavPalette.instruction,
+              color: const Color(0xFF086652),
               borderRadius: BorderRadius.circular(24),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x66000000),
-                  blurRadius: 16,
-                  offset: Offset(0, 6),
-                ),
-              ],
+              boxShadow: softShadow(context),
             ),
             padding: EdgeInsets.fromLTRB(16, compact ? 12 : 16, 18, 14),
             child: Row(
@@ -730,10 +808,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                           caption,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Color(0xCCFFFFFF),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize:
+                                _status == null && caption.startsWith('In ')
+                                ? 22
+                                : 14,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -743,7 +824,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: compact ? 21 : 24,
+                            fontSize: compact ? 18 : 21,
                             height: 1.15,
                             fontWeight: FontWeight.w600,
                           ),
@@ -759,8 +840,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             Container(
               margin: const EdgeInsets.only(left: 14),
               padding: const EdgeInsets.fromLTRB(12, 7, 14, 8),
-              decoration: const BoxDecoration(
-                color: NavPalette.instructionDeep,
+              decoration: BoxDecoration(
+                color: const Color(0xFF054D41),
                 borderRadius: BorderRadius.vertical(
                   bottom: Radius.circular(16),
                 ),
@@ -768,7 +849,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
+                  Text(
                     'Then',
                     style: TextStyle(
                       color: Color(0xDDFFFFFF),
@@ -784,7 +865,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       nextTurn,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         color: Colors.white,
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -805,7 +886,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 7, 14, 7),
       decoration: BoxDecoration(
-        color: NavPalette.surface.withValues(alpha: 0.94),
+        color: context.palette.surface.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Row(
@@ -818,8 +899,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               '${operatorLabel(session.operatorFilter)}: ${levelWord(level)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: NavPalette.text,
+              style: TextStyle(
+                color: context.palette.text,
                 fontWeight: FontWeight.w600,
                 fontSize: 13,
               ),
@@ -848,9 +929,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         : '${noSignal ? 'No signal' : 'Weak signal'} in ${kmToGap.toStringAsFixed(kmToGap < 10 ? 1 : 0)} km';
     return Container(
       decoration: BoxDecoration(
-        color: NavPalette.warningSurface.withValues(alpha: 0.96),
+        color: context.palette.warningContainer.withValues(alpha: 0.96),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: NavPalette.warning.withValues(alpha: 0.35)),
+        border: Border.all(
+          color: context.palette.moderate.withValues(alpha: 0.35),
+        ),
       ),
       padding: EdgeInsets.all(compact ? 12 : 14),
       child: Column(
@@ -863,13 +946,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: NavPalette.warning.withValues(alpha: 0.18),
+                  color: context.palette.moderate.withValues(alpha: 0.18),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
+                child: Icon(
                   PhosphorIconsBold.wifiSlash,
                   size: 19,
-                  color: NavPalette.warning,
+                  color: context.palette.moderate,
                 ),
               ),
               const SizedBox(width: 12),
@@ -879,8 +962,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                   children: [
                     Text(
                       headline,
-                      style: const TextStyle(
-                        color: NavPalette.warning,
+                      style: TextStyle(
+                        color: context.palette.onWarningContainer,
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
                       ),
@@ -889,8 +972,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       gap.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: NavPalette.text,
+                      style: TextStyle(
+                        color: context.palette.text,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -898,8 +981,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       '${gap.km.toStringAsFixed(0)} km · about ${formatDuration(gap.min)} ${noSignal ? 'without signal' : 'with weak signal'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: NavPalette.muted,
+                      style: TextStyle(
+                        color: context.palette.muted,
                         fontSize: 12,
                       ),
                     ),
@@ -913,10 +996,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             Row(
               children: [
                 const SizedBox(width: 50),
-                const Icon(
+                Icon(
                   PhosphorIconsBold.wifiHigh,
                   size: 15,
-                  color: NavPalette.good,
+                  color: context.palette.good,
                 ),
                 const SizedBox(width: 6),
                 Expanded(
@@ -926,8 +1009,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                         : 'Signal back at ${recovery.name} · ${(distance(here, recovery.point) / 1000).toStringAsFixed(1)} km',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: NavPalette.good,
+                    style: TextStyle(
+                      color: context.palette.good,
                       fontWeight: FontWeight.w600,
                       fontSize: 12,
                     ),
@@ -938,9 +1021,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           ],
           if (session.simulateLoss || level == 'none') ...[
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'No signal here. Emergency calls to 112 may still get through on another network.',
-              style: TextStyle(color: Color(0xFFFF8A80), fontSize: 12),
+              style: TextStyle(color: context.palette.sos, fontSize: 12),
             ),
           ],
         ],
@@ -950,85 +1033,92 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   // ── Map buttons ───────────────────────────────────────────────────────────
 
-  Widget _mapActions(Session session, LatLng here, int? speed) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedSwitcher(
-                duration: Motion.of(context, Motion.standard),
-                transitionBuilder: (c, a) => FadeTransition(
-                  opacity: a,
-                  child: SizeTransition(
-                    sizeFactor: a,
-                    axisAlignment: 1,
-                    child: c,
-                  ),
-                ),
-                child: _following
-                    ? const SizedBox.shrink()
-                    : Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: _RecenterPill(
-                          onTap: () => _recenter(session, here),
-                        ),
+  Widget _mapActions(Session session, int? speed) {
+    final buttons = [
+      _MapButton(
+        tooltip: _northUp ? 'Follow driving direction' : 'Keep north up',
+        onTap: () {
+          _northUp = !_northUp;
+          _recenter();
+        },
+        child: ValueListenableBuilder<double>(
+          valueListenable: _bearing,
+          builder: (_, angle, child) =>
+              Transform.rotate(angle: -angle * math.pi / 180, child: child),
+          child: const CustomPaint(painter: _CompassNeedle()),
+        ),
+      ),
+      _MapButton(
+        icon: session.voiceOn
+            ? PhosphorIconsFill.speakerHigh
+            : PhosphorIconsRegular.speakerSlash,
+        tooltip: session.voiceOn ? 'Mute voice' : 'Turn on voice',
+        onTap: () async {
+          ref
+              .read(sessionProvider.notifier)
+              .update((s) => s.copyWith(voiceOn: !s.voiceOn));
+          if (!session.voiceOn) await _maybeSpeak();
+        },
+      ),
+      _MapButton(
+        icon: PhosphorIconsRegular.path,
+        tooltip: 'Show full route',
+        onTap: () => _overview(session),
+      ),
+      _MapButton(
+        icon: PhosphorIconsRegular.plus,
+        tooltip: 'Zoom in',
+        onTap: _zoomIn,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, size) {
+        final short = size.maxHeight < 236;
+        return Stack(
+          children: [
+            Positioned(
+              right: 12,
+              top: 6,
+              bottom: 6,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: short
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final button in buttons)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: button,
+                            ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final button in buttons)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: button,
+                            ),
+                        ],
                       ),
               ),
-              if (speed != null) _SpeedBubble(speed: speed),
-            ],
-          ),
-          const Spacer(),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _NightFab(
-                icon: PhosphorIconsRegular.path,
-                tooltip: 'Show full route',
-                onTap: () => _overview(session),
-              ),
-              const SizedBox(height: 10),
-              _NightFab(
-                icon: session.voiceOn
-                    ? PhosphorIconsFill.speakerHigh
-                    : PhosphorIconsRegular.speakerSlash,
-                tooltip: session.voiceOn ? 'Mute voice' : 'Turn on voice',
-                onTap: () async {
-                  ref
-                      .read(sessionProvider.notifier)
-                      .update((s) => s.copyWith(voiceOn: !s.voiceOn));
-                  if (!session.voiceOn) await _maybeSpeak();
-                },
-              ),
-              const SizedBox(height: 10),
-              _NightFab(
-                icon: PhosphorIconsRegular.plus,
-                tooltip: 'Zoom in',
-                onTap: () {
-                  setState(() => _following = false);
-                  final center = _map.center;
-                  if (center == null) return;
-                  _map.moveTo(
-                    center,
-                    ((_map.zoom ?? _driveZoom) + 1).clamp(2, 18).toDouble(),
-                    duration: Motion.of(context, Motion.standard),
-                    pitch: _map.pitch,
-                    bearing: _map.bearing,
-                  );
-                },
-              ),
-            ],
-          ),
-        ],
-      ),
+            ),
+            Positioned(
+              left: 12,
+              bottom: 8,
+              child: !_following
+                  ? _RecenterPill(onTap: _recenter)
+                  : speed != null && size.maxHeight > 76
+                  ? _SpeedBubble(speed: speed)
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        );
+      },
     );
   }
-
-  // ── Bottom bar ────────────────────────────────────────────────────────────
 
   Widget _bottomBar(
     Session session,
@@ -1043,13 +1133,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     required bool veryCompact,
   }) {
     return Container(
-      decoration: const BoxDecoration(
-        color: NavPalette.surface,
+      decoration: BoxDecoration(
+        color: context.palette.surface,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         boxShadow: [
           BoxShadow(
-            color: Color(0x55000000),
-            blurRadius: 20,
+            color: Color(0x26000000),
+            blurRadius: 12,
             offset: Offset(0, -4),
           ),
         ],
@@ -1062,7 +1152,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             width: 32,
             height: 4,
             decoration: BoxDecoration(
-              color: NavPalette.raised,
+              color: context.palette.outline,
               borderRadius: BorderRadius.circular(4),
             ),
           ),
@@ -1073,8 +1163,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 IconButton(
                   tooltip: 'End navigation',
                   style: IconButton.styleFrom(
-                    backgroundColor: NavPalette.raised,
-                    foregroundColor: NavPalette.text,
+                    backgroundColor: context.palette.elevated,
+                    foregroundColor: context.palette.text,
                   ),
                   onPressed: () {
                     _play(false);
@@ -1092,11 +1182,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        _offRoute ? '—' : formatDuration(remainingMin),
+                        (_offRoute || (_live && _fix == null))
+                            ? '—'
+                            : formatDuration(remainingMin),
                         style: TextStyle(
                           color: gap == null
-                              ? NavPalette.good
-                              : NavPalette.warning,
+                              ? context.palette.good
+                              : context.palette.moderate,
                           fontSize: veryCompact ? 22 : 26,
                           fontWeight: FontWeight.w700,
                           height: 1.05,
@@ -1104,11 +1196,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        _offRoute
+                        _live && _fix == null
+                            ? 'Waiting for GPS'
+                            : _offRoute
                             ? 'Waiting for new route'
                             : '${remainKm.toStringAsFixed(remainKm < 10 ? 1 : 0)} km · ${eta.format(context)}',
-                        style: const TextStyle(
-                          color: NavPalette.muted,
+                        style: TextStyle(
+                          color: context.palette.muted,
                           fontSize: 13,
                         ),
                       ),
@@ -1121,8 +1215,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       ? 'Collapse route details'
                       : 'Expand route details',
                   style: IconButton.styleFrom(
-                    backgroundColor: NavPalette.raised,
-                    foregroundColor: NavPalette.text,
+                    backgroundColor: context.palette.elevated,
+                    foregroundColor: context.palette.text,
                   ),
                   onPressed: () => setState(() => _expanded = !_expanded),
                   icon: AnimatedRotation(
@@ -1141,7 +1235,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             child: _expanded
                 ? ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxHeight: veryCompact
+                      maxHeight: MediaQuery.sizeOf(context).height < 480
+                          ? 64
+                          : veryCompact
                           ? 92
                           : compact
                           ? 160
@@ -1165,8 +1261,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 Expanded(
                   child: FilledButton.icon(
                     style: FilledButton.styleFrom(
-                      backgroundColor: NavPalette.route,
-                      foregroundColor: NavPalette.night,
+                      backgroundColor: context.palette.beacon,
+                      foregroundColor: context.palette.ink,
                     ),
                     onPressed: () {
                       _play(!_playing);
@@ -1185,7 +1281,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 const SizedBox(width: 8),
                 PopupMenuButton<String>(
                   tooltip: 'More test options',
-                  color: NavPalette.raised,
+                  color: context.palette.elevated,
                   onSelected: (value) {
                     if (value == 'reroute_demo') {
                       ref
@@ -1200,9 +1296,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       child: Text('Simulate going off route'),
                     ),
                   ],
-                  icon: const Icon(
+                  icon: Icon(
                     PhosphorIconsBold.dotsThree,
-                    color: NavPalette.text,
+                    color: context.palette.text,
                   ),
                 ),
               ],
@@ -1224,10 +1320,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Route connectivity',
             style: TextStyle(
-              color: NavPalette.route,
+              color: context.palette.route,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -1240,7 +1336,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                 segments: session.route.segments,
                 operator: session.operatorFilter,
                 progress: session.navProgress,
-                palette: SignalPalette.dark,
+                palette: context.palette,
               ),
             ),
           ),
@@ -1248,17 +1344,17 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             const SizedBox(height: 8),
             Text(
               '${gap.label} · ${gap.km.toStringAsFixed(0)} km · ${formatDuration(gap.min)}',
-              style: const TextStyle(color: NavPalette.text),
+              style: TextStyle(color: context.palette.text),
             ),
           ],
           if (recovery != null) ...[
             const SizedBox(height: 8),
             Row(
               children: [
-                const Icon(
+                Icon(
                   PhosphorIconsRegular.wifiHigh,
                   size: 18,
-                  color: NavPalette.good,
+                  color: context.palette.good,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -1266,7 +1362,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                     '${recovery.name} · ${(distance(here, recovery.point) / 1000).toStringAsFixed(1)} km · ${recovery.subtitle}',
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: NavPalette.text),
+                    style: TextStyle(color: context.palette.text),
                   ),
                 ),
               ],
@@ -1274,9 +1370,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           ],
           if (session.deviated) ...[
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'You left the selected route. The Nagarjuna Sagar alternative adds time and keeps more recovery towns.',
-              style: TextStyle(color: NavPalette.muted),
+              style: TextStyle(color: context.palette.muted),
             ),
             const SizedBox(height: 4),
             TextButton(
@@ -1302,7 +1398,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   // ── Map ───────────────────────────────────────────────────────────────────
 
   Widget _navMap(Session session, LatLng here) {
-    final pal = SignalPalette.dark;
+    final pal = context.palette;
     final slices = splitByWeight(
       session.route.points,
       session.route.segments.map((s) => s.km).toList(),
@@ -1311,23 +1407,32 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         _isLow(session.route.segments[i].levelFor(session.operatorFilter));
     return AppMap(
       controller: _map,
-      onReady: () => _intro(session, here),
+      onReady: () {
+        _target = null;
+        _scheduleFollow();
+      },
+      onBearing: (value) {
+        if (mounted) _bearing.value = value;
+      },
+      onSettled: _gestureEnded,
       initialCenter: here,
-      initialZoom: 9,
-      // The night map: deep navy, like Maps once you press Start.
-      look: MapLook.dark,
+      initialZoom: _live && _fix == null ? 14 : _autoZoom(session),
+      initialPitch: _drivePitch,
+      look: Theme.of(context).brightness == Brightness.dark
+          ? MapLook.dark
+          : MapLook.light,
       attributionPadding: const EdgeInsets.fromLTRB(8, 0, 0, 92),
       onUserMove: () {
-        _map.stop();
+        if (_following) _gestureZoom = _map.zoom;
         if (_following) setState(() => _following = false);
       },
       lines: [
         for (final pts in slices)
-          MapLine(points: pts, color: NavPalette.routeCasing, width: 13),
+          MapLine(points: pts, color: const Color(0xFF153C85), width: 11),
         for (var i = 0; i < slices.length; i++)
           MapLine(
             points: slices[i],
-            color: low(i) ? NavPalette.warning : NavPalette.route,
+            color: low(i) ? context.palette.moderate : context.palette.route,
             width: 7,
             dashed: low(i),
           ),
@@ -1347,7 +1452,20 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           MapMarker(
             point: here,
             size: const Size(52, 52),
-            child: Semantics(label: 'Your position', child: const _NavPuck()),
+            child: Semantics(
+              label: 'Your position',
+              child: ValueListenableBuilder<double>(
+                valueListenable: _bearing,
+                builder: (_, bearing, child) => Transform.rotate(
+                  angle:
+                      headingDelta(bearing, _direction(session)) *
+                      math.pi /
+                      180,
+                  child: child,
+                ),
+                child: const _NavPuck(),
+              ),
+            ),
           ),
       ],
     );
@@ -1364,41 +1482,69 @@ class _NavPuck extends StatelessWidget {
     return Stack(
       alignment: Alignment.center,
       children: [
-        Container(
-          width: 50,
-          height: 50,
+        DecoratedBox(
           decoration: BoxDecoration(
-            color: NavPalette.route.withValues(alpha: 0.18),
             shape: BoxShape.circle,
+            color: context.palette.route.withValues(alpha: .16),
           ),
+          child: const SizedBox.square(dimension: 52),
         ),
-        Container(
-          width: 34,
-          height: 34,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            shape: BoxShape.circle,
-            boxShadow: [BoxShadow(color: Color(0x66000000), blurRadius: 8)],
-          ),
-          child: const Icon(
-            PhosphorIconsFill.navigationArrow,
-            color: NavPalette.instruction,
-            size: 22,
-          ),
+        const Icon(
+          Icons.navigation_rounded,
+          color: Colors.white,
+          size: 49,
+          shadows: [
+            Shadow(
+              color: Color(0x55000000),
+              blurRadius: 6,
+              offset: Offset(0, 2),
+            ),
+          ],
+        ),
+        const Icon(
+          Icons.navigation_rounded,
+          color: Color(0xFF1765E6),
+          size: 38,
         ),
       ],
     );
   }
 }
 
-class _NightFab extends StatelessWidget {
-  const _NightFab({
-    required this.icon,
+class _CompassNeedle extends CustomPainter {
+  const _CompassNeedle();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(size.width / 2, size.height / 2);
+    for (final color in const [Color(0xFFE03939), Color(0xFF8996A8)]) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(-6, 0)
+          ..lineTo(0, -15)
+          ..lineTo(6, 0)
+          ..close(),
+        Paint()..color = color,
+      );
+      canvas.rotate(math.pi);
+    }
+    canvas.drawCircle(Offset.zero, 2, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_CompassNeedle oldDelegate) => false;
+}
+
+class _MapButton extends StatelessWidget {
+  const _MapButton({
+    this.child,
+    this.icon,
     required this.tooltip,
     required this.onTap,
   });
 
-  final IconData icon;
+  final Widget? child;
+  final IconData? icon;
   final String tooltip;
   final VoidCallback onTap;
 
@@ -1407,17 +1553,17 @@ class _NightFab extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: NavPalette.surface.withValues(alpha: 0.95),
+        color: context.palette.surface.withValues(alpha: 0.95),
         shape: const CircleBorder(),
-        elevation: 4,
-        shadowColor: Colors.black,
+        elevation: 2,
+        shadowColor: Colors.black38,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
             width: 48,
             height: 48,
-            child: Icon(icon, color: NavPalette.text, size: 21),
+            child: child ?? Icon(icon, color: context.palette.text, size: 21),
           ),
         ),
       ),
@@ -1433,28 +1579,28 @@ class _RecenterPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: NavPalette.raised,
+      color: context.palette.elevated,
       shape: const StadiumBorder(),
-      elevation: 4,
-      shadowColor: Colors.black,
+      elevation: 2,
+      shadowColor: Colors.black38,
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
-        child: const Padding(
-          padding: EdgeInsets.fromLTRB(14, 11, 18, 11),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 11, 18, 11),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 PhosphorIconsFill.navigationArrow,
                 size: 17,
-                color: NavPalette.route,
+                color: context.palette.route,
               ),
               SizedBox(width: 8),
               Text(
                 'Re-center',
                 style: TextStyle(
-                  color: NavPalette.text,
+                  color: context.palette.text,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1477,25 +1623,29 @@ class _SpeedBubble extends StatelessWidget {
       width: 60,
       height: 60,
       decoration: BoxDecoration(
-        color: NavPalette.surface.withValues(alpha: 0.95),
+        color: context.palette.surface.withValues(alpha: 0.95),
         shape: BoxShape.circle,
-        border: Border.all(color: NavPalette.raised, width: 2),
+        border: Border.all(color: context.palette.border, width: 2),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(
             '$speed',
-            style: const TextStyle(
-              color: NavPalette.text,
-              fontSize: 20,
+            style: TextStyle(
+              color: context.palette.text,
+              fontSize: 22,
               fontWeight: FontWeight.w700,
               height: 1.1,
             ),
           ),
-          const Text(
+          Text(
             'km/h',
-            style: TextStyle(color: NavPalette.muted, fontSize: 10, height: 1),
+            style: TextStyle(
+              color: context.palette.muted,
+              fontSize: 11,
+              height: 1,
+            ),
           ),
         ],
       ),
@@ -1526,7 +1676,7 @@ class _RouteCoveragePainter extends CustomPainter {
       Offset(0, centerY),
       Offset(size.width, centerY),
       Paint()
-        ..color = NavPalette.raised
+        ..color = palette.elevated
         ..strokeWidth = 3
         ..strokeCap = StrokeCap.round,
     );
@@ -1536,7 +1686,7 @@ class _RouteCoveragePainter extends CustomPainter {
       final width = size.width * segment.km / totalKm;
       final level = segment.levelFor(operator);
       if (level == 'none' || level == 'weak') {
-        final dot = Paint()..color = NavPalette.warning;
+        final dot = Paint()..color = palette.moderate;
         for (var x = left + 2.5; x < left + width; x += 8) {
           canvas.drawCircle(Offset(x, centerY), 2.2, dot);
         }
@@ -1558,7 +1708,7 @@ class _RouteCoveragePainter extends CustomPainter {
     canvas.drawCircle(
       Offset(x, centerY),
       3,
-      Paint()..color = NavPalette.instruction,
+      Paint()..color = const Color(0xFF086652),
     );
   }
 

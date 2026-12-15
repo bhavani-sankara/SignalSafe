@@ -440,6 +440,7 @@ class _AppMapState extends ConsumerState<AppMap> {
         onTap: _handleTap,
         onLongPress: widget.onLongPress,
         onReady: widget.onReady,
+        onBearing: widget.onBearing,
       );
     } else {
       map = FutureBuilder<String>(
@@ -798,6 +799,17 @@ class _StandInCamera implements _Camera {
   @override
   double pitch = 0;
   Size size = Size.zero;
+  EdgeInsets _padding = EdgeInsets.zero;
+  Offset get _focus => _padding.deflateRect(Offset.zero & size).center;
+  Offset _rotate(Offset vector, double degrees) {
+    final radians = degrees * math.pi / 180;
+    final cos = math.cos(radians), sin = math.sin(radians);
+    return Offset(
+      vector.dx * cos - vector.dy * sin,
+      vector.dx * sin + vector.dy * cos,
+    );
+  }
+
   final VoidCallback onChange;
 
   @override
@@ -824,8 +836,7 @@ class _StandInCamera implements _Camera {
   List<Offset> toScreen(List<LatLng> points) {
     final c = _world(center, zoom);
     return [
-      for (final p in points)
-        _world(p, zoom) - c + Offset(size.width / 2, size.height / 2),
+      for (final p in points) _rotate(_world(p, zoom) - c, -bearing) + _focus,
     ];
   }
 
@@ -841,10 +852,8 @@ class _StandInCamera implements _Camera {
     ];
   }
 
-  LatLng toLatLng(Offset screen) => _unworld(
-    _world(center, zoom) + screen - Offset(size.width / 2, size.height / 2),
-    zoom,
-  );
+  LatLng toLatLng(Offset screen) =>
+      _unworld(_world(center, zoom) + _rotate(screen - _focus, bearing), zoom);
 
   @override
   Future<void> moveTo(
@@ -860,6 +869,7 @@ class _StandInCamera implements _Camera {
     this.zoom = zoom;
     this.bearing = bearing ?? this.bearing;
     this.pitch = pitch ?? this.pitch;
+    _padding = padding ?? EdgeInsets.zero;
     onChange();
     return Future.value();
   }
@@ -888,7 +898,15 @@ class _StandInCamera implements _Camera {
       if ((b.dx - a.dx).abs() <= w && (b.dy - a.dy).abs() <= h) break;
       z -= 0.25;
     }
-    return moveTo(mid, z, duration: duration, curve: Curves.linear);
+    return moveTo(
+      mid,
+      z,
+      duration: duration,
+      curve: Curves.linear,
+      padding: padding,
+      bearing: bearing ?? 0,
+      pitch: pitch ?? 0,
+    );
   }
 
   @override
@@ -905,6 +923,7 @@ class _StandInMap extends StatefulWidget {
     required this.onTap,
     required this.onLongPress,
     required this.onReady,
+    required this.onBearing,
   });
 
   final AppMapController controller;
@@ -915,6 +934,7 @@ class _StandInMap extends StatefulWidget {
   final Future<void> Function(LatLng, Offset) onTap;
   final void Function(LatLng)? onLongPress;
   final VoidCallback? onReady;
+  final ValueChanged<double>? onBearing;
 
   @override
   State<_StandInMap> createState() => _StandInMapState();
@@ -925,7 +945,9 @@ class _StandInMapState extends State<_StandInMap> {
     widget.controller._lastCenter ?? widget.initialCenter,
     widget.controller._lastZoom ?? widget.initialZoom,
     () {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      widget.onBearing?.call(widget.controller.bearing);
+      setState(() {});
     },
   );
 

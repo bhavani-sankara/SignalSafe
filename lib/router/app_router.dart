@@ -104,11 +104,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           sheet: true,
         ),
       ),
-      // Navigation fades through night navy: the light app dims into the
-      // dark driving view.
       GoRoute(
         path: '/navigate',
-        pageBuilder: (c, s) => _nightPage(s, const NavigationScreen()),
+        pageBuilder: (c, s) => _drivePage(s, const NavigationScreen()),
       ),
       // SOS covers the whole screen, tabs and all.
       GoRoute(
@@ -177,15 +175,13 @@ CustomTransitionPage<T> _risePage<T>(
   );
 }
 
-CustomTransitionPage<void> _nightPage(GoRouterState state, Widget child) {
+CustomTransitionPage<void> _drivePage(GoRouterState state, Widget child) {
   return CustomTransitionPage<void>(
     key: state.pageKey,
     child: child,
     transitionDuration: const Duration(milliseconds: 520),
     reverseTransitionDuration: const Duration(milliseconds: 360),
     transitionsBuilder: (context, animation, secondary, child) {
-      // First half: navy veil fades over the light app.
-      // Second half: the dark navigation screen fades in under it.
       final veil = TweenSequence<double>([
         TweenSequenceItem(tween: Tween(begin: 0, end: 1), weight: 45),
         TweenSequenceItem(tween: ConstantTween(1), weight: 10),
@@ -202,7 +198,7 @@ CustomTransitionPage<void> _nightPage(GoRouterState state, Widget child) {
           IgnorePointer(
             child: FadeTransition(
               opacity: veil,
-              child: const ColoredBox(color: NavPalette.night),
+              child: ColoredBox(color: context.palette.surface),
             ),
           ),
         ],
