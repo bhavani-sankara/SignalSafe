@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -25,6 +26,7 @@ import '../../widgets/staged_sheet.dart';
 import '../auth/require_account.dart';
 import 'live_routes.dart';
 import 'map_widgets.dart';
+import 'voice_search.dart';
 
 /// Where the map was looking when search opened. Results are ranked near
 /// the person's GPS position; before there is one, near this instead, the
@@ -64,6 +66,31 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool get _saving => widget.mode == 'save' || _labelToSave != null;
   final _focus = FocusNode();
   final _query = TextEditingController();
+  bool _voiceSearching = false;
+
+  Future<void> _voiceSearch() async {
+    if (_voiceSearching || _planning != null) return;
+    _focus.unfocus();
+    setState(() => _voiceSearching = true);
+    try {
+      final text = await recognizePlaceName();
+      if (!mounted || text == null || ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      _query.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      _onQuery();
+    } on PlatformException catch (error) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(voiceSearchErrorMessage(error))),
+      );
+    } finally {
+      if (mounted) setState(() => _voiceSearching = false);
+    }
+  }
 
   // Online search (any country). Empty in demo mode.
   List<PlaceHit> _hits = const [];
@@ -350,7 +377,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             child: TextField(
                               controller: _query,
                               focusNode: _focus,
-                              autofocus: true,
+                              autofocus: widget.initialQuery == null,
                               onChanged: (_) => _onQuery(),
                               style: TextStyle(fontSize: 16, color: pal.text),
                               decoration: InputDecoration(
@@ -385,7 +412,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 color: pal.muted,
                               ),
                             )
-                          else
+                          if (voiceSearchSupported)
+                            IconButton(
+                              tooltip: 'Search by voice',
+                              onPressed: _voiceSearching || _planning != null
+                                  ? null
+                                  : _voiceSearch,
+                              icon: Icon(
+                                PhosphorIconsRegular.microphone,
+                                color: pal.text,
+                              ),
+                            )
+                          else if (_query.text.isEmpty)
                             const SizedBox(width: 12),
                         ],
                       ),
