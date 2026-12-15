@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
-import 'package:flutter/services.dart' show EventChannel;
+import 'package:flutter/services.dart' show EventChannel, PlatformException;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
@@ -41,6 +41,7 @@ import 'live_routes.dart' show LiveCatalog, planLiveTrip;
 import 'map_sheets.dart';
 import 'map_widgets.dart';
 import 'offline_map_sheet.dart';
+import 'voice_search.dart';
 import 'search_screen.dart'
     show
         ensureRouteStart,
@@ -524,11 +525,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                         session,
                                         'destination',
                                       ),
-                                      onVoice: () => _toast(
-                                        context,
-                                        'Voice search isn\'t available yet',
-                                        PhosphorIconsRegular.microphone,
-                                      ),
+                                      onVoice: voiceSearchSupported
+                                          ? () => _voiceSearch(context, session)
+                                          : null,
                                     ),
                                   ),
                                   const SizedBox(height: 6),
@@ -989,15 +988,50 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
+  bool _voiceSearching = false;
+
+  Future<void> _voiceSearch(BuildContext context, Session session) async {
+    if (_voiceSearching) return;
+    _voiceSearching = true;
+    String? query;
+    try {
+      query = await recognizePlaceName();
+    } on PlatformException catch (error) {
+      if (mounted && context.mounted && ModalRoute.of(context)?.isCurrent != false) {
+        _toast(
+          context,
+          voiceSearchErrorMessage(error),
+          PhosphorIconsRegular.microphone,
+        );
+      }
+      return;
+    } finally {
+      _voiceSearching = false;
+    }
+    if (!mounted || !context.mounted || query == null) return;
+    if (ModalRoute.of(context)?.isCurrent == false || _mode != MapMode.explore) {
+      return;
+    }
+    await _search(context, session, 'destination', initialQuery: query);
+  }
+
   Future<void> _search(
     BuildContext context,
     Session session,
-    String mode,
-  ) async {
+    String mode, {
+    String? initialQuery,
+  }) async {
     // Before there's a GPS fix, search ranks results around what's on
     // screen rather than nowhere in particular.
     ref.read(searchAreaProvider.notifier).set(_map.center);
-    final picked = await context.push<String>('/search?mode=$mode');
+    final location = Uri(
+      path: '/search',
+      queryParameters: {
+        'mode': mode,
+        if (initialQuery != null) 'q': initialQuery,
+      },
+    );
+    final picked = await context.push<String>(location.toString());
     if (!mounted || picked == null) return;
     if (picked.startsWith('nearby:')) {
       if (_mode == MapMode.directions) _exitDirections(session);

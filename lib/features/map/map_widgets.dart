@@ -163,15 +163,16 @@ class SearchPill extends StatelessWidget {
                   style: TextStyle(color: pal.muted, fontSize: 16),
                 ),
               ),
-              IconButton(
-                tooltip: 'Search by voice',
-                onPressed: onVoice ?? onSearch,
-                icon: Icon(
-                  PhosphorIconsRegular.microphone,
-                  size: 22,
-                  color: pal.text,
+              if (onVoice != null)
+                IconButton(
+                  tooltip: 'Search by voice',
+                  onPressed: onVoice,
+                  icon: Icon(
+                    PhosphorIconsRegular.microphone,
+                    size: 22,
+                    color: pal.text,
+                  ),
                 ),
-              ),
               // No avatar here: Profile already has its own tab.
               const SizedBox(width: 6),
             ],

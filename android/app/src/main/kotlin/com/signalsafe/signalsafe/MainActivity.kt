@@ -1,6 +1,10 @@
 package com.signalsafe.signalsafe
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -17,6 +21,61 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager }
     private var headingSink: EventChannel.EventSink? = null
+    private var voiceResult: MethodChannel.Result? = null
+    private val voiceRequest = 0x5356
+
+    // Use the installed speech provider's UI. It owns microphone permission
+    // and audio capture; SignalSafe receives only the recognized text.
+    @Suppress("DEPRECATION")
+    private fun recognizePlace(result: MethodChannel.Result) {
+        if (voiceResult != null) {
+            result.error("busy", "Speech recognition is already open", null)
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a place name")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+        voiceResult = result
+        try {
+            startActivityForResult(intent, voiceRequest)
+        } catch (e: ActivityNotFoundException) {
+            voiceResult = null
+            result.error("unavailable", "No speech recognition app installed", null)
+        } catch (e: SecurityException) {
+            voiceResult = null
+            result.error("permission", "Speech recognition is not permitted", null)
+        } catch (e: Exception) {
+            voiceResult = null
+            result.error("failed", "Could not open speech recognition", null)
+        }
+    }
+
+    @Deprecated("Activity result API is used by FlutterActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != voiceRequest) return
+        val result = voiceResult ?: return
+        voiceResult = null
+        when (resultCode) {
+            Activity.RESULT_CANCELED -> result.success(null)
+            Activity.RESULT_OK -> {
+                val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull { it.isNotBlank() }
+                    ?.trim()
+                if (text.isNullOrEmpty()) result.error("no_match", "No speech recognized", null)
+                else result.success(text)
+            }
+            else -> result.error("failed", "Speech recognition failed", null)
+        }
+    }
+
+    override fun onDestroy() {
+        voiceResult?.success(null)
+        voiceResult = null
+        super.onDestroy()
+    }
     private val compass = object : SensorEventListener {
         private val matrix = FloatArray(9)
         private val screen = FloatArray(9)
@@ -57,6 +116,11 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/voice_search")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "recognize") recognizePlace(result)
+                else result.notImplemented()
+            }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/heading")
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
