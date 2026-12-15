@@ -6,27 +6,26 @@ import '../features/assistant/assistant_screen.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/community/community_screen.dart';
 import '../features/map/map_screen.dart';
-import '../features/onboarding/welcome_screen.dart';
 import '../features/map/search_screen.dart';
 import '../features/navigation/navigation_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/safety/safety_screen.dart';
 import '../features/sos/sos_screen.dart';
-import '../core/local_store.dart';
 import '../features/shell/app_shell.dart';
 import '../features/trips/trips_screen.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
-  // A brand-new install opens on the welcome tour once, then the map.
-  final firstRun = !ref.read(localStoreProvider).tourSeen();
   return GoRouter(
-    initialLocation: firstRun ? '/welcome' : '/map',
+    initialLocation: '/map',
+    // Old bookmarks for the retired intro open the map.
     // Safety net: a sign-in link (signalsafe://login-callback?code=...) is
     // for Supabase, never a page. If one ever reaches the router, stay put.
     redirect: (context, state) =>
-        state.uri.scheme == 'signalsafe' || state.uri.host == 'login-callback'
+        state.uri.path == '/welcome' ||
+            state.uri.scheme == 'signalsafe' ||
+            state.uri.host == 'login-callback'
         ? '/map'
         : null,
     routes: [
@@ -120,10 +119,6 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/sign-in',
         pageBuilder: (c, s) =>
             _risePage(s, SignInScreen(reason: s.uri.queryParameters['reason'])),
-      ),
-      GoRoute(
-        path: '/welcome',
-        pageBuilder: (c, s) => _fadePage(s, const WelcomeScreen()),
       ),
     ],
   );

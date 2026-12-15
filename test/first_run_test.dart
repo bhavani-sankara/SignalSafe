@@ -1,21 +1,36 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:signalsafe/core/local_store.dart';
+import 'package:signalsafe/router/app_router.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/assistant/assistant_screen.dart';
+import 'package:signalsafe/features/map/map_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'a new install has not seen the tour; finishing it is remembered',
-    () async {
-      final store = LocalStore(MemoryKeyValue());
-      expect(store.tourSeen(), isFalse);
-      await store.markTourSeen();
-      expect(store.tourSeen(), isTrue);
-    },
-  );
+  testWidgets('fresh installs and old intro bookmarks open the map', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final router = container.read(routerProvider);
+    addTearDown(router.dispose);
+    await tester.runAsync(() => container.read(catalogProvider.future));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(MapScreen), findsOneWidget);
+    router.go('/welcome');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/map');
+    expect(find.byType(MapScreen), findsOneWidget);
+  });
 
   testWidgets('no trip until a destination is picked, and ideas follow', (
     tester,

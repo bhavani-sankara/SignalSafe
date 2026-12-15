@@ -21,7 +21,5 @@ Future<bool> requireAccount(
   final ok = await context.push<bool>(
     Uri(path: '/sign-in', queryParameters: {'reason': why}).toString(),
   );
-  // A first sign-in hands over to the welcome tour instead of returning
-  // true; the person just taps again afterwards.
   return ok == true && ref.read(currentAccountProvider) != null;
 }

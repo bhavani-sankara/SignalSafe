@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:signalsafe/backend/account.dart';
 import 'package:signalsafe/backend/backend.dart';
-import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/auth/sign_in_screen.dart';
-import 'package:signalsafe/features/onboarding/welcome_screen.dart';
 
 Widget _app(ProviderContainer c, Widget home) => UncontrolledProviderScope(
   container: c,
@@ -39,33 +38,37 @@ class _ConfirmingAuth implements AuthRepository {
 }
 
 void main() {
-  testWidgets('the tour walks four pages and ends on the community page', (
+  testWidgets('first sign-in returns to the action that requested it', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(412, 915));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    final c = ProviderContainer();
+    Account? account;
+    final c = ProviderContainer(
+      overrides: [currentAccountProvider.overrideWith((ref) => account)],
+    );
     addTearDown(c.dispose);
-    await tester.runAsync(() => c.read(catalogProvider.future));
-    await tester.pumpWidget(_app(c, const WelcomeScreen()));
-    await tester.pump(const Duration(seconds: 1));
-
-    expect(find.text('1 of 4'), findsOneWidget);
-    for (var i = 0; i < 3; i++) {
-      await tester.tap(find.byType(FilledButton));
-      for (var f = 0; f < 10; f++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-    }
-    expect(find.text('4 of 4'), findsOneWidget);
-    expect(find.text('Skip'), findsOneWidget); // faded out, not removed
-
-    expect(find.text('Drive with\nthe community'), findsOneWidget);
-    expect(find.text('Airtel'), findsNothing); // no SIM picker any more
-
-    await tester.tap(find.text('Let\'s go'));
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('MAP'), findsOneWidget);
+    final router = GoRouter(
+      routes: [
+        GoRoute(path: '/', builder: (_, _) => const Text('TRIPS')),
+        GoRoute(path: '/sign-in', builder: (_, _) => const SignInScreen()),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    final result = router.push<bool>('/sign-in');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(SignInScreen), findsOneWidget);
+    account = const Account(id: 'first-sign-in');
+    c.invalidate(currentAccountProvider);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('TRIPS'), findsOneWidget);
+    expect(await result, isTrue);
   });
 
   testWidgets('sign-in switches between sign in and create account', (

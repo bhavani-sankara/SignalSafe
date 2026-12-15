@@ -18,7 +18,7 @@ void main() {
   setUp(() => detectedSim = null);
 
   test('everything working: opens online with phone storage', () async {
-    final store = MemoryKeyValue({'tour.seen.v1': '1'});
+    final store = MemoryKeyValue({'test.flag': 'true'});
     final b = await boot(
       initBackend: () async => true,
       backendReady: () => true,
@@ -28,7 +28,7 @@ void main() {
       stepLimit: limit,
     );
     expect(b.online, isTrue);
-    expect(b.phone.tourSeen(), isTrue);
+    expect(b.phone.flag('test.flag'), isTrue);
     expect(detectedSim?.code, '404-45');
   });
 

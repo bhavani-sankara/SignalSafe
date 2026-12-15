@@ -158,17 +158,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 ),
               ),
             ),
-            _Row(
-              icon: PhosphorIconsRegular.compass,
-              title: 'How SignalSafe works',
-              subtitle: 'A one-minute tour',
-              onTap: () => context.push('/welcome'),
-              trailing: Icon(
-                PhosphorIconsRegular.caretRight,
-                size: 16,
-                color: context.palette.muted,
-              ),
-            ),
           ],
           'Appearance': [
             _ToggleRow(

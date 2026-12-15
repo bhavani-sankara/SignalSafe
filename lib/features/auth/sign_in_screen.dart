@@ -10,7 +10,6 @@ import 'package:supabase_flutter/supabase_flutter.dart' show AuthException;
 
 import '../../backend/account.dart';
 import '../../backend/backend.dart';
-import '../../core/local_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import 'route_hero.dart';
@@ -19,8 +18,7 @@ import 'route_hero.dart';
 /// just adds backup of trips and SOS contacts, and posting reports.
 ///
 /// Layout: an animated route scene on top, and a card that slides up over
-/// it with the form. After a first sign-in it hands over to the welcome
-/// tour instead of closing.
+/// it with the form.
 class SignInScreen extends ConsumerStatefulWidget {
   const SignInScreen({super.key, this.reason});
 
@@ -54,23 +52,13 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     super.dispose();
   }
 
-  /// Signed in: show the tour the first time, otherwise just close.
-  void _finish(Account account) {
+  void _finish() {
     if (_left || !mounted) return;
     _left = true;
-    // Everyone sees the tour on their first launch now, so only show it
-    // here if this phone somehow skipped it; otherwise just note it on the
-    // new account and carry on with what they were doing.
-    final seenHere = ref.read(localStoreProvider).tourSeen();
-    if (!account.onboarded && !seenHere) {
-      context.pushReplacement('/welcome');
-      return;
-    }
-    if (!account.onboarded) {
-      ref.read(authRepositoryProvider)?.markOnboarded().catchError((_) {});
-    }
     if (context.canPop()) {
       context.pop(true);
+    } else {
+      context.go('/map');
     }
   }
 
@@ -173,7 +161,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   Widget build(BuildContext context) {
     // Email sign-in, or Google coming back through the deep link.
     ref.listen(currentAccountProvider, (_, next) {
-      if (next != null) _finish(next);
+      if (next != null) _finish();
     });
 
     final pal = context.palette;

@@ -67,11 +67,6 @@ class AuthRepository {
 
   Future<void> signOut() => _db.auth.signOut();
 
-  /// Remembers on the account (not the phone) that the welcome tour was
-  /// seen, so it shows once per person even across devices.
-  Future<void> markOnboarded() =>
-      _db.auth.updateUser(UserAttributes(data: {'onboarded': true}));
-
   /// Removes the login and every personal row. Community reports stay,
   /// without an author.
   Future<void> deleteAccount() async {
