@@ -114,7 +114,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
   String? _category;
   bool _essentials = true;
   bool _blackspots = true;
-  bool _showTowers = false;
+  static const _towerScreenshot = bool.fromEnvironment('TOWER_SCREENSHOT');
+  bool _showTowers = _towerScreenshot;
   final _towerLookup = CellTowerLookup();
   List<CellTower> _towers = const [];
   String? _towerArea;
@@ -145,6 +146,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     try {
       final towers = await _towerLookup.nearby(center);
       if (!mounted || run != _towerRun) return;
+      if (_towerScreenshot && towers.isNotEmpty) {
+        debugPrint('TOWER_SCREENSHOT_READY: ${towers.length}');
+      }
       setState(() {
         _towers = towers;
         _towerStatus = towers.isEmpty ? 'No mapped cell towers nearby' : null;
@@ -622,7 +626,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       builder: (context, _) => AppMap(
         controller: _map,
         initialCenter: session.here,
-        initialZoom: directions ? 8.4 : 11.5,
+        initialZoom: directions ? 8.4 : (_towerScreenshot ? 14 : 11.5),
         look: dark ? MapLook.dark : MapLook.light,
         onBearing: (angle) {
           if (mounted) _bearing.value = (angle + 180) % 360 - 180;
