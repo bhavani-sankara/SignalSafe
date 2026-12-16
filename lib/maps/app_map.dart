@@ -137,6 +137,8 @@ class AppMapController {
   double? _lastZoom;
 
   bool get isReady => _camera != null;
+  final _touches = <int>{};
+  bool get touching => _touches.isNotEmpty;
 
   /// Where the camera looks, or null before the map is on screen.
   LatLng? get center => _camera?.center ?? _lastCenter;
@@ -330,6 +332,7 @@ class _AppMapState extends ConsumerState<AppMap> {
 
   @override
   void dispose() {
+    widget.controller._touches.clear();
     widget.controller._camera = null;
     super.dispose();
   }
@@ -456,7 +459,18 @@ class _AppMapState extends ConsumerState<AppMap> {
       fit: StackFit.expand,
       children: [
         ColoredBox(color: background),
-        map,
+        Listener(
+          onPointerDown: (event) {
+            final c = widget.controller;
+            c._touches.add(event.pointer);
+            // Stop an app glide before native gesture callbacks mark it idle.
+            if (c.isAnimating) c.stop();
+            if (c._touches.length == 2) widget.onUserMove?.call();
+          },
+          onPointerUp: _release,
+          onPointerCancel: _release,
+          child: map,
+        ),
         Positioned(
           left: widget.attributionPadding.left,
           bottom: widget.attributionPadding.bottom,
@@ -474,6 +488,16 @@ class _AppMapState extends ConsumerState<AppMap> {
         ),
       ],
     );
+  }
+
+  bool _idleDuringTouch = false;
+  void _release(PointerEvent event) {
+    final c = widget.controller;
+    c._touches.remove(event.pointer);
+    if (!c.touching && _idleDuringTouch) {
+      _idleDuringTouch = false;
+      widget.onSettled?.call();
+    }
   }
 
   Widget _maplibre(String styleJson) {
@@ -512,7 +536,8 @@ class _AppMapState extends ConsumerState<AppMap> {
         }
       },
       onIdle: (_) {
-        widget.onSettled?.call();
+        _idleDuringTouch = c.touching;
+        if (!c.touching) widget.onSettled?.call();
         final center = c.center;
         if (center != null) unawaited(_pick(center));
       },

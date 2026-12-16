@@ -35,12 +35,12 @@ Future<LatLng?> ensureLocation(
 }) async {
   final loc = ref.read(userLocationProvider.notifier);
   final access = await loc.refresh();
+  if (!context.mounted || !ref.context.mounted) return null;
   if (access == LocationAccess.granted) {
     return ref.read(userLocationProvider).fix;
   }
-  if (!context.mounted) return null;
   final allowed = await showLocationSheet(context, why: why);
-  if (allowed != true) return null;
+  if (allowed != true || !ref.context.mounted) return null;
   return ref.read(userLocationProvider).fix;
 }
 
@@ -49,12 +49,20 @@ Future<bool?> showLocationSheet(
   BuildContext context, {
   String why = LocationWhy.general,
 }) {
-  return showStagedSheet<bool>(
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final pending = _openSheets[navigator];
+  if (pending != null) return pending;
+  final result = showStagedSheet<bool>(
     context: context,
     showClose: false,
     builder: (context) => _LocationSheetBody(why: why),
   );
+  _openSheets[navigator] = result;
+  return result.whenComplete(() => _openSheets.remove(navigator));
 }
+
+// First launch and an explicit My location tap can overlap.
+final _openSheets = <NavigatorState, Future<bool?>>{};
 
 class _LocationSheetBody extends ConsumerStatefulWidget {
   const _LocationSheetBody({required this.why});
@@ -68,6 +76,15 @@ class _LocationSheetBody extends ConsumerStatefulWidget {
 class _LocationSheetBodyState extends ConsumerState<_LocationSheetBody>
     with WidgetsBindingObserver {
   bool _busy = false;
+  bool _waitingForSettings = false;
+  bool _closing = false;
+
+  void _finish(bool allowed) {
+    // A popped sheet stays mounted throughout its exit animation.
+    if (!mounted || _closing || ModalRoute.of(context)?.isCurrent != true) return;
+    _closing = true;
+    Navigator.of(context).pop(allowed);
+  }
 
   @override
   void initState() {
@@ -84,10 +101,11 @@ class _LocationSheetBodyState extends ConsumerState<_LocationSheetBody>
   /// Back from Settings: if it's allowed now, we're done.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
+    if (state != AppLifecycleState.resumed || !_waitingForSettings) return;
+    _waitingForSettings = false;
     ref.read(userLocationProvider.notifier).refresh().then((access) {
       if (mounted && access == LocationAccess.granted) {
-        Navigator.of(context).pop(true);
+        _finish(true);
       }
     });
   }
@@ -97,7 +115,8 @@ class _LocationSheetBodyState extends ConsumerState<_LocationSheetBody>
     if (access == LocationAccess.blocked ||
         access == LocationAccess.servicesOff) {
       loc.markAsked();
-      await loc.openSettings();
+      _waitingForSettings = true;
+      if (!await loc.openSettings()) _waitingForSettings = false;
       return; // the lifecycle listener closes the sheet on return
     }
     setState(() => _busy = true);
@@ -105,7 +124,7 @@ class _LocationSheetBodyState extends ConsumerState<_LocationSheetBody>
     if (!mounted) return;
     setState(() => _busy = false);
     // Still not allowed: the sheet switches to the Settings wording.
-    if (result == LocationAccess.granted) Navigator.of(context).pop(true);
+    if (result == LocationAccess.granted) _finish(true);
   }
 
   @override
@@ -204,7 +223,7 @@ class _LocationSheetBodyState extends ConsumerState<_LocationSheetBody>
             child: TextButton(
               onPressed: () {
                 ref.read(userLocationProvider.notifier).markAsked();
-                Navigator.of(context).pop(false);
+                _finish(false);
               },
               child: const Text('Not now'),
             ),

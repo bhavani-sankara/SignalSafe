@@ -184,6 +184,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
   }
 
+  bool get _current => ModalRoute.of(context)?.isCurrent == true;
+
   /// Picks [place]. Online, real road routes are fetched first, so the map
   /// opens on the right roads; if that fails we stay here and say so.
   Future<void> _choose(Place place, bool origin) async {
@@ -191,20 +193,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (_saving) return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !origin && !await ensureRouteStart(context, ref)) return;
-    if (!mounted) return;
+    if (!mounted || !_current || _planning != null) return;
     if (online) {
       setState(() => _planning = place.id);
       try {
-        await planLiveTrip(ref, destination: place, asOrigin: origin);
+        await planLiveTrip(
+          ref,
+          destination: place,
+          asOrigin: origin,
+          stillActive: () => mounted && _current,
+        );
       } on Object catch (e) {
-        if (!mounted) return;
+        if (!mounted || !_current) return;
         setState(() => _planning = null);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(routeFailureText(e, place.name))),
         );
         return;
       }
-      if (!mounted) return;
+      if (!mounted || !_current) return;
     }
     ref.read(sessionProvider.notifier).update((s) {
       final recent = [
@@ -224,7 +231,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// name and spot, so it's still there after a restart) and goes back.
   Future<void> _save(Place place) async {
     final already = await savePlace(context, ref, place, label: _labelToSave);
-    if (already == null || !mounted) return;
+    if (already == null || !mounted || !_current) return;
     final messenger = ScaffoldMessenger.of(context);
     if (_labelToSave != null && widget.mode != 'save') {
       setState(() => _labelToSave = null);
@@ -244,7 +251,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online) {
       final fix = await ensureLocation(context, ref, why: LocationWhy.route);
-      if (!mounted) return;
+      if (!mounted || !_current) return;
       if (fix == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -256,16 +263,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         return;
       }
     }
-    ref
-        .read(sessionProvider.notifier)
-        .update((s) => s.copyWith(originId: origin.id));
     final s = ref.read(sessionProvider);
     if (online && s != null) {
       setState(() => _planning = origin.id);
       try {
-        await planLiveTrip(ref, destination: s.destination);
+        await planLiveTrip(
+          ref,
+          destination: s.destination,
+          origin: s.catalog.place(origin.id),
+          stillActive: () => mounted && _current,
+        );
       } on Object {
-        if (!mounted) return;
+        if (!mounted || !_current) return;
         setState(() => _planning = null);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -277,8 +286,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         );
         return;
       }
+    } else {
+      ref.read(sessionProvider.notifier).update(
+        (s) => s.copyWith(originId: origin.id),
+      );
     }
-    if (mounted) context.pop(origin.id);
+    if (mounted && _current) context.pop(origin.id);
   }
 
   @override

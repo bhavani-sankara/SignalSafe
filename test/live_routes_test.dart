@@ -330,6 +330,29 @@ void main() {
       expect(s.recents.first, 'Mallela Theertham');
     });
 
+    testWidgets('Back discards an in-flight route during search exit', (
+      tester,
+    ) async {
+      routeError = null;
+      final container = await open(tester);
+      final before = container.read(sessionProvider)!;
+      routeGate = Completer<void>();
+      await tester.enterText(find.byType(TextField), 'mallela');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mallela Theertham'));
+      await tester.pump();
+      expect(calls, ['search', 'route']);
+      await tester.binding.handlePopRoute();
+      routeGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('map'), findsOneWidget);
+      final after = container.read(sessionProvider)!;
+      expect(after.destinationId, before.destinationId);
+      expect(after.catalog.routes, before.catalog.routes);
+      expect(after.recents, before.recents);
+    });
+
     for (final (why, error, says) in [
       (
         'no internet',

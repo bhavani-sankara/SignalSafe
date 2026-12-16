@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +22,8 @@ class FakeLocation implements LocationPlatform {
   LocationAccess onRequest;
   bool services;
   LatLng? fix;
+  Completer<LatLng?>? pending;
+  int fixes = 0;
   int requests = 0;
   int settingsOpened = 0;
 
@@ -36,8 +40,11 @@ class FakeLocation implements LocationPlatform {
   @override
   Future<LatLng?> lastKnown() async => null;
   @override
-  Future<LatLng?> current({Duration timeLimit = Duration.zero}) async =>
-      access == LocationAccess.granted ? fix : null;
+  Future<LatLng?> current({Duration timeLimit = Duration.zero}) async {
+    fixes++;
+    if (pending != null) return pending!.future;
+    return access == LocationAccess.granted ? fix : null;
+  }
   @override
   Future<bool> openAppSettings() async {
     settingsOpened++;
@@ -82,6 +89,29 @@ Widget _app(ProviderContainer c, void Function(LatLng?) onResult) =>
     );
 
 void main() {
+  for (final back in [false, true]) {
+    testWidgets('resume during Allow, back before GPS completes: $back', (tester) async {
+      final fake = FakeLocation()..pending = Completer<LatLng?>();
+      final c = _container(fake);
+      final results = <LatLng?>[];
+      await tester.pumpWidget(_app(c, results.add));
+      await tester.tap(find.text('go'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Allow location'));
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      if (back) await tester.binding.handlePopRoute();
+      fake.pending!.complete(_phone);
+      await tester.pumpAndSettle();
+      expect(fake.fixes, 1);
+      expect(results, [back ? null : _phone]);
+      expect(find.text('go'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   test('rejects stale and future platform locations', () {
     final now = DateTime.utc(2026);
     expect(recentLocation(now, now), isTrue);

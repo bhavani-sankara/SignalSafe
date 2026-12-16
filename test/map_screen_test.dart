@@ -46,6 +46,38 @@ Future<ProviderContainer> _pumpMap(
 }
 
 void main() {
+  testWidgets('My location moves closer and respects a closer manual zoom', (tester) async {
+    await _pumpMap(tester);
+    final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
+    await tester.tap(find.byTooltip('My location'));
+    await tester.pump();
+    expect(camera.zoom, 16.5);
+    await camera.moveTo(const LatLng(17, 78), 18);
+    await tester.tap(find.byTooltip('My location'));
+    await tester.pump();
+    expect(camera.zoom, 18);
+  });
+
+  testWidgets('Back closes directions and restores the previous camera', (tester) async {
+    final c = await _pumpMap(tester);
+    final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
+    const before = LatLng(17.42, 78.42);
+    await camera.moveTo(before, 17);
+    c.read(sessionProvider.notifier).update((s) => s.copyWith(destinationId: 'srisailam'));
+    c.read(directionsRequestProvider.notifier).open();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byTooltip('Swap start and destination'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    // Explore has a repeating location halo. Advance the return transition.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byTooltip('Swap start and destination'), findsNothing);
+    expect(find.text('Where to?'), findsOneWidget);
+    expect(camera.center, before);
+    expect(camera.zoom, 17);
+  });
+
   testWidgets('community report map markers expose accessible targets', (
     tester,
   ) async {

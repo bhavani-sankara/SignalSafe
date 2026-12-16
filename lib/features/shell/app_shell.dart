@@ -5,10 +5,40 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 
-class AppShell extends StatelessWidget {
+class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.shell});
 
   final StatefulNavigationShell shell;
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  StatefulNavigationShell get shell => widget.shell;
+  final _visited = <int>[];
+  late int _active = shell.currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_active != 0) _visited.add(0);
+  }
+
+  @override
+  void didUpdateWidget(AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = shell.currentIndex;
+    if (next == _active) return;
+    // Keep one entry per tab. Selecting a previous tab unwinds to it.
+    final index = _visited.indexOf(next);
+    if (index >= 0) {
+      _visited.removeRange(index, _visited.length);
+    } else {
+      _visited.add(_active);
+    }
+    _active = next;
+  }
 
   static const _destinations = [
     (
@@ -40,7 +70,12 @@ class AppShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
+    return PopScope<Object?>(
+      canPop: _visited.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _visited.isNotEmpty) shell.goBranch(_visited.last);
+      },
+      child: LayoutBuilder(
       builder: (context, constraints) {
         final useRail = constraints.maxWidth >= 600;
         final pal = context.palette;
@@ -99,6 +134,7 @@ class AppShell extends StatelessWidget {
           ),
         );
       },
+      ),
     );
   }
 }

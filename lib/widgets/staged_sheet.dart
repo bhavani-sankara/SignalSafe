@@ -122,7 +122,9 @@ class _StagedSheetRoute<T> extends PopupRoute<T> {
                 .transform(animation!.value);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => Navigator.of(context).maybePop(),
+          onTap: () {
+            if (isCurrent) Navigator.of(context).maybePop();
+          },
           child: Semantics(
             label: barrierLabel,
             button: true,
@@ -259,7 +261,9 @@ class SheetCloseButton extends StatelessWidget {
     final pal = context.palette;
     return IconButton(
       tooltip: 'Close',
-      onPressed: onTap ?? () => Navigator.of(context).maybePop(),
+      onPressed: onTap ?? () {
+          if (ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).maybePop();
+        },
       style: IconButton.styleFrom(
         backgroundColor: pal.elevated,
         foregroundColor: pal.text,

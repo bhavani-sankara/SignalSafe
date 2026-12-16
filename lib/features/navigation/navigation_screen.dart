@@ -429,6 +429,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   bool _pending = false;
   double _zoomBias = 0;
   double? _gestureZoom;
+  double? _manualZoom;
   double? _lastZoom;
   LatLng? _lastFix;
   double _lastProgress = 0;
@@ -481,7 +482,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   }
 
   Future<void> _follow() async {
-    if (!_following || !_map.isReady || (_live && _fix == null)) return;
+    if (!_following || _map.touching || !_map.isReady || (_live && _fix == null)) return;
     if (_moving) {
       _pending = true;
       return;
@@ -490,7 +491,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     if (state == null) return;
     final s = _view(state);
     final point = _fix ?? pointAlong(s.route.points, s.navProgress);
-    final requested = (_autoZoom(s) + _zoomBias).clamp(13.0, 19.0).toDouble();
+    final requested = _manualZoom ?? (_autoZoom(s) + _zoomBias).clamp(13.0, 19.0).toDouble();
     final zoom = _lastZoom != null && (requested - _lastZoom!).abs() < .18
         ? _lastZoom!
         : requested;
@@ -531,6 +532,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   void _recenter() {
     _gestureZoom = null;
     _target = null;
+    _manualZoom = null;
     _zoomBias = 0;
     _lastZoom = null;
     setState(() => _following = true);
@@ -549,7 +551,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   void _zoomIn() {
     if (_following) {
-      _zoomBias = math.min(4, _zoomBias + 1);
+      if (_manualZoom != null) {
+        _manualZoom = math.min(19.0, _manualZoom! + 1);
+      } else {
+        _zoomBias = math.min(4, _zoomBias + 1);
+      }
       _scheduleFollow();
     } else if (_map.center != null) {
       _map.moveTo(
@@ -568,7 +574,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     final after = _map.zoom;
     if (before == null || after == null || (after - before).abs() < .05) return;
     // A pinch changes the zoom preference. A pan stays in free exploration.
-    _zoomBias = (_zoomBias + after - before).clamp(-4.0, 4.0).toDouble();
+    _manualZoom = after;
+    _lastZoom = after;
     _target = null;
     setState(() => _following = true);
     _scheduleFollow();
