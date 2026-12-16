@@ -1,22 +1,5 @@
-// Everything the app needs before its first frame, done so that nothing can
-// keep it from opening.
-//
-// SignalSafe is an emergency app: someone pressing its icon may be about to
-// need SOS. So startup never waits on the network, and no single step can
-// stop the app from opening:
-//   • The steps run side by side, not one after another.
-//   • Each one has a time limit and a fallback. A step that's slow or broken
-//     costs a feature (the SIM's network name, say), never the app.
-//
-// What each fallback means for the person:
-//   • Phone storage won't open → the app runs from memory this time.
-//     Contacts saved before won't show, but SOS can still call emergency
-//     services. (This shouldn't happen; it's here so it can't brick the app.)
-//   • Country list won't load → the app uses its built-in emergency number.
-//   • SIM won't answer → no "from your SIM" network; the person picks one.
-//   • Supabase is slow to finish (on the web it may be exchanging a login
-//     link) → the app opens signed out and signs in when it's done.
-
+// Open the phone store before creating the session so SOS contacts are
+// available immediately. Login, regions and SIM discovery run independently.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -29,16 +12,17 @@ import 'core/sim.dart';
 
 /// What startup produced.
 class Boot {
-  const Boot({required this.online, required this.phone});
-
-  /// True when the app talks to Supabase. False only in demo mode, or if the
-  /// backend couldn't be set up at all.
-  final bool online;
-
+  const Boot({
+    required this.online,
+    required this.phone,
+    required this.regionReady,
+  });
+  final Future<bool> online;
+  final Future<void> regionReady;
   final LocalStore phone;
 }
 
-/// How long any one step may hold up the first frame.
+/// Only phone storage can delay the first frame.
 const bootStepLimit = Duration(seconds: 3);
 
 /// The SIM answers in milliseconds, or not at all.
@@ -54,13 +38,13 @@ Future<Boot> boot({
   Future<SimInfo?> Function() readSim = readSim,
   Duration stepLimit = bootStepLimit,
 }) async {
-  final results = await Future.wait<Object?>([
-    _backend(initBackend, backendReady, stepLimit),
-    _storage(openStorage, stepLimit),
+  final phone = _storage(openStorage, stepLimit);
+  final online = _backend(initBackend, backendReady, stepLimit);
+  final regionReady = Future.wait([
     _regions(regionsJson, stepLimit),
     _sim(readSim),
-  ]);
-  return Boot(online: results[0]! as bool, phone: results[1]! as LocalStore);
+  ]).then<void>((_) {});
+  return Boot(phone: await phone, online: online, regionReady: regionReady);
 }
 
 Future<String> _bundledRegions() =>
@@ -71,7 +55,7 @@ Future<bool> _backend(
   bool Function() ready,
   Duration limit,
 ) async {
-  final started = init();
+  final started = Future<bool>.sync(init);
   try {
     return await started.timeout(limit);
   } on TimeoutException {

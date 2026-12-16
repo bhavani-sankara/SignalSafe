@@ -354,7 +354,10 @@ class _AppMapState extends ConsumerState<AppMap> {
   }
 
   void _restyle(MapTiles tiles) {
-    final style = buildMapStyle(widget.look, tiles);
+    final look = widget.look;
+    final style = tiles == const MapTiles.online()
+        ? onlineMapStyle(look)
+        : buildMapStyle(look, tiles);
     // Swapping the style blanks the map for a moment, so it only happens when
     // the tiles or the look really change.
     if (_tiles == null) {
@@ -363,7 +366,7 @@ class _AppMapState extends ConsumerState<AppMap> {
       _style = style;
     } else {
       style.then((_) {
-        if (!mounted) return;
+        if (!mounted || look != widget.look || identical(style, _style)) return;
         setState(() {
           _tiles = tiles;
           _styleLook = widget.look;

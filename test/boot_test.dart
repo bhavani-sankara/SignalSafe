@@ -17,6 +17,24 @@ void main() {
 
   setUp(() => detectedSim = null);
 
+  test('local state is available while login and SIM are pending', () async {
+    final login = Completer<bool>();
+    final sim = Completer<SimInfo?>();
+    final b = await boot(
+      initBackend: () => login.future,
+      backendReady: () => false,
+      openStorage: () async => MemoryKeyValue({'local': 'true'}),
+      regionsJson: () async => _regions,
+      readSim: () => sim.future,
+    ).timeout(const Duration(seconds: 1));
+    expect(b.phone.flag('local'), isTrue);
+    login.complete(true);
+    sim.complete(const SimInfo(code: '404-45'));
+    expect(await b.online, isTrue);
+    await b.regionReady;
+    expect(detectedSim?.code, '404-45');
+  });
+
   test('everything working: opens online with phone storage', () async {
     final store = MemoryKeyValue({'test.flag': 'true'});
     final b = await boot(
@@ -27,7 +45,8 @@ void main() {
       readSim: () async => const SimInfo(code: '404-45', name: 'Airtel'),
       stepLimit: limit,
     );
-    expect(b.online, isTrue);
+    expect(await b.online, isTrue);
+    await b.regionReady;
     expect(b.phone.flag('test.flag'), isTrue);
     expect(detectedSim?.code, '404-45');
   });
@@ -56,7 +75,7 @@ void main() {
       readSim: never,
       stepLimit: limit,
     ).timeout(const Duration(seconds: 5));
-    expect(b.online, isTrue);
+    expect(await b.online, isTrue);
     expect(b.phone.contacts(), isNull); // empty memory store, not a crash
     expect(detectedSim, isNull);
   });
@@ -70,7 +89,7 @@ void main() {
       readSim: () async => throw StateError('no telephony'),
       stepLimit: limit,
     );
-    expect(b.online, isTrue);
+    expect(await b.online, isTrue);
     expect(b.phone.outbox(), isEmpty);
   });
 
@@ -83,7 +102,7 @@ void main() {
       readSim: () async => null,
       stepLimit: limit,
     );
-    expect(b.online, isFalse);
+    expect(await b.online, isFalse);
   });
 
   test('demo mode stays demo', () async {
@@ -95,7 +114,8 @@ void main() {
       readSim: () async => null,
       stepLimit: limit,
     );
-    expect(b.online, isFalse);
+    expect(await b.online, isFalse);
+    await b.regionReady;
     expect(regions, isEmpty);
   });
 }

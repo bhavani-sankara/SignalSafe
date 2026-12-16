@@ -283,7 +283,7 @@ class SessionController extends Notifier<Session?> {
         voiceOn: false,
         navActive: false,
         navProgress: 0.18,
-        darkMode: false,
+        darkMode: ref.read(localStoreProvider).flag('appearance.dark'),
         notify: const NotifyPrefs(),
         userName: online ? '' : c.userName,
         queuedSos: false,
@@ -297,6 +297,9 @@ class SessionController extends Notifier<Session?> {
     if (cur == null) return;
     final next = fn(cur);
     state = next;
+    if (next.darkMode != cur.darkMode) {
+      ref.read(localStoreProvider).setFlag('appearance.dark', next.darkMode);
+    }
     // Keep the phone's copy of emergency contacts up to date.
     if (!identical(next.contacts, cur.contacts)) {
       ref.read(localStoreProvider).saveContacts(next.contacts);

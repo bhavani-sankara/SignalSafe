@@ -30,12 +30,17 @@ bool backendClientReady() {
   }
 }
 
-/// Overridden in `main()` with the result of [initBackend].
+/// Live mode is stable across login restoration so Session never starts with demo data.
 final backendEnabledProvider = Provider<bool>((ref) => false);
 
-/// Null in demo mode.
+/// False while restoring login or when initialization failed.
+final backendReadyProvider = Provider<bool>((ref) => true);
+
+/// Null in demo mode or until the client is available.
 final supabaseProvider = Provider<SupabaseClient?>((ref) {
-  if (!ref.watch(backendEnabledProvider)) return null;
+  if (!ref.watch(backendEnabledProvider) || !ref.watch(backendReadyProvider)) {
+    return null;
+  }
   return Supabase.instance.client;
 });
 

@@ -65,7 +65,16 @@ class _AppShellState extends State<AppShell> {
         ),
       );
       if (exit == true && mounted && shell.currentIndex == 0) {
-        await SystemNavigator.pop();
+        // Leave the task available to Android for a warm return.
+        try {
+          const task = MethodChannel('signalsafe/task');
+          if (await task.invokeMethod<bool>('background') == true) return;
+        } on PlatformException {
+          // The host could not move this task to the background.
+        } on MissingPluginException {
+          // Older hosts still support Flutter's normal exit.
+        }
+        if (mounted) await SystemNavigator.pop();
       }
     } finally {
       _confirmingExit = false;

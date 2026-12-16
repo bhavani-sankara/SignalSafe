@@ -5,27 +5,32 @@ import 'backend/sync.dart';
 import 'backend/backend.dart';
 import 'features/auth/password_recovery.dart';
 import 'core/session.dart';
+import 'core/local_store.dart';
 import 'core/sim.dart';
+import 'core/startup.dart';
 import 'router/app_router.dart';
 import 'theme/app_theme.dart';
 
 class SignalSafeApp extends ConsumerWidget {
   const SignalSafeApp({super.key});
 
+  static final _light = AppTheme.of(Brightness.light);
+  static final _dark = AppTheme.of(Brightness.dark);
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // Keeps the Session and the database in step (no-op in demo mode).
-    ref.watch(sessionSyncProvider);
+    if (ref.watch(interfaceReadyProvider)) ref.watch(sessionSyncProvider);
     // Follows the SIM's network until the person picks one in Profile.
     ref.watch(simNetworkProvider);
     final dark = ref.watch(
-      sessionProvider.select((session) => session?.darkMode ?? false),
-    );
+      sessionProvider.select((session) => session?.darkMode),
+    ) ?? ref.read(localStoreProvider).flag('appearance.dark');
     final recovery = ref.watch(recoveryProvider).asData?.value;
     if (recovery != null) {
       final auth = ref.read(authRepositoryProvider)!;
       return MaterialApp(
-        theme: AppTheme.of(dark ? Brightness.dark : Brightness.light),
+        theme: dark ? _dark : _light,
         home: PasswordRecovery(
           key: ValueKey(recovery),
           save: (password) async {
@@ -44,8 +49,8 @@ class SignalSafeApp extends ConsumerWidget {
       title: 'SignalSafe',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: messengerKey,
-      theme: AppTheme.of(Brightness.light),
-      darkTheme: AppTheme.of(Brightness.dark),
+      theme: _light,
+      darkTheme: _dark,
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       routerConfig: ref.watch(routerProvider),
     );

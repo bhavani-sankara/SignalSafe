@@ -19,6 +19,8 @@ import '../../backend/places_and_routes.dart';
 import '../../backend/help_points.dart';
 import '../../core/geo.dart';
 import '../../core/location.dart';
+import '../../core/local_store.dart';
+import '../../core/startup.dart';
 import '../../core/models.dart';
 import '../../core/region.dart';
 import '../../core/session.dart';
@@ -91,6 +93,20 @@ class _MapScreenState extends ConsumerState<MapScreen>
   static const _streetZoom = 16.5;
   int _cameraAction = 0;
   bool _initialCenter = true;
+  late final _savedView = ref.read(localStoreProvider).mapView();
+  bool _browsed = false;
+  bool _firstControls = true;
+
+  void _rememberView() {
+    if (_mode != MapMode.explore || _category != null || _picked != null) {
+      return;
+    }
+    final center = _map.center;
+    final zoom = _map.zoom;
+    if (center == null || zoom == null || !_map.isReady) return;
+    if (!_browsed && ref.read(userLocationProvider).fix == null) return;
+    ref.read(localStoreProvider).saveMapView(center, zoom).ignore();
+  }
   bool _fitHelp = false;
   ({LatLng center, double zoom, double bearing})? _exploreView;
 
@@ -416,7 +432,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ? location.fix
         : null;
     final category = _category;
-    final source = here == null || !_essentials
+    final ready = ref.watch(interfaceReadyProvider);
+    final source = here == null || !_essentials || (!ready && category == null)
         ? null
         : nearbyHelpProvider((here: here, category: category));
     final help = source == null ? null : ref.watch(source);
@@ -429,12 +446,22 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final results = help?.asData?.value ?? const <NearbyHelp>[];
     return SessionGate(
       builder: (context, session) {
+        if (_firstControls) {
+          _firstControls = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) Startup.mark('controls');
+          });
+        }
         final directions = _mode == MapMode.directions;
         return Scaffold(
           resizeToAvoidBottomInset: false,
           body: Stack(
             children: [
-              Positioned.fill(child: _buildMap(context, session, results)),
+              Positioned.fill(
+                child: ready
+                    ? _buildMap(context, session, results)
+                    : ColoredBox(color: context.palette.ink),
+              ),
 
               // Map buttons ride on top of the sheet and fade as it rises.
               _FloatingControls(
@@ -716,8 +743,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final dark = Theme.of(context).brightness == Brightness.dark;
     // Online, the blue dot means "the phone is here": without a fix
     // there's nothing honest to show.
+    final live = ref.watch(backendEnabledProvider);
     final showPuck =
-        !ref.watch(backendEnabledProvider) ||
+        !live ||
         ref.watch(
           userLocationProvider.select((l) => l.granted && l.fix != null),
         );
@@ -725,23 +753,34 @@ class _MapScreenState extends ConsumerState<MapScreen>
       animation: _reveal,
       builder: (context, _) => AppMap(
         controller: _map,
-        initialCenter: session.here,
-        initialZoom: directions ? 8.4 :
-            (showPuck && ref.read(backendEnabledProvider) ? _streetZoom : 11.5),
+        initialCenter: !directions && !showPuck
+            ? _savedView?.center ?? session.here
+            : session.here,
+        initialZoom: directions
+            ? 8.4
+            : showPuck && live
+            ? _streetZoom
+            : _savedView?.zoom ?? 11.5,
         look: dark ? MapLook.dark : MapLook.light,
         onBearing: (angle) {
           if (mounted) _bearing.value = (angle + 180) % 360 - 180;
         },
         onSettled: () {
+          Startup.mark('map-idle');
+          _rememberView();
           unawaited(_readArea());
           if (_showTowers) unawaited(_refreshTowers());
         },
         onReady: () {
+          Startup.mark('map-created');
           if (directions) _fitRoutes(session);
           if (!directions && _category != null) _fitNearby(session.here, results);
           if (_showTowers) unawaited(_refreshTowers());
         },
-        onUserMove: _takeCamera,
+        onUserMove: () {
+          _browsed = true;
+          _takeCamera();
+        },
         // Like Google Maps: tap a place the map draws (a shop, a hospital,
         // a town name) to open it; long-press anywhere to drop a pin.
         onFeatureTap: (f) => _mapPlace(context, f),

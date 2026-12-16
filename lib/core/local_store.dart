@@ -16,6 +16,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'models.dart';
 
@@ -61,6 +62,30 @@ class PrefsKeyValue implements KeyValue {
 class LocalStore {
   LocalStore(this._kv);
   final KeyValue _kv;
+
+  // Only a map viewport. Never use this as a GPS fix, SOS position or route origin.
+  static const _viewKey = 'map.viewport.v1';
+
+  ({LatLng center, double zoom})? mapView() {
+    final parts = _kv.read(_viewKey)?.split(',');
+    if (parts == null || parts.length != 3) return null;
+    final lat = double.tryParse(parts[0]);
+    final lon = double.tryParse(parts[1]);
+    final z = double.tryParse(parts[2]);
+    if (lat == null || lon == null || z == null ||
+        !lat.isFinite || !lon.isFinite || !z.isFinite ||
+        lat.abs() > 85 || lon.abs() > 180 || z < 1 || z > 20) {
+      return null;
+    }
+    return (center: LatLng(lat, lon), zoom: z);
+  }
+
+  Future<void> saveMapView(LatLng center, double zoom) {
+    final value = '${center.latitude.toStringAsFixed(4)},'
+        '${center.longitude.toStringAsFixed(4)},${zoom.toStringAsFixed(1)}';
+    if (_kv.read(_viewKey) == value) return Future.value();
+    return _kv.write(_viewKey, value);
+  }
 
   static const _contactsKey = 'contacts.v1';
   static const _outboxKey = 'outbox.v1';

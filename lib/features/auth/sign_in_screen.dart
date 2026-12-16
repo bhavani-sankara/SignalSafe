@@ -65,7 +65,9 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   Future<void> _go(Future<void> Function(AuthRepository auth) action) async {
     final auth = ref.read(authRepositoryProvider);
     if (auth == null) {
-      setState(() => _error = 'Accounts are off in demo mode.');
+      setState(() => _error = ref.read(backendEnabledProvider)
+          ? 'Sign-in is unavailable. Please try again shortly.'
+          : 'Accounts are off in demo mode.');
       return;
     }
     setState(() {

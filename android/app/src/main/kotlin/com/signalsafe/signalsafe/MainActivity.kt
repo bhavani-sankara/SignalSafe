@@ -19,6 +19,27 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val startupTime = android.os.SystemClock.elapsedRealtime()
+    private var firstDisplay = true
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        if (firstDisplay) {
+            firstDisplay = false
+            val ms = android.os.SystemClock.elapsedRealtime() - startupTime
+            android.util.Log.d("SignalSafeStartup", "activity-to-flutter ${ms}ms")
+        }
+    }
+
+    override fun onRestart() {
+        val start = android.os.SystemClock.elapsedRealtime()
+        super.onRestart()
+        window.decorView.postOnAnimation {
+            val ms = android.os.SystemClock.elapsedRealtime() - start
+            android.util.Log.d("SignalSafeStartup", "restart-to-vsync ${ms}ms")
+        }
+    }
+
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager }
     private var headingSink: EventChannel.EventSink? = null
     private var voiceResult: MethodChannel.Result? = null
@@ -116,6 +137,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/task")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "background") {
+                    result.success(moveTaskToBack(true))
+                } else {
+                    result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/drive")
             .setMethodCallHandler { call, result ->
                 if (call.method != "requestNotification") {

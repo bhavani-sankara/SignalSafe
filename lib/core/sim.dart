@@ -55,6 +55,9 @@ class SimInfo {
 /// web, and on phones without a SIM.
 SimInfo? detectedSim;
 
+// Re-evaluate SIM and country dependent UI after boot without resetting Session.
+final regionReadyProvider = Provider<bool>((ref) => true);
+
 const _channel = MethodChannel('signalsafe/sim');
 
 /// Asks Android for the SIM's network. Never throws.
@@ -105,6 +108,7 @@ String? dashedCode(String? raw) {
 /// It keeps following (rather than setting it once) because signing in
 /// loads the network saved on the account, which may be an old default.
 final simNetworkProvider = Provider<void>((ref) {
+  if (!ref.watch(regionReadyProvider)) return;
   final op = detectedSim?.operatorId;
   if (op == null) return;
   final store = ref.watch(localStoreProvider);
@@ -125,6 +129,7 @@ final simNetworkProvider = Provider<void>((ref) {
 /// they picked one in Profile. Otherwise the app is only showing a default,
 /// so questions say "my network" instead of naming one they never chose.
 final networkKnownProvider = Provider<bool>((ref) {
+  ref.watch(regionReadyProvider);
   // Re-check whenever the network changes (picking one marks it chosen).
   ref.watch(sessionProvider.select((s) => s?.preferredOperator));
   return detectedSim?.operatorId != null ||

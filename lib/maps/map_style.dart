@@ -70,6 +70,20 @@ Future<MapTiles> pickTiles({
   return MapTiles.online(onlineUrl);
 }
 
+// Only the two bundled online styles are shared. Offline styles contain
+// paths specific to a downloaded region and must follow its file lifecycle.
+final _onlineStyles = <MapLook, Future<String>>{};
+
+Future<String> onlineMapStyle(MapLook look) =>
+    _onlineStyles.putIfAbsent(look, () async {
+      try {
+        return await buildMapStyle(look, const MapTiles.online());
+      } catch (_) {
+        _onlineStyles.remove(look);
+        rethrow;
+      }
+    });
+
 /// Builds the MapLibre style document for [look] drawn from [tiles].
 Future<String> buildMapStyle(
   MapLook look,

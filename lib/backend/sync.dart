@@ -45,7 +45,9 @@ final messengerKey = GlobalKey<ScaffoldMessengerState>();
 /// Watch this once near the top of the app to switch syncing on.
 /// Does nothing in demo mode.
 final sessionSyncProvider = Provider<SessionSync?>((ref) {
-  if (!ref.watch(backendEnabledProvider)) return null;
+  if (!ref.watch(backendEnabledProvider) || !ref.watch(backendReadyProvider)) {
+    return null;
+  }
   final sync = SessionSync(ref);
   ref.onDispose(sync.dispose);
   sync.start();
