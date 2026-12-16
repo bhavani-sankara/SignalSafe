@@ -53,7 +53,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
   }
 
   void _finish() {
-    if (_left || !mounted) return;
+    if (_left || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
     _left = true;
     if (context.canPop()) {
       context.pop(true);

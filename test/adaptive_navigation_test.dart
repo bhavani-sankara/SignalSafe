@@ -4,6 +4,22 @@ import 'package:go_router/go_router.dart';
 import 'package:signalsafe/features/shell/app_shell.dart';
 
 void main() {
+  testWidgets('system Back retraces tabs without looping', (tester) async {
+    final router = _router();
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    for (final tab in ['Trips', 'Safety', 'Profile']) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+    }
+    for (final previous in ['safety', 'trips', 'map']) {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('$previous page'), findsOneWidget);
+    }
+  });
+
   testWidgets('uses the floating bottom bar compactly and a rail when wide', (
     tester,
   ) async {

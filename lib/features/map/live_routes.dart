@@ -246,6 +246,7 @@ extension LiveCatalog on Catalog {
 Future<void> planLiveTrip(
   WidgetRef ref, {
   required Place destination,
+  bool Function()? stillActive,
   bool asOrigin = false,
   Place? origin,
   TripOptions? options,
@@ -262,6 +263,8 @@ Future<void> planLiveTrip(
       .timeout(const Duration(seconds: 20));
   if (!ref.context.mounted) return;
   if (planned.isEmpty) throw const NoRouteFound();
+  // Back can dismiss the requesting screen while the network is busy.
+  if (!ref.context.mounted || stillActive?.call() == false) return;
   final routes = journeysFromPlanned(planned, signal: ref.read(signalProvider));
   final op = session.operatorFilter;
   int weak(JourneyRoute r) => r.segments.where((s) =>
