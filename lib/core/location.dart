@@ -70,6 +70,12 @@ LocationAccess _fromGeolocator(LocationPermission p) => switch (p) {
   LocationPermission.unableToDetermine => LocationAccess.denied,
 };
 
+bool recentLocation(DateTime taken, DateTime now) {
+  final age = now.difference(taken);
+  return age >= const Duration(seconds: -5) &&
+      age <= const Duration(minutes: 1);
+}
+
 class GeolocatorPlatformLocation implements LocationPlatform {
   const GeolocatorPlatformLocation();
 
@@ -104,7 +110,8 @@ class GeolocatorPlatformLocation implements LocationPlatform {
   Future<LatLng?> lastKnown() async {
     try {
       final p = await Geolocator.getLastKnownPosition();
-      return p == null ? null : LatLng(p.latitude, p.longitude);
+      if (p == null || !recentLocation(p.timestamp, DateTime.now())) return null;
+      return LatLng(p.latitude, p.longitude);
     } catch (_) {
       // Web has no last position. Fine: we wait for a fresh one.
       return null;
@@ -122,6 +129,7 @@ class GeolocatorPlatformLocation implements LocationPlatform {
           timeLimit: timeLimit,
         ),
       );
+      if (!recentLocation(p.timestamp, DateTime.now())) return null;
       return LatLng(p.latitude, p.longitude);
     } catch (_) {
       return null;
@@ -161,8 +169,7 @@ class UserLocationState {
 
   final LocationAccess access;
 
-  /// The latest known position. Kept even if access is later lost, so a
-  /// route can still start from the last place we knew.
+  /// Cleared when a refresh fails or access is revoked.
   final LatLng? fix;
 
   /// The explainer was shown once (Allow or Not now). The map won't show it
@@ -179,9 +186,11 @@ class UserLocationState {
     LatLng? fix,
     bool? askedBefore,
     bool? locating,
+    bool clearFix = false,
   }) => UserLocationState(
     access: access ?? this.access,
-    fix: fix ?? this.fix,
+    fix: clearFix || (access != null && access != LocationAccess.granted)
+        ? null : fix ?? this.fix,
     askedBefore: askedBefore ?? this.askedBefore,
     locating: locating ?? this.locating,
   );
@@ -239,11 +248,13 @@ class UserLocation extends Notifier<UserLocationState> {
     state = state.copyWith(locating: true);
     final last = await _platform.lastKnown();
     if (!ref.mounted) return last;
-    if (last != null) state = state.copyWith(fix: last);
+    if (last != null && state.granted) state = state.copyWith(fix: last);
     final fresh = await _platform.current(timeLimit: timeLimit);
     if (!ref.mounted) return fresh ?? last;
-    state = state.copyWith(fix: fresh, locating: false);
-    return fresh ?? last;
+    if (!state.granted) return null;
+    final result = fresh ?? last;
+    state = state.copyWith(fix: result, clearFix: result == null, locating: false);
+    return result;
   }
 
   /// "Not now" (or Allow): don't bring the sheet up on its own again.

@@ -22,6 +22,7 @@ import '../map/live_routes.dart' show LiveCatalog, journeysFromPlanned;
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
+import '../../core/region.dart' show emergencyRegion;
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../maps/app_map.dart';
@@ -402,12 +403,17 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     final next = upcomingTurn(session.route, session.navProgress);
     if (_live && next.km > .25) return;
     final line = turns[_turnIndex(session).clamp(0, turns.length - 1)].$1;
-    if (line == _spoken) return;
-    _spoken = line;
+    final key = '${session.route.id}:${_turnIndex(session)}:$line';
+    if (key == _spoken) return;
+    _spoken = key;
     try {
       await _tts.stop();
+      if (!mounted || _spoken != key || _status != null ||
+          ref.read(sessionProvider)?.voiceOn != true) return;
       await _tts.speak(line);
-    } catch (_) {}
+    } catch (_) {
+      if (_spoken == key) _spoken = null;
+    }
   }
 
   // ── Camera ────────────────────────────────────────────────────────────────
@@ -579,14 +585,14 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             _lastFix ??
             pointAlong(session.route.points, session.navProgress);
         final level = session.currentSegmentLevel();
-        final gap = _status != null
+        final gap = !session.notify.blackspots || _status != null
             ? null
             : nextGap(
                 session.route,
                 session.operatorFilter,
                 session.navProgress,
               );
-        final recovery = _live
+        final recovery = _live || !session.notify.recovery
             ? null
             : nextRecovery(
                 session.catalog.places,
@@ -663,7 +669,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                 compact: compact,
                               ),
                               SizedBox(height: veryCompact ? 6 : 10),
-                              if (!hideExtras &&
+                              if (session.notify.lossRestore && !hideExtras &&
                                   (!_live || (_fix != null && !_offRoute)))
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
@@ -672,6 +678,17 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                   child: Align(
                                     alignment: Alignment.centerLeft,
                                     child: _signalStatus(session, level),
+                                  ),
+                                ),
+                              if (session.notify.safety && level == 'none' &&
+                                  _status == null && !veryCompact && !hideExtras)
+                                Container(
+                                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                                  padding: const EdgeInsets.all(8),
+                                  color: context.palette.surface,
+                                  child: Text(
+                                    'Coverage may be limited. Emergency number: ${emergencyRegion().emergency.first.number}',
+                                    style: TextStyle(color: context.palette.sos, fontSize: 12),
                                   ),
                                 ),
                               if (gap != null && !veryCompact && !hideExtras)
@@ -688,7 +705,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                     kmToGap!,
                                     recovery,
                                     here,
-                                    level,
                                     compact: compact,
                                   ),
                                 ),
@@ -917,8 +933,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     RouteSegment gap,
     double kmToGap,
     Place? recovery,
-    LatLng here,
-    String level, {
+    LatLng here, {
     required bool compact,
   }) {
     final noSignal = gap.levelFor(session.operatorFilter) == 'none';
@@ -1020,13 +1035,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               ],
             ),
           ],
-          if (session.simulateLoss || level == 'none') ...[
-            const SizedBox(height: 8),
-            Text(
-              'No signal here. Emergency calls to 112 may still get through on another network.',
-              style: TextStyle(color: context.palette.sos, fontSize: 12),
-            ),
-          ],
+
         ],
       ),
     );
@@ -1058,7 +1067,12 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           ref
               .read(sessionProvider.notifier)
               .update((s) => s.copyWith(voiceOn: !s.voiceOn));
-          if (!session.voiceOn) await _maybeSpeak();
+          if (session.voiceOn) {
+                _spoken = null;
+                await _stopGuidance();
+              } else {
+                await _maybeSpeak();
+              }
         },
       ),
       _MapButton(

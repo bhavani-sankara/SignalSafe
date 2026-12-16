@@ -82,6 +82,30 @@ Widget _app(ProviderContainer c, void Function(LatLng?) onResult) =>
     );
 
 void main() {
+  test('rejects stale and future platform locations', () {
+    final now = DateTime.utc(2026);
+    expect(recentLocation(now, now), isTrue);
+    expect(recentLocation(now.subtract(const Duration(minutes: 2)), now), isFalse);
+    expect(recentLocation(now.add(const Duration(seconds: 10)), now), isFalse);
+  });
+
+  testWidgets('failed refresh and revoked access clear the previous fix', (tester) async {
+    final fake = FakeLocation(access: LocationAccess.granted, fix: _phone);
+    final c = _container(fake);
+    final loc = c.read(userLocationProvider.notifier);
+    await tester.pump();
+    await loc.refresh();
+    expect(c.read(userLocationProvider).fix, _phone);
+    fake.fix = null;
+    await loc.refresh();
+    expect(c.read(userLocationProvider).fix, isNull);
+    fake.fix = _phone;
+    await loc.refresh();
+    fake.services = false;
+    await loc.refresh();
+    expect(c.read(userLocationProvider).fix, isNull);
+  });
+
   testWidgets('explains first, then shows the system prompt on Allow', (
     tester,
   ) async {

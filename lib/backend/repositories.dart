@@ -60,6 +60,10 @@ class AuthRepository {
   Future<void> resetPassword(String email, {String? redirectTo}) =>
       _db.auth.resetPasswordForEmail(email.trim(), redirectTo: redirectTo);
 
+  Future<void> changePassword(String password) async {
+    await _db.auth.updateUser(UserAttributes(password: password));
+  }
+
   /// Opens Google's sign-in page; the app comes back through [redirectTo]
   /// (a deep link like `signalsafe://login-callback`).
   Future<bool> signInWithGoogle({String? redirectTo}) =>

@@ -157,30 +157,17 @@ SignalReport reportFromRow(ReportRow row, [DateTime? now]) => SignalReport(
   myVote: row.myVote,
 );
 
-/// A box around everything the app knows about (places and routes), with a
-/// little margin, so one query fetches every report the map could show.
-({LatLng southWest, LatLng northEast}) catalogBounds(
-  Catalog catalog, {
-  double padDegrees = 0.5,
-}) {
-  final points = [
-    catalog.currentLocation,
-    for (final p in catalog.places) p.point,
-    for (final r in catalog.routes) ...r.points,
-  ];
-  var minLat = points.first.latitude, maxLat = minLat;
-  var minLng = points.first.longitude, maxLng = minLng;
-  for (final p in points) {
-    if (p.latitude < minLat) minLat = p.latitude;
-    if (p.latitude > maxLat) maxLat = p.latitude;
-    if (p.longitude < minLng) minLng = p.longitude;
-    if (p.longitude > maxLng) maxLng = p.longitude;
-  }
-  return (
-    southWest: LatLng(minLat - padDegrees, minLng - padDegrees),
-    northEast: LatLng(maxLat + padDegrees, maxLng + padDegrees),
-  );
-}
+/// Nearby community reports follow the phone, independent of demo routes.
+({LatLng southWest, LatLng northEast}) reportBounds(LatLng here) => (
+  southWest: LatLng(
+    (here.latitude - .5).clamp(-90.0, 90.0).toDouble(),
+    (here.longitude - .5).clamp(-180.0, 180.0).toDouble(),
+  ),
+  northEast: LatLng(
+    (here.latitude + .5).clamp(-90.0, 90.0).toDouble(),
+    (here.longitude + .5).clamp(-180.0, 180.0).toDouble(),
+  ),
+);
 
 // ── Help points ─────────────────────────────────────────────────────────────
 
