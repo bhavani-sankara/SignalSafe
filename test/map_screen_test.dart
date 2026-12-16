@@ -69,7 +69,10 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(find.byTooltip('Swap start and destination'), findsOneWidget);
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    // Explore has a repeating location halo. Advance the return transition.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byTooltip('Swap start and destination'), findsNothing);
     expect(find.text('Where to?'), findsOneWidget);
     expect(camera.center, before);
     expect(camera.zoom, 17);

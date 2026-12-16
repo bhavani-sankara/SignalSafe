@@ -10,6 +10,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('Back closes a tab, then the route on the Map branch', (tester) async {
+    // The map's location halo keeps scheduling frames while visible.
+    Future<void> advanceTransition() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
     final container = ProviderContainer();
     addTearDown(container.dispose);
     final router = container.read(routerProvider);
@@ -19,18 +26,19 @@ void main() {
       container: container,
       child: MaterialApp.router(routerConfig: router),
     ));
-    await tester.pumpAndSettle();
+    await advanceTransition();
     container.read(sessionProvider.notifier).update((s) => s.copyWith(destinationId: 'srisailam'));
     container.read(directionsRequestProvider.notifier).open();
-    await tester.pumpAndSettle();
+    await advanceTransition();
     router.go('/profile');
-    await tester.pumpAndSettle();
+    await advanceTransition();
+    expect(router.routerDelegate.currentConfiguration.uri.path, '/profile');
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    await advanceTransition();
     expect(router.routerDelegate.currentConfiguration.uri.path, '/map');
     expect(find.byTooltip('Swap start and destination'), findsOneWidget);
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    await advanceTransition();
     expect(find.text('Where to?'), findsOneWidget);
   });
 
