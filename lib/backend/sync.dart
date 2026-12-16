@@ -407,6 +407,7 @@ class SessionSync {
 
   Future<void> _hydrateOnce(String userId) async {
     final catalog = await _catalog();
+    if (_userId != userId) return;
     final local = _ref.read(sessionProvider);
 
     // Changes made offline go first, so the fresh copy includes them.
@@ -574,6 +575,7 @@ class SessionSync {
   }
 
   void _syncContacts(Session a, Session b) {
+    final owner = _userId;
     final d = diffById<EmergencyContact>(
       a.contacts,
       b.contacts,
@@ -618,6 +620,7 @@ class SessionSync {
       if (isServerId(c.id)) continue;
       _run(() async {
         final saved = await _contacts.add(contactToRow(c));
+        if (owner != _userId) return;
         _serverIds[c.id] = saved.id!;
         _apply(
           (s) => s.copyWith(
@@ -758,6 +761,7 @@ class SessionSync {
           );
           return;
         }
+        if (owner != _userId) return;
         // Swap the phone's copy for the real one (with its real id).
         _apply(
           (s) => s.copyWith(

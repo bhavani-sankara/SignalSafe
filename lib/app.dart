@@ -30,11 +30,11 @@ class SignalSafeApp extends ConsumerWidget {
           save: (password) async {
             if (auth.currentUser?.id != recovery) throw StateError('Session expired');
             await auth.changePassword(password);
-            if (ref.mounted) ref.invalidate(recoveryProvider);
+            if (context.mounted) ref.invalidate(recoveryProvider);
           },
           cancel: () async {
             await auth.signOut();
-            if (ref.mounted) ref.invalidate(recoveryProvider);
+            if (context.mounted) ref.invalidate(recoveryProvider);
           },
         ),
       );

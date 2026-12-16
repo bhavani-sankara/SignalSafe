@@ -680,6 +680,17 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                     child: _signalStatus(session, level),
                                   ),
                                 ),
+                              if (session.notify.safety && level == 'none' &&
+                                  _status == null && !veryCompact && !hideExtras)
+                                Container(
+                                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                                  padding: const EdgeInsets.all(8),
+                                  color: context.palette.surface,
+                                  child: Text(
+                                    'Coverage may be limited. Emergency number: ${emergencyRegion().emergency.first.number}',
+                                    style: TextStyle(color: context.palette.sos, fontSize: 12),
+                                  ),
+                                ),
                               if (gap != null && !veryCompact && !hideExtras)
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(
@@ -694,7 +705,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                     kmToGap!,
                                     recovery,
                                     here,
-                                    level,
                                     compact: compact,
                                   ),
                                 ),
@@ -923,8 +933,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     RouteSegment gap,
     double kmToGap,
     Place? recovery,
-    LatLng here,
-    String level, {
+    LatLng here, {
     required bool compact,
   }) {
     final noSignal = gap.levelFor(session.operatorFilter) == 'none';
@@ -1026,13 +1035,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
               ],
             ),
           ],
-          if (session.notify.safety && (session.simulateLoss || level == 'none')) ...[
-            const SizedBox(height: 8),
-            Text(
-              'No signal here. Emergency calls to ${emergencyRegion().emergency.first.number} may still get through on another network.',
-              style: TextStyle(color: context.palette.sos, fontSize: 12),
-            ),
-          ],
+
         ],
       ),
     );
