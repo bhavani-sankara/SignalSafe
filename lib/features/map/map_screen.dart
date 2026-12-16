@@ -24,6 +24,7 @@ import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../core/sim.dart' show networkKnownProvider;
 import '../../maps/app_map.dart';
+import '../../maps/cell_towers.dart';
 import '../../maps/map_style.dart' show MapLook;
 import '../../maps/offline_maps.dart' show offlineMapsProvider;
 import '../../theme/app_theme.dart';
@@ -165,6 +166,53 @@ class _MapScreenState extends ConsumerState<MapScreen>
   String? _category;
   bool _essentials = true;
   bool _blackspots = true;
+  bool _showTowers = false;
+  final _towerLookup = CellTowerLookup();
+  List<CellTower> _towers = const [];
+  String? _towerArea;
+  int _towerRun = 0;
+  String? _towerStatus;
+
+  Future<void> _refreshTowers() async {
+    final center = _map.center;
+    if (!_showTowers || center == null || (_map.zoom ?? 0) < 12) {
+      _towerRun++;
+      _towerArea = null;
+      if (mounted) {
+        setState(() {
+          _towers = const [];
+          _towerStatus = _showTowers ? 'Zoom in to see cell towers' : null;
+        });
+      }
+      return;
+    }
+    final area = _towerLookup.key(center);
+    if (_towerArea == area) return;
+    _towerArea = area;
+    final run = ++_towerRun;
+    setState(() {
+      _towers = const [];
+      _towerStatus = 'Loading cell towers…';
+    });
+    try {
+      final towers = await _towerLookup.nearby(center);
+      if (!mounted || run != _towerRun) return;
+      setState(() {
+        _towers = towers;
+        _towerStatus = towers.isEmpty ? 'No mapped cell towers nearby' : null;
+      });
+    } on Object {
+      if (!mounted || run != _towerRun) return;
+      _towerArea = null;
+      setState(() => _towerStatus = 'Cell tower data unavailable');
+    }
+  }
+
+  void _toggleTowers() {
+    _showTowers = !_showTowers;
+    unawaited(_refreshTowers());
+  }
+
 
   /// The red pin on a place you tapped on the map, or where you long-pressed.
   /// Shown while its sheet is open.
@@ -661,9 +709,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
         onBearing: (angle) {
           if (mounted) _bearing.value = (angle + 180) % 360 - 180;
         },
-        onSettled: _readArea,
+        onSettled: () {
+          unawaited(_readArea());
+          if (_showTowers) unawaited(_refreshTowers());
+        },
         onReady: () {
           if (directions) _fitRoutes(session);
+          if (_showTowers) unawaited(_refreshTowers());
         },
         onUserMove: _takeCamera,
         // Like Google Maps: tap a place the map draws (a shop, a hospital,
@@ -691,6 +743,39 @@ class _MapScreenState extends ConsumerState<MapScreen>
         lines: directions ? _routeLines(session, pal) : const [],
         markers: [
           ..._poiMarkers(context, session, pal, results),
+          if (_showTowers)
+            for (final tower in _towers)
+              MapMarker(
+                key: ValueKey('tower-${tower.id}'),
+                point: tower.point,
+                size: const Size(32, 32),
+                avoidOverlap: true,
+                child: Material(
+                  color: const Color(0xFF475569),
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: tower.name,
+                    icon: const Icon(Icons.cell_tower, color: Colors.white, size: 19),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: Text(tower.name),
+                        content: Text(
+                          'Operator: ${tower.operatorName ?? "Unknown"}\n'
+                          'Source: OpenStreetMap. Location does not guarantee signal coverage.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           if (_picked case final picked?) _pickedPin(picked, pal),
           if (directions)
             for (final (i, stop) in session.route.options.stops.indexed)
@@ -1312,6 +1397,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           }
 
           final tiles = [
+            ('Cell towers', Icons.cell_tower, _showTowers, _toggleTowers),
             (
               'Dead zones',
               PhosphorIconsRegular.warning,
@@ -1369,6 +1455,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                     );
                   },
                 ),
+                if (_showTowers) ...[
+                  const SizedBox(height: 8),
+                  Text(_towerStatus ?? 'Mapped sites only; coverage is not guaranteed.'),
+                ],
                 if (_essentials) ...[
                   const SizedBox(height: 16),
                   Wrap(
