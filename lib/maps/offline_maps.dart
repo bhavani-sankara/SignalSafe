@@ -410,6 +410,7 @@ class OfflineMaps {
           }),
       ]);
       if (failure != null) throw failure!;
+      if (isCancelled?.call() ?? false) throw const MapDownloadCancelled();
       final file = File('${dir.path}/$safeId.pmtiles');
       final savedAt = (now ?? DateTime.now()).toUtc();
       await writer.finish(

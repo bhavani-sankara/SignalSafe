@@ -5,6 +5,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../core/location.dart';
 import '../theme/app_theme.dart';
+import '../core/region.dart';
 import 'staged_sheet.dart';
 
 /// Why we're asking, in the words of the thing the person just tried to do.
@@ -17,8 +18,8 @@ abstract final class LocationWhy {
       'So your route starts from where you are, not from a place you have '
       'to type in.';
   static const locate = 'To show where you are on the map.';
-  static const sos =
-      'So your SOS text can say exactly where you are. Calling 112 works '
+  static String get sos =>
+      'So your SOS text can say exactly where you are. Calling ${emergencyRegion().emergency.first.number} works '
       'either way.';
 }
 
@@ -35,12 +36,12 @@ Future<LatLng?> ensureLocation(
   final loc = ref.read(userLocationProvider.notifier);
   final access = await loc.refresh();
   if (access == LocationAccess.granted) {
-    return ref.read(userLocationProvider).fix ?? await loc.locate();
+    return ref.read(userLocationProvider).fix;
   }
   if (!context.mounted) return null;
   final allowed = await showLocationSheet(context, why: why);
   if (allowed != true) return null;
-  return ref.read(userLocationProvider).fix ?? await loc.locate();
+  return ref.read(userLocationProvider).fix;
 }
 
 /// The explainer sheet. Pops true once location is allowed.

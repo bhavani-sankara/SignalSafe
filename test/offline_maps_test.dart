@@ -405,6 +405,19 @@ void main() {
       },
     );
 
+    test('cancelling at the final progress event discards the map', () async {
+      final plan = await maps.plan([hyderabad, srisailam], corridorKm: 5);
+      var cancelled = false;
+      await expectLater(
+        maps.download(plan, id: 'late', name: 'late',
+          onProgress: (done, total) => cancelled = done == total,
+          isCancelled: () => cancelled,
+        ),
+        throwsA(isA<MapDownloadCancelled>()),
+      );
+      expect(await maps.fileFor('late'), isNull);
+    });
+
     test('stops at 50 MB and saves nothing', () async {
       final rnd = Random(1);
       // Incompressible 2 MB tiles: 26 of them pass the limit.

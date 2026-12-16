@@ -67,6 +67,12 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
   bool _canRetry = true;
 
   @override
+  void dispose() {
+    _cancel = true;
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
     unawaited(_check());
@@ -128,7 +134,7 @@ class _OfflineMapSheetState extends State<OfflineMapSheet> {
         plan,
         id: widget.id,
         name: widget.name,
-        isCancelled: () => _cancel,
+        isCancelled: () => _cancel || !mounted || ModalRoute.of(context)?.isActive == false,
         onProgress: (done, _) {
           if (mounted) setState(() => _done = done);
         },

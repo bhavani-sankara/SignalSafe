@@ -29,6 +29,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
 
+import 'package:latlong2/latlong.dart' show LatLng;
+import '../core/location.dart';
 import '../core/local_store.dart';
 import '../core/models.dart';
 import '../core/session.dart';
@@ -153,6 +155,9 @@ class SessionSync {
       (_, next) => _onAccount(next),
       fireImmediately: true,
     );
+    _ref.listen(userLocationProvider.select((s) => s.fix), (_, fix) {
+      if (fix != null) _run(_loadReports);
+    });
     _run(_loadReports);
     try {
       _live = _community.watch(() {
@@ -242,7 +247,12 @@ class SessionSync {
     String? failMessage,
     Map<String, dynamic>? later,
   }) {
+    final owner = _userId;
     _queue = _queue.then((_) async {
+      if (_userId != owner) {
+        if (later != null && owner != null) await _enqueue(later, owner);
+        return;
+      }
       try {
         await job();
         _toldOffline = false;
@@ -251,7 +261,7 @@ class SessionSync {
         final kind = classifySyncError(e);
         if (kind == SyncFailure.alreadyDone) return;
         if (later != null && kind != SyncFailure.permanent) {
-          await _enqueue(later);
+          await _enqueue(later, owner);
           _backOff();
           _sayWaiting(kind);
         } else if (kind == SyncFailure.offline) {
@@ -305,6 +315,7 @@ class SessionSync {
     if (id == _userId) return; // token refresh, same person
     final previous = _userId;
     _userId = id;
+    _lastPost = null;
     _serverIds.clear();
     _placeIds.clear();
     _needsHydrate = false;
@@ -323,6 +334,7 @@ class SessionSync {
             for (final c in s.contacts)
               isServerId(c.id) ? _phoneOnly(c, previous) : c,
           ],
+          reports: const [],
           trips: const [],
           recents: const [],
           flaggedIds: const {},
@@ -333,8 +345,19 @@ class SessionSync {
       _run(_loadReports);
       return;
     }
-    // Show what we had last time straight away, signal or not.
     final cached = _store.trips(account.id);
+    final switching = previous != null ||
+        (_store.contactOwner != null && _store.contactOwner != id);
+    _store.selectContacts(account.id);
+    final kept = _store.contacts();
+    _apply((s) => s.copyWith(
+      contacts: kept ?? const [],
+      reports: const [],
+      flaggedIds: const {},
+      trips: switching ? const [] : s.trips,
+      recents: switching ? const [] : s.recents,
+    ));
+    // Show what we had last time straight away, signal or not.
     if (cached.isNotEmpty) _apply((s) => s.copyWith(trips: cached));
     _restorePendingReports();
     _run(
@@ -397,11 +420,13 @@ class SessionSync {
     // to their row instead: edits made while signed out are saved to it, and
     // if the row is gone, the contact was deleted on another device, so it
     // stays deleted rather than coming back as a "new" contact.
+    if (_userId != userId) return;
     final rows = await _contacts.all();
     final byId = {for (final r in rows) r.id: r};
     final onServer = {for (final r in rows) _digits(r.phone)};
     final deletedElsewhere = <String>[];
     for (final c in local?.contacts ?? const <EmergencyContact>[]) {
+      if (_userId != userId) return;
       if (isServerId(c.id)) continue;
       final former = formerServerId(c.id, userId);
       if (former != null) {
@@ -427,6 +452,7 @@ class SessionSync {
       onServer.add(_digits(c.phone));
     }
     for (final t in local?.trips ?? const <SavedTrip>[]) {
+      if (_userId != userId) return;
       if (isServerId(t.id)) continue;
       final row = tripToRow(t, catalog);
       if (row != null) await _trips.save(row);
@@ -478,13 +504,17 @@ class SessionSync {
   // ── Community reports ─────────────────────────────────────────────────────
 
   Future<void> _loadReports() async {
-    final catalog = await _catalog();
-    final box = catalogBounds(catalog);
+    if (!_ref.mounted) return;
+    final owner = _userId;
+    final here = _ref.read(userLocationProvider).fix ?? _lastPost;
+    if (here == null) return;
+    final box = reportBounds(here);
     final rows = await _community.inView(
       southWest: box.southWest,
       northEast: box.northEast,
       within: const Duration(days: 30),
     );
+    if (_userId != owner || !_ref.mounted) return;
     final now = DateTime.now();
     _apply((s) {
       // Keep reports still on their way up, so they don't flicker away.
@@ -678,11 +708,19 @@ class SessionSync {
     }
   }
 
+  LatLng? _lastPost;
+
   void _syncReports(Session a, Session b) {
+    final owner = _userId;
     final known = {for (final r in a.reports) r.id};
     for (final r in b.reports) {
       if (known.contains(r.id) || isServerId(r.id)) continue;
+      _lastPost = r.point;
       _queue = _queue.then((_) async {
+        if (owner != _userId) {
+          await _enqueue({'op': 'report', ...reportToJson(r)}, owner);
+          return;
+        }
         try {
           await _community.post(
             point: r.point,
@@ -697,7 +735,7 @@ class SessionSync {
           if (kind == SyncFailure.offline || kind == SyncFailure.retryLater) {
             // Dead zone or server trouble: keep it on the map as "waiting"
             // and send it later.
-            await _enqueue({'op': 'report', ...reportToJson(r)});
+            await _enqueue({'op': 'report', ...reportToJson(r)}, owner);
             _backOff();
             _say(
               kind == SyncFailure.offline
@@ -792,8 +830,7 @@ class SessionSync {
 
   // ── Outbox: changes waiting for signal ────────────────────────────────────
 
-  Future<void> _enqueue(Map<String, dynamic> op) async {
-    final user = _userId;
+  Future<void> _enqueue(Map<String, dynamic> op, String? user) async {
     if (user == null) return;
     await _store.saveOutbox([
       ..._store.outbox(),
@@ -813,6 +850,7 @@ class SessionSync {
         if (op['op'] == 'report' && op['user'] == _userId) reportFromJson(op),
     ];
     if (waiting.isEmpty) return;
+    _lastPost = waiting.first.point;
     _apply((s) {
       final have = {for (final r in s.reports) r.id};
       return s.copyWith(
@@ -842,7 +880,7 @@ class SessionSync {
     if (user == null) return;
     await _giveOldEntriesIds();
     var postedReport = false;
-    while (true) {
+    while (_userId == user) {
       final op = _store.outbox().where((o) => o['user'] == user).firstOrNull;
       if (op == null) break;
       try {

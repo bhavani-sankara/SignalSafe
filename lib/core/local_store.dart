@@ -75,6 +75,27 @@ class LocalStore {
 
   // ── Emergency contacts ────────────────────────────────────────────────────
 
+  // Keep the last user's SOS contacts available offline after sign-out.
+  // When a different account signs in, swap the entire phone copy.
+  String? get contactOwner => _kv.read('contacts.owner');
+
+  void selectContacts(String user) {
+    final old = contactOwner;
+    if (old == user) return;
+    if (old != null) {
+      _kv.write('contacts.backup.$old', _kv.read(_contactsKey));
+      _kv.write(_contactsKey, _kv.read('contacts.backup.$user'));
+    } else {
+      // Older installations may hold another user's signed-out contacts.
+      final kept = contacts();
+      if (kept != null) {
+        saveContacts(kept.where((c) =>
+            !c.id.contains('~') || c.id.startsWith('c-$user~')).toList());
+      }
+    }
+    _kv.write('contacts.owner', user);
+  }
+
   /// Null when nothing was ever saved (first launch).
   List<EmergencyContact>? contacts() {
     final list = _list(_contactsKey);

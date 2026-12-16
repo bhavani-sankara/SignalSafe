@@ -536,6 +536,26 @@ void main() {
     expect(isServerId(session().reports.single.id), isTrue);
   });
 
+  test('pending reports stay private when switching accounts offline', () async {
+    final sync = await signIn();
+    offline = true;
+    change((s) => s.copyWith(reports: [
+      SignalReport(id: 'waiting', point: s.here, level: 'weak',
+          operator: 'jio', tech: '4G', comment: '', minutesAgo: 0),
+    ]));
+    await settle(sync);
+    auth.add(null);
+    await settle(sync);
+    expect(session().reports, isEmpty);
+    auth.add(const Account(id: 'u2'));
+    await settle(sync);
+    expect(session().reports, isEmpty);
+    expect(LocalStore(phone).outbox().single['user'], 'u1');
+    auth.add(const Account(id: 'u1'));
+    await settle(sync);
+    expect(session().reports.single.id, 'waiting');
+  });
+
   test('a contact deleted offline is deleted on the server later', () async {
     contacts.rows.add(ContactRow(id: _uuid(), name: 'Ravi', phone: '100'));
     final sync = await signIn();
@@ -676,15 +696,16 @@ void main() {
     expect(session().contacts.single.phone, '113');
   });
 
-  test("another account's contacts are saved to the new account", () async {
+  test("another account's contacts never enter the new account", () async {
     final sync = await signIn();
     await signOutWithAmma(sync);
     contacts.rows.clear(); // the second account starts empty
 
     auth.add(const Account(id: 'u2', email: 'friend@example.com'));
     await settle(sync);
-    expect(log, contains('contact.add Amma'));
-    expect(session().contacts.single.name, 'Amma');
+    expect(log, isNot(contains('contact.add Amma')));
+    expect(session().contacts, isEmpty);
+    expect(LocalStore(phone).contacts(), isEmpty);
   });
 
   test('phone-only ids remember which account row they came from', () {
@@ -878,18 +899,13 @@ void main() {
     expect(d.changed, [('b', 3)]);
   });
 
-  test('the report box covers every place and route', () {
-    final box = catalogBounds(catalog);
-    for (final p in catalog.places) {
-      expect(
-        p.point.latitude,
-        inInclusiveRange(box.southWest.latitude, box.northEast.latitude),
-      );
-      expect(
-        p.point.longitude,
-        inInclusiveRange(box.southWest.longitude, box.northEast.longitude),
-      );
-    }
+  test('report bounds follow Bengaluru and clamp at map limits', () {
+    final box = reportBounds(const LatLng(12.97, 77.59));
+    expect(box.northEast.latitude, closeTo(13.47, .001));
+    expect(box.southWest.longitude, closeTo(77.09, .001));
+    final edge = reportBounds(const LatLng(89.9, -179.9));
+    expect(edge.northEast.latitude, 90);
+    expect(edge.southWest.longitude, -180);
   });
 }
 

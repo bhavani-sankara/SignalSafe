@@ -38,6 +38,16 @@ void main() {
     expect(find.text('Simulate drive'), findsOneWidget);
     expect(find.byTooltip('End navigation'), findsOneWidget);
 
+    container.read(sessionProvider.notifier).update((s) => s.copyWith(
+      notify: s.notify.copyWith(lossRestore: false, blackspots: false),
+    ));
+    await tester.pump();
+    expect(find.text('All networks: Good'), findsNothing);
+    container.read(sessionProvider.notifier).update((s) => s.copyWith(
+      notify: s.notify.copyWith(lossRestore: true, blackspots: true),
+    ));
+    await tester.pump();
+
     await tester.tap(find.byTooltip('Expand route details'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

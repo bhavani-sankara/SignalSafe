@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'backend/sync.dart';
+import 'backend/backend.dart';
+import 'features/auth/password_recovery.dart';
 import 'core/session.dart';
 import 'core/sim.dart';
 import 'router/app_router.dart';
@@ -18,6 +20,25 @@ class SignalSafeApp extends ConsumerWidget {
     ref.watch(simNetworkProvider);
     final session = ref.watch(sessionProvider);
     final dark = session?.darkMode ?? false;
+    final recovery = ref.watch(recoveryProvider).asData?.value;
+    if (recovery != null) {
+      final auth = ref.read(authRepositoryProvider)!;
+      return MaterialApp(
+        theme: AppTheme.of(dark ? Brightness.dark : Brightness.light),
+        home: PasswordRecovery(
+          key: ValueKey(recovery),
+          save: (password) async {
+            if (auth.currentUser?.id != recovery) throw StateError('Session expired');
+            await auth.changePassword(password);
+            if (ref.mounted) ref.invalidate(recoveryProvider);
+          },
+          cancel: () async {
+            await auth.signOut();
+            if (ref.mounted) ref.invalidate(recoveryProvider);
+          },
+        ),
+      );
+    }
     return MaterialApp.router(
       title: 'SignalSafe',
       debugShowCheckedModeBanner: false,

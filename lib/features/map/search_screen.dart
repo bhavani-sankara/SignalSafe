@@ -925,8 +925,6 @@ String savedPlaceText(Place place, bool already) {
 Future<bool> ensureRouteStart(BuildContext context, WidgetRef ref) async {
   final s = ref.read(sessionProvider);
   if (s == null || s.origin.category != 'origin') return true;
-  final location = ref.read(userLocationProvider);
-  if (location.granted && location.fix != null) return true;
   final fix = await ensureLocation(context, ref, why: LocationWhy.route);
   if (fix != null || !context.mounted) return fix != null;
   final blocked =
