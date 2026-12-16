@@ -46,6 +46,18 @@ Future<ProviderContainer> _pumpMap(
 }
 
 void main() {
+  testWidgets('My location moves closer and respects a closer manual zoom', (tester) async {
+    await _pumpMap(tester);
+    final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
+    await tester.tap(find.byTooltip('My location'));
+    await tester.pump();
+    expect(camera.zoom, 16.5);
+    await camera.moveTo(const LatLng(17, 78), 18);
+    await tester.tap(find.byTooltip('My location'));
+    await tester.pump();
+    expect(camera.zoom, 18);
+  });
+
   testWidgets('Back closes directions and restores the previous camera', (tester) async {
     final c = await _pumpMap(tester);
     final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;

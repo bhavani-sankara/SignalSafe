@@ -98,10 +98,7 @@ class GeolocatorPlatformLocation implements LocationPlatform {
   }
 
   @override
-  Future<LocationAccess> request() =>
-      _requesting ??= _request().whenComplete(() => _requesting = null);
-
-  Future<LocationAccess> _request() async {
+  Future<LocationAccess> request() async {
     try {
       return _fromGeolocator(await Geolocator.requestPermission());
     } catch (_) {
@@ -236,7 +233,10 @@ class UserLocation extends Notifier<UserLocationState> {
   }
 
   /// Shows the system prompt. Remembers that we asked.
-  Future<LocationAccess> request() async {
+  Future<LocationAccess> request() =>
+      _requesting ??= _request().whenComplete(() => _requesting = null);
+
+  Future<LocationAccess> _request() async {
     markAsked();
     final running = _refreshing;
     if (running != null) await running;

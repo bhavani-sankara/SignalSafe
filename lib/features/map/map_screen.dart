@@ -191,7 +191,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ModalRoute.of(context)?.isCurrent != true ||
         Navigator.of(context, rootNavigator: true).canPop() ||
         ref.read(userLocationProvider).granted ||
-        ref.read(userLocationProvider).askedBefore) return;
+        ref.read(userLocationProvider).askedBefore) {
+      return;
+    }
     await showLocationSheet(context);
   }
 

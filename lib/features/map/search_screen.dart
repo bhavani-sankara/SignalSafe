@@ -184,7 +184,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     });
   }
 
-  bool get _current => mounted && ModalRoute.of(context)?.isCurrent == true;
+  bool get _current => ModalRoute.of(context)?.isCurrent == true;
 
   /// Picks [place]. Online, real road routes are fetched first, so the map
   /// opens on the right roads; if that fails we stay here and say so.
@@ -193,7 +193,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (_saving) return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !origin && !await ensureRouteStart(context, ref)) return;
-    if (!_current || _planning != null) return;
+    if (!mounted || !_current || _planning != null) return;
     if (online) {
       setState(() => _planning = place.id);
       try {
@@ -206,7 +206,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         );
         return;
       }
-      if (!_current) return;
+      if (!mounted || !_current) return;
     }
     ref.read(sessionProvider.notifier).update((s) {
       final recent = [
@@ -226,7 +226,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// name and spot, so it's still there after a restart) and goes back.
   Future<void> _save(Place place) async {
     final already = await savePlace(context, ref, place, label: _labelToSave);
-    if (already == null || !_current) return;
+    if (already == null || !mounted || !_current) return;
     final messenger = ScaffoldMessenger.of(context);
     if (_labelToSave != null && widget.mode != 'save') {
       setState(() => _labelToSave = null);
@@ -246,7 +246,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online) {
       final fix = await ensureLocation(context, ref, why: LocationWhy.route);
-      if (!_current) return;
+      if (!mounted || !_current) return;
       if (fix == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -280,7 +280,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         return;
       }
     }
-    if (_current) context.pop(origin.id);
+    if (mounted && _current) context.pop(origin.id);
   }
 
   @override
