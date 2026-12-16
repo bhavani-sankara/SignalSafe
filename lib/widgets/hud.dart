@@ -739,7 +739,6 @@ class RouteStatRow extends StatelessWidget {
 
 IconData categoryIcon(String category) {
   return switch (category) {
-    'tower' => Icons.cell_tower,
     'hospital' => PhosphorIconsRegular.firstAid,
     'police' => PhosphorIconsRegular.shieldChevron,
     'fuel' => PhosphorIconsRegular.gasPump,
