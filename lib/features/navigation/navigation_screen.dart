@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -44,6 +45,20 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   StreamSubscription<Position>? _positions;
   Timer? _expiry;
+  final _arrival = ArrivalGate();
+  int _visited = 0;
+  bool _arrived = false;
+  bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> _requestNotification() async {
+    try {
+      await const MethodChannel('signalsafe/drive').invokeMethod<void>('requestNotification');
+    } on PlatformException {
+      // Guidance can continue when notification permission isn't available.
+    } on MissingPluginException {
+      // Older hosts do not have the notification channel.
+    }
+  }
   late final bool _live;
   LatLng? _fix;
   int? _speed;
@@ -62,12 +77,14 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     if (_live) {
       WidgetsBinding.instance.addObserver(this);
       _listen();
+      if (_android) unawaited(_requestNotification());
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!_live) return;
+    if (!_live || _arrived) return;
+    if (_android && _positions != null) return;
     if (state == AppLifecycleState.resumed) {
       _listen();
     } else if (state == AppLifecycleState.paused ||
@@ -80,7 +97,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   }
 
   void _unavailable(String reason) {
-    if (!mounted) return;
+    if (!mounted || _arrived) return;
+    _arrival.reset();
     _rerouteGate.reset();
     _rerouteFailure = null;
     _offRoute = false;
@@ -104,9 +122,19 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     try {
       _positions =
           Geolocator.getPositionStream(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.bestForNavigation,
-            ),
+            locationSettings: _android
+                ? AndroidSettings(
+                    accuracy: LocationAccuracy.bestForNavigation,
+                    intervalDuration: const Duration(seconds: 1),
+                    foregroundNotificationConfig: const ForegroundNotificationConfig(
+                      notificationTitle: 'SignalSafe navigation',
+                      notificationText: 'Drive is using your location. Tap to return to navigation.',
+                      notificationChannelName: 'Navigation',
+                      enableWakeLock: true,
+                      setOngoing: true,
+                    ),
+                  )
+                : const LocationSettings(accuracy: LocationAccuracy.bestForNavigation),
           ).listen(
             _position,
             onError: (Object _) => _unavailable('Location unavailable'),
@@ -142,6 +170,38 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       _rerouteGate.reset();
       _rerouteFailure = null;
       _rerouteRouteId = session.route.id;
+    }
+    final stops = session.route.options.stops;
+    if (_visited < stops.length && p.accuracy <= 30 &&
+        distance(point, stops[_visited].point) <= 50) {
+      _visited++;
+      _rerouteGate.reset();
+    }
+    if (_arrival.reached(
+      time: p.timestamp,
+      remainingMeters: (1 - (match?.fraction ?? 0)) * session.route.distanceKm * 1000,
+      endMeters: session.route.points.isEmpty ? double.infinity : distance(point, session.route.points.last),
+      accuracy: p.accuracy,
+      onRoute: !off && _visited == stops.length,
+    )) {
+      _arrived = true;
+      _expiry?.cancel();
+      _positions?.cancel();
+      _positions = null;
+      _rerouteGate.reset();
+      _spoken = null;
+      unawaited(_stopGuidance());
+      ref.read(sessionProvider.notifier).update((s) => s.copyWith(navActive: false, navProgress: 1));
+      setState(() {
+        _fix = point;
+        _lastFix = point;
+        _lastProgress = 1;
+        _match = null;
+        _speed = null;
+        _offRoute = false;
+        _status = 'Arrived at ${session.destination.name}';
+      });
+      return;
     }
     if (!off) {
       _rerouteGate.reset();
@@ -223,6 +283,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             bike: original.travelMode == 'bike',
             alternatives: false,
             fresh: true,
+            options: original.route.options.withStops(original.route.options.stops.skip(_visited)),
           )
           .timeout(const Duration(seconds: 20));
       if (!_canApplyReroute(original, token)) return;
@@ -274,6 +335,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         );
       });
       _rerouteGate.reset();
+      _visited = 0;
+      _arrival.reset();
       _rerouteRouteId = route.id;
       _rerouteFailure = null;
       _spoken = null;
@@ -656,7 +719,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                               _instructionCard(
                                 session,
                                 _status ?? turns[turnIndex].$1,
-                                _status == null
+                                _arrived ? PhosphorIconsBold.flagCheckered : _status == null
                                     ? turns[turnIndex].$2
                                     : PhosphorIconsRegular.gps,
                                 _status == null && !hideExtras ? nextTurn : '',
@@ -1437,6 +1500,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       },
       lines: signalRouteLines(session.route, session.operatorFilter, pal),
       markers: [
+        for (final (i, stop) in session.route.options.stops.indexed)
+          if (i >= _visited)
+            MapMarker(point: stop.point, size: const Size.square(30),
+                child: CircleAvatar(child: Text('${i + 1}'))),
         MapMarker(
           point: session.destination.point,
           size: const Size(36, 36),

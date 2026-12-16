@@ -130,6 +130,28 @@ class RouteSegment {
   String levelFor(String operator) => levels[operator] ?? levels['all'] ?? 'none';
 }
 
+class TripOptions {
+  const TripOptions({this.stops = const [], this.avoid = const {}, this.fastest = false});
+  final List<Place> stops;
+  final Set<String> avoid;
+  final bool fastest;
+
+  TripOptions withStops(Iterable<Place> places) =>
+      TripOptions(stops: places.toList(), avoid: avoid, fastest: fastest);
+
+  Map<String, dynamic> toJson() => {
+    'stops': [for (final p in stops) p.toJson()],
+    'avoid': avoid.toList(),
+    'fastest': fastest,
+  };
+
+  factory TripOptions.fromJson(Map? j) => TripOptions(
+    stops: [for (final p in j?['stops'] ?? const []) Place.fromJson(Map<String, dynamic>.from(p))],
+    avoid: Set<String>.from(j?['avoid'] ?? const []),
+    fastest: j?['fastest'] == true,
+  );
+}
+
 class JourneyRoute {
   JourneyRoute({
     required this.id,
@@ -144,6 +166,7 @@ class JourneyRoute {
     required this.segments,
     required this.stats,
     this.maneuvers = const [],
+    this.options = const TripOptions(),
   });
 
   final String id;
@@ -158,6 +181,7 @@ class JourneyRoute {
   final List<RouteSegment> segments;
   final Map<String, Map<String, int>> stats;
   final List<({String text, double km})> maneuvers;
+  final TripOptions options;
 
   factory JourneyRoute.fromJson(Map<String, dynamic> json) => JourneyRoute(
         id: json['id'] as String,
@@ -174,6 +198,7 @@ class JourneyRoute {
         segments: (json['segments'] as List)
             .map((e) => RouteSegment.fromJson(e as Map<String, dynamic>))
             .toList(),
+        options: TripOptions.fromJson(json['options'] as Map?),
         maneuvers: [
           for (final step in json['maneuvers'] as List? ?? const [])
             (text: step[0] as String, km: (step[1] as num).toDouble()),
@@ -204,6 +229,7 @@ class JourneyRoute {
         if(maneuvers.isNotEmpty) 'maneuvers': [
           for (final step in maneuvers) [step.text,step.km],
         ],
+        'options': options.toJson(),
         'stats': stats,
       };
 
@@ -221,6 +247,7 @@ class JourneyRoute {
         segments: segments,
         stats: stats,
         maneuvers: maneuvers,
+        options: options,
       );
 }
 

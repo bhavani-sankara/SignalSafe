@@ -40,6 +40,7 @@ import '../auth/require_account.dart';
 import 'live_routes.dart' show LiveCatalog, planLiveTrip;
 import 'map_sheets.dart';
 import 'map_widgets.dart';
+import 'trip_editor.dart';
 import 'offline_map_sheet.dart';
 import 'voice_search.dart';
 import 'route_signal.dart';
@@ -489,6 +490,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                   onSwap: _swapping
                                       ? null
                                       : () => _swap(session),
+                                  editTrip: ref.watch(backendEnabledProvider)
+                                      ? () => _editTrip(session) : null,
                                   onPreference:
                                       session.catalog.routes.length < 2
                                       ? null
@@ -612,6 +615,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         markers: [
           ..._poiMarkers(context, session, pal, results),
           if (_picked case final picked?) _pickedPin(picked, pal),
+          if (directions)
+            for (final (i, stop) in session.route.options.stops.indexed)
+              MapMarker(point: stop.point, size: const Size.square(32),
+                child: Tooltip(message: stop.name, child: CircleAvatar(child: Text('${i + 1}')))),
           if (directions) ..._routeMarkers(context, session, pal),
           if (showPuck)
             MapMarker(
@@ -1022,6 +1029,30 @@ class _MapScreenState extends ConsumerState<MapScreen>
     context.push('/navigate');
   }
 
+  Future<void> _editTrip(Session session) async {
+    if (_swapping) return;
+    final options = await Navigator.of(context, rootNavigator: true).push<TripOptions>(
+      MaterialPageRoute(builder: (_) => TripEditor(
+        options: session.route.options, start: session.origin, end: session.destination,
+      )),
+    );
+    if (options == null || !mounted) return;
+    setState(() => _swapping = true);
+    try {
+      await planLiveTrip(ref, destination: session.destination, options: options);
+      if (mounted && _mode == MapMode.directions) {
+        _enterDirections(ref.read(sessionProvider)!);
+      }
+    } catch (_) {
+      if (mounted) {
+        _toast(context, 'Could not apply these options. Your previous route is unchanged.',
+            PhosphorIconsRegular.warning);
+      }
+    } finally {
+      if (mounted) setState(() => _swapping = false);
+    }
+  }
+
   bool _swapping = false;
   Future<void> _swap(Session session) async {
     if (_swapping) return;
@@ -1040,6 +1071,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         await planLiveTrip(
           ref,
           origin: session.destination,
+          options: session.route.options.withStops(session.route.options.stops.reversed),
           destination: session.origin,
         );
       }
@@ -1066,6 +1098,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       'origin': coords(s.origin),
       'destination': coords(s.destination),
       'travelmode': 'driving',
+      if (s.route.options.stops.isNotEmpty)
+        'waypoints': s.route.options.stops.map(coords).join('|'),
     });
     final title = '${s.origin.name} → ${s.destination.name}';
     return _shareText(context, title, '$title\n$url');

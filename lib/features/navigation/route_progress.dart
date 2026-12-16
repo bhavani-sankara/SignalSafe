@@ -44,6 +44,27 @@ class RouteProgress {
   }
 }
 
+/// Require two distinct, recent on-route fixes near the end. A parallel
+/// road, an early pass by the destination or a single jump cannot end Drive.
+class ArrivalGate {
+  DateTime? _first;
+  void reset() => _first = null;
+
+  bool reached({required DateTime time, required double remainingMeters,
+      required double endMeters, required double accuracy, required bool onRoute}) {
+    if (!onRoute || accuracy > 25 || remainingMeters > 35 || endMeters > 35) {
+      reset();
+      return false;
+    }
+    final elapsed = time.difference(_first ?? time);
+    if (_first == null || elapsed.isNegative || elapsed.inSeconds > 15) {
+      _first = time;
+      return false;
+    }
+    return elapsed >= const Duration(seconds: 2);
+  }
+}
+
 /// Each step describes the maneuver at its start and distance until the
 /// following maneuver. Never use the number of signal samples as a turn index.
 ({int index, double km}) upcomingTurn(JourneyRoute route, double progress) {

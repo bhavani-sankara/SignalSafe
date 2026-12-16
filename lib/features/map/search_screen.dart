@@ -188,6 +188,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// opens on the right roads; if that fails we stay here and say so.
   Future<void> _choose(Place place, bool origin) async {
     if (_planning != null) return;
+    if (widget.mode == 'stop') {
+      Navigator.of(context).pop(place);
+      return;
+    }
     if (_saving) return _save(place);
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !origin && !await ensureRouteStart(context, ref)) return;
@@ -365,7 +369,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 _query.clear();
                                 _onQuery();
                               } else {
-                                context.pop();
+                                if (widget.mode == 'stop') {
+                                  Navigator.of(context).pop();
+                                } else {
+                                  context.pop();
+                                }
                               }
                             },
                             icon: Icon(
@@ -381,7 +389,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                               onChanged: (_) => _onQuery(),
                               style: TextStyle(fontSize: 16, color: pal.text),
                               decoration: InputDecoration(
-                                hintText: settingOrigin
+                                hintText: widget.mode == 'stop' ? 'Search for a stop' : settingOrigin
                                     ? 'Choose a start point'
                                     : _labelToSave != null
                                     ? 'Set $_labelToSave location'
@@ -436,7 +444,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         : ListView(
                             padding: const EdgeInsets.only(bottom: 24),
                             children: [
-                              if (q.isEmpty && !_saving) ...[
+                              if (q.isEmpty && !_saving && widget.mode != 'stop') ...[
                                 _shortcuts(session, settingOrigin),
                                 Divider(
                                   height: 12,
@@ -496,7 +504,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                   ),
                                 const SizedBox(height: 8),
                               ],
-                              if (q.isEmpty && !_saving && !settingOrigin) ...[
+                              if (q.isEmpty && !_saving && !settingOrigin && widget.mode != 'stop') ...[
                                 _label(context, 'Explore nearby'),
                                 for (final (id, label) in mapCategories)
                                   _row(

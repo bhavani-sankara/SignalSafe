@@ -16,7 +16,7 @@ import {
   limitMessage,
   take,
 } from "../_shared/limits.ts";
-import { isPoint, routesFromOrs, straightKm } from "../_shared/shape.ts";
+import { isPoint, routeOptions, routesFromOrs, straightKm } from "../_shared/shape.ts";
 
 // HeiGIT moved openrouteservice from api.openrouteservice.org to
 // api.heigit.org/openrouteservice (the old host answers 410 Gone since
@@ -50,6 +50,8 @@ Deno.serve(async (req) => {
   if (!isPoint(from) || !isPoint(to)) {
     return json({ error: "from and to need lat and lng" }, 400);
   }
+  const settings = routeOptions(body.stops, body.avoid);
+  if (!settings) return json({ error: "Invalid stops or avoidance options" }, 400);
   const profile = body.mode === "bike" ? "cycling-regular" : "driving-car";
 
   const ask = (alternatives: boolean) =>
@@ -57,7 +59,8 @@ Deno.serve(async (req) => {
       method: "POST",
       headers: { Authorization: key, "Content-Type": "application/json" },
       body: JSON.stringify({
-        coordinates: [[from.lng, from.lat], [to.lng, to.lat]],
+        coordinates: [[from.lng, from.lat], ...settings.via, [to.lng, to.lat]],
+        options: settings.options,
         instructions: true,
         ...(alternatives
           ? {
@@ -83,7 +86,7 @@ Deno.serve(async (req) => {
   );
   if (over) return json({ error: limitMessage(over) }, 429, t.header());
 
-  const wantAlternatives = body.alternatives !== false &&
+  const wantAlternatives = settings.via.length === 0 && body.alternatives !== false &&
     straightKm(from, to) <= ALTERNATIVES_MAX_KM;
 
   try {
@@ -106,11 +109,19 @@ Deno.serve(async (req) => {
       console.error("ORS", res.status, detail);
       return json({ error: "No route found" }, res.status === 404 ? 404 : 502);
     }
-    const routes = await t.time(
-      "shape",
-      async () => routesFromOrs(await res.json()),
-    );
-    return json({ routes }, 200, {
+    const geo = await res.json();
+    const routes = await t.time("shape", async () => routesFromOrs(geo));
+    const feature = geo.features?.[0];
+    const indices = feature?.properties?.way_points ?? [];
+    const snapped = settings.via.length
+      ? indices.slice(1, -1).map((i: number) => {
+        const [lng, lat] = feature.geometry.coordinates[i];
+        return { lat, lng };
+      }) : [];
+    if (snapped.length !== settings.via.length) {
+      return json({ error: "Could not confirm all stops" }, 502);
+    }
+    return json({ routes, snapped, routeOptionsVersion: 1 }, 200, {
       "Cache-Control": "private, max-age=600",
       ...t.header(),
     });
