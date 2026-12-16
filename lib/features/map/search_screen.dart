@@ -197,9 +197,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (online) {
       setState(() => _planning = place.id);
       try {
-        await planLiveTrip(ref, destination: place, asOrigin: origin);
+        await planLiveTrip(
+          ref,
+          destination: place,
+          asOrigin: origin,
+          stillActive: () => mounted && _current,
+        );
       } on Object catch (e) {
-        if (!mounted) return;
+        if (!mounted || !_current) return;
         setState(() => _planning = null);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(routeFailureText(e, place.name))),
@@ -258,16 +263,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         return;
       }
     }
-    ref
-        .read(sessionProvider.notifier)
-        .update((s) => s.copyWith(originId: origin.id));
     final s = ref.read(sessionProvider);
     if (online && s != null) {
       setState(() => _planning = origin.id);
       try {
-        await planLiveTrip(ref, destination: s.destination);
+        await planLiveTrip(
+          ref,
+          destination: s.destination,
+          origin: s.catalog.place(origin.id),
+          stillActive: () => mounted && _current,
+        );
       } on Object {
-        if (!mounted) return;
+        if (!mounted || !_current) return;
         setState(() => _planning = null);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -279,6 +286,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         );
         return;
       }
+    } else {
+      ref.read(sessionProvider.notifier).update(
+        (s) => s.copyWith(originId: origin.id),
+      );
     }
     if (mounted && _current) context.pop(origin.id);
   }

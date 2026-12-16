@@ -1881,13 +1881,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
     bool inCatalog = false,
   }) async {
     // A saved POI can be in the catalog while its route belongs to another trip.
+    final sheet = ModalRoute.of(context);
+    bool active() => mounted && context.mounted && sheet?.isCurrent == true;
     final online = ref.read(placesAndRoutesProvider) != null;
     if (online && !await ensureRouteStart(context, ref)) return false;
+    if (!active()) return false;
     if (online) {
       try {
-        await planLiveTrip(ref, destination: place);
+        await planLiveTrip(ref, destination: place, stillActive: active);
       } on Object catch (e) {
-        if (context.mounted) {
+        if (active()) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(routeFailureText(e, place.name))),
           );
@@ -1895,7 +1898,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         return false;
       }
     }
-    if (!mounted) return false;
+    if (!active()) return false;
     ref.read(sessionProvider.notifier).update((s) {
       final recent = [
         place.name,
