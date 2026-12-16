@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
@@ -40,6 +42,36 @@ class _AppShellState extends State<AppShell> {
     _active = next;
   }
 
+  bool _confirmingExit = false;
+
+  Future<void> _confirmExit() async {
+    if (_confirmingExit) return;
+    _confirmingExit = true;
+    try {
+      final exit = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Exit SignalSafe?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Exit'),
+            ),
+          ],
+        ),
+      );
+      if (exit == true && mounted && shell.currentIndex == 0) {
+        await SystemNavigator.pop();
+      }
+    } finally {
+      _confirmingExit = false;
+    }
+  }
+
   static const _destinations = [
     (
       label: 'Map',
@@ -70,10 +102,16 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     return PopScope<Object?>(
-      canPop: _visited.isEmpty,
+      canPop: _visited.isEmpty && !android,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _visited.isNotEmpty) shell.goBranch(_visited.last);
+        if (didPop) return;
+        if (_visited.isNotEmpty) {
+          shell.goBranch(_visited.last);
+        } else if (android) {
+          _confirmExit();
+        }
       },
       child: LayoutBuilder(
       builder: (context, constraints) {

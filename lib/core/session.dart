@@ -9,10 +9,12 @@ import 'local_store.dart';
 import 'location.dart';
 import 'models.dart';
 
-final catalogProvider = FutureProvider<Catalog>((ref) async {
+final catalogProvider = FutureProvider<Catalog>((ref) => loadCatalog());
+
+Future<Catalog> loadCatalog() async {
   final raw = await rootBundle.loadString('assets/mock/catalog.json');
   return Catalog.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-});
+}
 
 class Session {
   Session({

@@ -76,10 +76,10 @@ Future<String> buildMapStyle(
   MapTiles tiles, {
   AssetBundle? bundle,
 }) async {
-  final base = await mapAssetsBase(bundle: bundle);
-  final json = await (bundle ?? rootBundle).loadString(
-    'assets/map/style-${look.name}.json',
-  );
+  final (base, json) = await (
+    mapAssetsBase(bundle: bundle),
+    (bundle ?? rootBundle).loadString('assets/map/style-${look.name}.json'),
+  ).wait;
   return json
       .replaceAll('{{TILES}}', tiles.sourceUrl)
       .replaceAll('{{GLYPHS}}', '$base/fonts')
@@ -115,15 +115,26 @@ Future<String> _resolveAssetsBase(AssetBundle bundle) async {
           (k.startsWith('assets/map/fonts/') && k.endsWith('.pbf')) ||
           k.startsWith('assets/map/sprites/'),
     );
-    for (final key in keys) {
-      final data = await bundle.load(key);
-      final file = File('${dir.path}/${key.substring('assets/map/'.length)}');
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        flush: true,
-      );
+    // Bound simultaneous reads and writes on first install. Only mark the
+    // assets complete after every worker has finished successfully.
+    final pending = keys.iterator;
+    final folders = <String, Future<Directory>>{};
+    Future<void> copyFiles() async {
+      while (pending.moveNext()) {
+        final key = pending.current;
+        final file = File('${dir.path}/${key.substring('assets/map/'.length)}');
+        await folders.putIfAbsent(
+          file.parent.path,
+          () => file.parent.create(recursive: true),
+        );
+        final data = await bundle.load(key);
+        await file.writeAsBytes(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          flush: true,
+        );
+      }
     }
+    await Future.wait(List.generate(4, (_) => copyFiles()));
     await done.writeAsString('$_assetsVersion');
   }
   return Uri.directory(dir.path).toString().replaceFirst(RegExp(r'/$'), '');

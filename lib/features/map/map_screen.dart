@@ -40,6 +40,7 @@ import '../assistant/assistant_screen.dart' show assistantShowRoute;
 import '../auth/require_account.dart';
 import 'live_routes.dart' show LiveCatalog, planLiveTrip;
 import 'map_sheets.dart';
+import 'nearby_towers.dart';
 import 'map_widgets.dart';
 import 'trip_editor.dart';
 import 'offline_map_sheet.dart';
@@ -167,7 +168,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   bool _essentials = true;
   bool _blackspots = true;
   bool _showTowers = false;
-  final _towerLookup = CellTowerLookup();
+  CellTowerLookup get _towerLookup => ref.read(towerLookupProvider);
   List<CellTower> _towers = const [];
   String? _towerArea;
   int _towerRun = 0;
@@ -355,7 +356,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _fitHelp = category != null;
     setState(() {
       _category = category;
-      _essentials = true;
+      if (category != null && category != 'tower') _essentials = true;
     });
     if (_mode == MapMode.explore) {
       _sheet.snapTo(category == null ? SheetDetent.peek : SheetDetent.half);
@@ -394,20 +395,24 @@ class _MapScreenState extends ConsumerState<MapScreen>
         ? location.fix
         : null;
     final category = _category;
-    final query = here == null ? null : (here: here, category: category);
-    final help = _essentials && query != null
-        ? ref.watch(nearbyHelpProvider(query))
-        : null;
+    final towers = category == 'tower';
+    final showNearby = towers || _essentials;
+    final source = here == null || !showNearby
+        ? null
+        : towers
+        ? nearbyTowersProvider(here)
+        : nearbyHelpProvider((here: here, category: category));
+    final help = source == null ? null : ref.watch(source);
     // Fit only explicit nearby searches. A normal GPS refresh should not
     // move a map the user has panned, or interrupt the route overview.
-    if (query != null && category != null && _mode == MapMode.explore) {
-      ref.listen(nearbyHelpProvider(query), (_, next) {
+    if (source != null && category != null && _mode == MapMode.explore) {
+      ref.listen(source, (_, next) {
         final points = next.asData?.value;
         if (!_fitHelp || _map.touching || points == null || points.isEmpty || _category != category) return;
         _fitHelp = false;
         final height = MediaQuery.sizeOf(context).height;
         _map.fitPoints(
-          [query.here, for (final item in points) item.place.point],
+          [here!, for (final item in points) item.place.point],
           padding: EdgeInsets.fromLTRB(
             44,
             148,
@@ -547,26 +552,34 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       : ExploreBody(
                           key: const ValueKey('explore'),
                           session: session,
-                          showHelp: _essentials,
+                          showHelp: showNearby,
                           category: category,
                           help: results,
-                          helpStatus: query == null
+                          helpStatus: source == null
                               ? (location.locating
                                     ? 'Finding your location…'
+                                    : towers
+                                    ? 'Use your location to find nearby towers.'
                                     : 'Use your location to find nearby help.')
+                              : towers
+                              ? (help?.isLoading == true
+                                    ? 'Finding nearby towers...'
+                                    : help?.hasError == true
+                                    ? 'Cell tower data unavailable.'
+                                    : 'No mapped towers nearby.')
                               : help?.isLoading == true
                               ? 'Finding nearby help…'
                               : help?.hasError == true
                               ? 'Couldn’t load nearby help.'
                               : 'No matching places within 60 km.',
-                          onHelpAction: query == null
+                          onHelpAction: source == null
                               ? (location.locating
                                     ? null
                                     : () => _locate(session))
                               : help?.isLoading == true
                               ? null
-                              : () => ref.invalidate(nearbyHelpProvider(query)),
-                          needsLocation: query == null,
+                              : () => ref.invalidate(source),
+                          needsLocation: here == null,
                           networkKnown: ref.watch(networkKnownProvider),
                           scroll: scroll,
                           physics: physics,
@@ -743,7 +756,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         lines: directions ? _routeLines(session, pal) : const [],
         markers: [
           ..._poiMarkers(context, session, pal, results),
-          if (_showTowers)
+          if (_showTowers && _category != 'tower')
             for (final tower in _towers)
               MapMarker(
                 key: ValueKey('tower-${tower.id}'),
@@ -1410,7 +1423,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
               _essentials,
               () {
                 _essentials = !_essentials;
-                if (!_essentials) _category = null;
+                if (!_essentials && _category != 'tower') _category = null;
               },
             ),
             (
@@ -1849,6 +1862,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   String _categoryWord(String c) => switch (c) {
+    'tower' => 'Cell tower',
     'hospital' => 'Hospital',
     'police' => 'Police',
     'fuel' => 'Fuel',

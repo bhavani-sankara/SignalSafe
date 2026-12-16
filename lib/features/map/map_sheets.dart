@@ -57,7 +57,7 @@ class ExploreHeader extends StatelessWidget {
                 Text(
                   category == null
                       ? locality ?? 'Check a route before you go'
-                      : '${mapCategories.firstWhere((c) => c.$1 == category).$2} nearby',
+                      : '${quickCategories.firstWhere((c) => c.$1 == category).$2} nearby',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -175,6 +175,14 @@ class ExploreBody extends StatelessWidget {
           ),
         if (showHelp) ...[
           if (category == null) const SheetSectionTitle('Help points nearby'),
+          if (category == 'tower' && help.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                'Mapped sites only. Coverage may vary.',
+                style: TextStyle(color: pal.muted, fontSize: 12),
+              ),
+            ),
           if (help.isNotEmpty &&
               (category == 'hospital' || category == 'police'))
             Padding(

@@ -1,9 +1,45 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:signalsafe/features/shell/app_shell.dart';
 
 void main() {
+  testWidgets('Android Back at home exits only after confirmation', (
+    tester,
+  ) async {
+    final router = _router();
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    await tester.pumpAndSettle();
+    var exits = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemNavigator.pop') exits++;
+        return null;
+      },
+    );
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await back();
+    expect(find.text('Exit SignalSafe?'), findsOneWidget);
+    await back();
+    expect(find.byType(AlertDialog), findsNothing);
+    await back();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('map page'), findsOneWidget);
+    expect(exits, 0);
+    await back();
+    await tester.tap(find.text('Exit'));
+    await tester.pumpAndSettle();
+    expect(exits, 1);
+  });
+
   testWidgets('system Back retraces tabs without looping', (tester) async {
     final router = _router();
     addTearDown(router.dispose);

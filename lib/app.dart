@@ -18,8 +18,9 @@ class SignalSafeApp extends ConsumerWidget {
     ref.watch(sessionSyncProvider);
     // Follows the SIM's network until the person picks one in Profile.
     ref.watch(simNetworkProvider);
-    final session = ref.watch(sessionProvider);
-    final dark = session?.darkMode ?? false;
+    final dark = ref.watch(
+      sessionProvider.select((session) => session?.darkMode ?? false),
+    );
     final recovery = ref.watch(recoveryProvider).asData?.value;
     if (recovery != null) {
       final auth = ref.read(authRepositoryProvider)!;

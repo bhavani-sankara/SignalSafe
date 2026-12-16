@@ -380,6 +380,13 @@ const mapCategories = [
   ('pharmacy', 'Pharmacies'),
 ];
 
+// Towers have their own OSM lookup, separate from the five help filters.
+final quickCategories = [
+  mapCategories.first,
+  ('tower', 'Towers'),
+  ...mapCategories.skip(1),
+];
+
 class CategoryChips extends StatelessWidget {
   const CategoryChips({
     super.key,
@@ -405,12 +412,12 @@ class CategoryChips extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         clipBehavior: Clip.none,
-        itemCount: mapCategories.length + lead,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemCount: quickCategories.length + lead,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
           if (index < lead) return _AssistantChip(onTap: onAssistant!);
           final i = index - lead;
-          final (id, label) = mapCategories[i];
+          final (id, label) = quickCategories[i];
           final on = selected == id;
           return Semantics(
             button: true,
@@ -422,7 +429,7 @@ class CategoryChips extends StatelessWidget {
               child: AnimatedContainer(
                 duration: Motion.quick,
                 curve: Motion.enter,
-                padding: const EdgeInsets.only(left: 10, right: 14),
+                padding: const EdgeInsets.only(left: 9, right: 10),
                 decoration: BoxDecoration(
                   color: on ? pal.secondaryContainer : pal.surface,
                   borderRadius: BorderRadius.circular(16),

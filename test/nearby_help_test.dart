@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
@@ -8,11 +9,28 @@ import 'package:signalsafe/backend/places_and_routes.dart';
 import 'package:signalsafe/core/location.dart';
 import 'package:signalsafe/core/session.dart';
 import 'package:signalsafe/features/map/map_screen.dart';
+import 'package:signalsafe/features/map/nearby_towers.dart';
 import 'package:signalsafe/maps/app_map.dart';
+import 'package:signalsafe/maps/cell_towers.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 
 const here = LatLng(17.386, 78.486);
 const target = LatLng(17.388, 78.49);
+
+const towerPoint = LatLng(17.389, 78.49);
+
+class _TowerLookup extends CellTowerLookup {
+  int calls = 0;
+  @override
+  Future<List<CellTower>> nearby(LatLng point) async {
+    expect(point, here);
+    if (++calls == 1) throw StateError('unavailable');
+    return const [
+      CellTower('2', LatLng(17.40, 78.49), 'Far mast', null),
+      CellTower('1', towerPoint, 'Near mast', 'Operator A'),
+    ];
+  }
+}
 
 class _Points implements HelpPointsRepository {
   final calls = <List<String>?>[];
@@ -59,6 +77,85 @@ class _Gps implements LocationPlatform {
 }
 
 void main() {
+  testWidgets(
+    'Towers uses GPS, retries, ranks pins and clears on deselection',
+    (tester) async {
+      await tester.runAsync(
+        () =>
+            (FontLoader('DM Sans')..addFont(
+                  rootBundle.load('assets/fonts/dm_sans/DMSans-SemiBold.ttf'),
+                ))
+                .load(),
+      );
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repo = _Points();
+      final gps = _Gps()..granted = false;
+      final lookup = _TowerLookup();
+      final container = ProviderContainer(
+        overrides: [
+          locationPlatformProvider.overrideWithValue(gps),
+          helpPointsRepositoryProvider.overrideWithValue(repo),
+          towerLookupProvider.overrideWithValue(lookup),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.runAsync(() => container.read(catalogProvider.future));
+      container.read(userLocationProvider.notifier).markAsked();
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.of(Brightness.light),
+            home: const MediaQuery(
+              data: MediaQueryData(
+                size: Size(360, 800),
+                disableAnimations: true,
+              ),
+              child: MapScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls, isEmpty);
+
+      final towers = find.text('Towers');
+      expect(
+        tester.getTopRight(find.text('Hospitals')).dx,
+        lessThan(tester.getTopLeft(towers).dx),
+      );
+      expect(tester.getTopRight(towers).dx, lessThanOrEqualTo(350));
+      await tester.tap(towers);
+      await tester.pumpAndSettle();
+      expect(find.text('Locate me'), findsOneWidget);
+      expect(lookup.calls, 0);
+      gps.granted = true;
+      await container.read(userLocationProvider.notifier).refresh();
+      await tester.pumpAndSettle();
+      expect(find.text('Cell tower data unavailable.'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Towers nearby'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Near mast')).dy,
+        lessThan(tester.getTopLeft(find.text('Far mast')).dy),
+      );
+      bool hasPin() => tester
+          .widget<AppMap>(find.byType(AppMap))
+          .markers
+          .any((m) => m.point == towerPoint);
+      expect(hasPin(), isTrue);
+      expect(repo.calls, isEmpty);
+      await tester.tap(towers);
+      await tester.pumpAndSettle();
+      expect(find.text('Towers nearby'), findsNothing);
+      expect(hasPin(), isFalse);
+    },
+  );
+
   test(
     'every category asks for road ranking, with real RPC fallback on failure',
     () async {
