@@ -46,6 +46,23 @@ Future<ProviderContainer> _pumpMap(
 }
 
 void main() {
+  testWidgets('Back closes directions and restores the previous camera', (tester) async {
+    final c = await _pumpMap(tester);
+    final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
+    const before = LatLng(17.42, 78.42);
+    await camera.moveTo(before, 17);
+    c.read(sessionProvider.notifier).update((s) => s.copyWith(destinationId: 'srisailam'));
+    c.read(directionsRequestProvider.notifier).open();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byTooltip('Swap start and destination'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Where to?'), findsOneWidget);
+    expect(camera.center, before);
+    expect(camera.zoom, 17);
+  });
+
   testWidgets('community report map markers expose accessible targets', (
     tester,
   ) async {

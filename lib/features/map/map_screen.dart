@@ -85,6 +85,57 @@ class MapScreen extends ConsumerStatefulWidget {
 class _MapScreenState extends ConsumerState<MapScreen>
     with TickerProviderStateMixin {
   final _map = AppMapController();
+  static const _streetZoom = 16.5;
+  int _cameraAction = 0;
+  bool _initialCenter = true;
+  bool _fitHelp = false;
+  ({LatLng center, double zoom, double bearing})? _exploreView;
+
+  void _takeCamera() {
+    _cameraAction++;
+    _initialCenter = false;
+    _fitHelp = false;
+  }
+
+  void _centerOn(LatLng point) {
+    _map.moveTo(point, math.max(_streetZoom, _map.zoom ?? 0.0),
+        padding: EdgeInsets.zero, duration: Motion.of(context, Motion.recenter));
+  }
+
+  LocalHistoryEntry? _back;
+  void _syncBack() {
+    if (!mounted) return;
+    final needed = _mode == MapMode.directions || _category != null ||
+        (_sheet.isAttached && _sheet.detent != SheetDetent.peek);
+    if (!needed) {
+      final old = _back;
+      _back = null;
+      old?.remove();
+    } else if (_back == null) {
+      final route = ModalRoute.of(context);
+      if (route == null) return;
+      final entry = LocalHistoryEntry(
+        impliesAppBarDismissal: false,
+        onRemove: () {
+          if (!mounted || _back == null) return;
+          _back = null;
+          if (_sheet.detent == SheetDetent.full) {
+            _sheet.snapTo(SheetDetent.half);
+          } else if (_mode == MapMode.directions) {
+            final session = ref.read(sessionProvider);
+            if (session != null) _exitDirections(session);
+          } else if (_category != null) {
+            _selectHelp(null);
+          } else {
+            _sheet.snapTo(SheetDetent.peek);
+          }
+          _syncBack();
+        },
+      );
+      _back = entry;
+      route.addLocalHistoryEntry(entry);
+    }
+  }
   final _sheet = SpringSheetController();
 
   /// 0 → 1 over the staged directions reveal: routes draw, then bubbles pop.
@@ -122,6 +173,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void initState() {
     super.initState();
     if (_mode == MapMode.directions) _reveal.value = 1;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncBack());
     unawaited(_firstLocationAsk());
   }
 
@@ -135,32 +187,34 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (access == LocationAccess.granted) return;
     // Let the map settle on screen first so the sheet has context.
     await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (!mounted || ref.read(userLocationProvider).askedBefore) return;
+    if (!mounted || !TickerMode.of(context) ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        Navigator.of(context, rootNavigator: true).canPop() ||
+        ref.read(userLocationProvider).granted ||
+        ref.read(userLocationProvider).askedBefore) return;
     await showLocationSheet(context);
   }
 
   /// My location: centre on the phone, asking for location if needed.
   Future<void> _locate(Session session) async {
+    _takeCamera();
+    final action = _cameraAction;
     if (!ref.read(backendEnabledProvider)) {
-      _map.moveTo(
-        session.here,
-        13,
-        duration: Motion.of(context, Motion.recenter),
-      );
+      _centerOn(session.here);
       return;
     }
-    // Centre on what we know right away, then on the fresh fix.
     final known = ref.read(userLocationProvider).fix;
-    if (known != null) {
-      _map.moveTo(known, 15, duration: Motion.of(context, Motion.recenter));
-    }
+    if (known != null) _centerOn(known);
     final fix = await ensureLocation(context, ref, why: LocationWhy.locate);
-    if (!mounted || fix == null) return;
-    _map.moveTo(fix, 15, duration: Motion.of(context, Motion.recenter));
+    if (!mounted || fix == null || action != _cameraAction || _map.touching) return;
+    if (known == null || distance(known, fix) > 10) _centerOn(fix);
   }
 
   @override
   void dispose() {
+    final old = _back;
+    _back = null;
+    old?.remove();
     _bearing.dispose();
     _reveal.dispose();
     _sheet.dispose();
@@ -173,6 +227,11 @@ class _MapScreenState extends ConsumerState<MapScreen>
   /// becomes the from/to card, the camera glides out to fit the route, the
   /// routes draw themselves, and the time/signal bubbles pop in last.
   void _enterDirections(Session session) {
+    _takeCamera();
+    final center = _map.center;
+    if (_mode == MapMode.explore && center != null) {
+      _exploreView = (center: center, zoom: _map.zoom ?? _streetZoom, bearing: _map.bearing);
+    }
     final reduced = Motion.reduced(context);
     setState(() {
       _mode = MapMode.directions;
@@ -190,31 +249,39 @@ class _MapScreenState extends ConsumerState<MapScreen>
     } else {
       _reveal.forward(from: 0);
     }
+    _syncBack();
     _fitRoutes(session);
   }
 
   void _exitDirections(Session session) {
+    _takeCamera();
     setState(() => _mode = MapMode.explore);
     _reveal.value = 0;
     _sheet.snapTo(SheetDetent.peek);
+    _syncBack();
+    final saved = _exploreView;
+    _exploreView = null;
     _map.moveTo(
-      session.here,
-      11.5,
+      saved?.center ?? session.here,
+      saved?.zoom ?? _streetZoom,
+      bearing: saved?.bearing ?? 0,
+      padding: EdgeInsets.zero,
       duration: Motion.of(context, Motion.recenter),
     );
   }
 
   void _fitRoutes(Session session) {
-    final all = [for (final r in session.catalog.routes) ...r.points];
+    final size = MediaQuery.sizeOf(context);
+    final safe = MediaQuery.paddingOf(context);
+    final side = (size.width * .09).clamp(22.0, 48.0).toDouble();
     _map.fitPoints(
-      all,
-      // Wide side margins so time bubbles on the outer routes stay on
-      // screen.
+      session.route.points,
+      maxZoom: 17.5,
       padding: EdgeInsets.fromLTRB(
-        96,
-        170,
-        96,
-        DirectionsBody.halfHeight + MediaQuery.paddingOf(context).bottom + 24,
+        side,
+        math.min(safe.top + 120, size.height * .28),
+        side + 8,
+        math.min(DirectionsBody.halfHeight + safe.bottom + 12, size.height * .52),
       ),
       duration: Motion.of(context, Motion.camera),
     );
@@ -227,15 +294,21 @@ class _MapScreenState extends ConsumerState<MapScreen>
     ref
         .read(sessionProvider.notifier)
         .update((s) => s.copyWith(selectedRouteId: id));
+    _takeCamera();
+    final session = ref.read(sessionProvider);
+    if (session != null) _fitRoutes(session);
   }
 
   void _selectHelp(String? category) {
+    _takeCamera();
+    _fitHelp = category != null;
     setState(() {
       _category = category;
       _essentials = true;
     });
     if (_mode == MapMode.explore) {
       _sheet.snapTo(category == null ? SheetDetent.peek : SheetDetent.half);
+      _syncBack();
     }
   }
 
@@ -260,8 +333,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
         _locality = null;
         _localityFix = null;
       }
-      if (prev == null && fix != null && _mode == MapMode.explore) {
-        _map.moveTo(fix, 13, duration: Motion.of(context, Motion.recenter));
+      if (_initialCenter && fix != null && _mode == MapMode.explore && !_map.touching) {
+        _initialCenter = false;
+        _centerOn(fix);
       }
     });
     final location = ref.watch(userLocationProvider);
@@ -278,7 +352,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
     if (query != null && category != null && _mode == MapMode.explore) {
       ref.listen(nearbyHelpProvider(query), (_, next) {
         final points = next.asData?.value;
-        if (points == null || points.isEmpty || _category != category) return;
+        if (!_fitHelp || _map.touching || points == null || points.isEmpty || _category != category) return;
+        _fitHelp = false;
         final height = MediaQuery.sizeOf(context).height;
         _map.fitPoints(
           [query.here, for (final item in points) item.place.point],
@@ -326,6 +401,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
               SpringSheet(
                 controller: _sheet,
+                onDetentChanged: (_) => _syncBack(),
                 // Peek: handle + title row (+ the pill footer in Drive).
                 peekHeight: directions ? 22 + DirectionsHeader.height + 65 : 88,
                 halfFraction: 0.42,
@@ -574,7 +650,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
       builder: (context, _) => AppMap(
         controller: _map,
         initialCenter: session.here,
-        initialZoom: directions ? 8.4 : 11.5,
+        initialZoom: directions ? 8.4 :
+            (showPuck && ref.read(backendEnabledProvider) ? _streetZoom : 11.5),
         look: dark ? MapLook.dark : MapLook.light,
         onBearing: (angle) {
           if (mounted) _bearing.value = (angle + 180) % 360 - 180;
@@ -583,9 +660,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         onReady: () {
           if (directions) _fitRoutes(session);
         },
-        onUserMove: () {
-          if (_map.isAnimating) _map.stop();
-        },
+        onUserMove: _takeCamera,
         // Like Google Maps: tap a place the map draws (a shop, a hospital,
         // a town name) to open it; long-press anywhere to drop a pin.
         onFeatureTap: (f) => _mapPlace(context, f),
@@ -1377,6 +1452,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     String? busy; // 'directions' or 'start' while routes load
     final height = MediaQuery.sizeOf(context).height;
     final initial = (350 / height).clamp(.42, .78);
+    _takeCamera();
     final before = _map.center;
     final zoom = _map.zoom ?? 13;
     setState(() {
@@ -1459,7 +1535,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             ref,
                             place,
                           );
-                          if (already != null && sheetContext.mounted) {
+                          if (already != null && sheetContext.mounted && ModalRoute.of(sheetContext)?.isCurrent == true) {
                             Navigator.pop(sheetContext);
                             _toast(
                               context,
@@ -1498,7 +1574,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                         place,
                         inCatalog: inCatalog,
                       );
-                      if (!sheetContext.mounted) return;
+                      if (!sheetContext.mounted || ModalRoute.of(sheetContext)?.isCurrent != true) return;
                       if (!ok) {
                         setPills(() => busy = null);
                         return;

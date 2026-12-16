@@ -98,7 +98,10 @@ class GeolocatorPlatformLocation implements LocationPlatform {
   }
 
   @override
-  Future<LocationAccess> request() async {
+  Future<LocationAccess> request() =>
+      _requesting ??= _request().whenComplete(() => _requesting = null);
+
+  Future<LocationAccess> _request() async {
     try {
       return _fromGeolocator(await Geolocator.requestPermission());
     } catch (_) {
@@ -218,7 +221,13 @@ class UserLocation extends Notifier<UserLocationState> {
 
   /// Re-reads the permission without prompting, and takes a fix if allowed.
   /// Call when the app comes back from Settings.
-  Future<LocationAccess> refresh() async {
+  Future<LocationAccess>? _refreshing;
+  Future<LocationAccess>? _requesting;
+
+  Future<LocationAccess> refresh() => _requesting ??
+      (_refreshing ??= _refresh().whenComplete(() => _refreshing = null));
+
+  Future<LocationAccess> _refresh() async {
     final access = await _currentAccess();
     if (!ref.mounted) return access;
     state = state.copyWith(access: access);
@@ -229,11 +238,17 @@ class UserLocation extends Notifier<UserLocationState> {
   /// Shows the system prompt. Remembers that we asked.
   Future<LocationAccess> request() async {
     markAsked();
-    if (!await _platform.servicesOn()) {
+    final running = _refreshing;
+    if (running != null) await running;
+    if (!ref.mounted) return LocationAccess.denied;
+    final enabled = await _platform.servicesOn();
+    if (!ref.mounted) return LocationAccess.denied;
+    if (!enabled) {
       state = state.copyWith(access: LocationAccess.servicesOff);
       return LocationAccess.servicesOff;
     }
     var access = await _platform.check();
+    if (!ref.mounted) return access;
     if (access == LocationAccess.denied) access = await _platform.request();
     if (!ref.mounted) return access;
     state = state.copyWith(access: access);
