@@ -149,6 +149,7 @@ JourneyRoute journeyFromPlanned(
     via: roads.skip(1).join(' · '),
     distanceKm: planned.distanceKm,
     durationMin: planned.durationMin,
+    options: planned.options,
     connectivityScore: score,
     recommended: false,
     outlook: noneKm < 1
@@ -206,6 +207,7 @@ JourneyRoute _recommended(JourneyRoute r) => JourneyRoute(
   segments: r.segments,
   stats: r.stats,
   maneuvers: r.maneuvers,
+  options: r.options,
 );
 
 /// A searched place in the app's Place shape. Ids are prefixed so they
@@ -247,19 +249,30 @@ Future<void> planLiveTrip(
   bool Function()? stillActive,
   bool asOrigin = false,
   Place? origin,
+  TripOptions? options,
 }) async {
   final api = ref.read(placesAndRoutesProvider);
   final session = ref.read(sessionProvider);
   if (api == null || session == null) return;
   final from = asOrigin ? destination : origin ?? session.origin;
   final to = asOrigin ? session.destination : destination;
+  final settings = options ?? (asOrigin || to.id == session.destinationId
+      ? session.route.options : const TripOptions());
   final planned = await api
-      .route(from.point, to.point)
+      .route(from.point, to.point, options: settings)
       .timeout(const Duration(seconds: 20));
+  if (!ref.context.mounted) return;
   if (planned.isEmpty) throw const NoRouteFound();
   // Back can dismiss the requesting screen while the network is busy.
   if (!ref.context.mounted || stillActive?.call() == false) return;
   final routes = journeysFromPlanned(planned, signal: ref.read(signalProvider));
+  final op = session.operatorFilter;
+  int weak(JourneyRoute r) => r.segments.where((s) =>
+      const {'weak', 'none'}.contains(s.levelFor(op))).fold<int>(0, (sum, s) => sum + s.min);
+  final choice = routes.reduce((a, b) {
+    if (!settings.fastest && weak(a) != weak(b)) return weak(a) < weak(b) ? a : b;
+    return a.durationMin <= b.durationMin ? a : b;
+  });
   ref
       .read(sessionProvider.notifier)
       .update(
@@ -267,7 +280,7 @@ Future<void> planLiveTrip(
           catalog: s.catalog.withLive(place: destination, routes: routes),
           originId: from.id,
           destinationId: asOrigin ? s.destinationId : destination.id,
-          selectedRouteId: routes.firstWhere((r) => r.recommended).id,
+          selectedRouteId: choice.id,
         ),
       );
 }

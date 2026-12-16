@@ -116,6 +116,19 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/drive")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "requestNotification") {
+                    result.notImplemented()
+                } else {
+                    val permission = "android.permission.POST_NOTIFICATIONS"
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(arrayOf(permission), 0x5357)
+                    }
+                    result.success(null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/voice_search")
             .setMethodCallHandler { call, result ->
                 if (call.method == "recognize") recognizePlace(result)

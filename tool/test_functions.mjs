@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import {
   isPoint,
+  routeOptions,
   nearFirst,
   wantsJoinedRetry,
   withJoined,
@@ -18,6 +19,13 @@ assert.equal(isPoint({ lat: 17.4, lng: 78.3 }), true);
 assert.equal(isPoint({ lat: 97, lng: 0 }), false);
 assert.equal(isPoint({ lat: "17", lng: 78 }), false);
 assert.equal(isPoint(null), false);
+
+assert.equal(routeOptions([{ lat: 100, lng: 0 }]), null);
+assert.equal(routeOptions([], ["unknown"]), null);
+assert.equal(routeOptions(Array(6).fill({ lat: 1, lng: 2 })), null);
+assert.deepEqual(routeOptions([{lat: 3, lng: 4}, {lat: 5, lng: 6}], ["ferries"]), {
+  via: [[4, 3], [6, 5]], options: { avoid_features: ["ferries"] },
+});
 
 const line = Array.from({ length: 1000 }, (_, i) => i);
 const t = thin(line, 50);

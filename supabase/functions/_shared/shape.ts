@@ -26,6 +26,19 @@ export function isPoint(p: unknown): p is LatLng {
   );
 }
 
+// Validate before spending routing quota. Keep the supplied stop order.
+export function routeOptions(stops: unknown = [], avoid: unknown = []) {
+  if (!Array.isArray(stops) || stops.length > 5 || !stops.every(isPoint) ||
+      !Array.isArray(avoid) || avoid.length > 3 ||
+      !avoid.every((v) => ["tollways", "highways", "ferries"].includes(v))) {
+    return null;
+  }
+  return {
+    via: stops.map((p) => [p.lng, p.lat]),
+    options: avoid.length ? { avoid_features: [...new Set(avoid)] } : undefined,
+  };
+}
+
 /**
  * Keeps at most [max] points of a line, always keeping the first and last.
  * Long routes come back with thousands of points; the phone only needs

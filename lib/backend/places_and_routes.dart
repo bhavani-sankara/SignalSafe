@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/models.dart' show TripOptions, Place;
 import 'backend.dart';
 import 'lookup_cache.dart';
 
@@ -67,9 +68,12 @@ class PlannedRoute {
     required this.durationMin,
     required this.points,
     required this.steps,
+    this.options = const TripOptions(),
   });
 
-  factory PlannedRoute.fromJson(Map<String, dynamic> j) => PlannedRoute(
+  final TripOptions options;
+  factory PlannedRoute.fromJson(Map<String, dynamic> j, {TripOptions options = const TripOptions()}) => PlannedRoute(
+    options: options,
     distanceKm: (j['distanceKm'] as num).toDouble(),
     durationMin: (j['durationMin'] as num).toInt(),
     points: [
@@ -293,7 +297,15 @@ class PlacesAndRoutes {
     bool bike = false,
     bool alternatives = true,
     bool fresh = false,
+    TripOptions options = const TripOptions(),
   }) async {
+    final stops = options.stops;
+    final avoid = options.avoid.toList()..sort();
+    final custom = stops.isNotEmpty || avoid.isNotEmpty;
+    if (stops.isNotEmpty) alternatives = false;
+    final suffix = custom
+        ? '|v1|${avoid.join(",")}|${stops.map((p) => "${p.point.latitude},${p.point.longitude}").join(";")}'
+        : '';
     final data = await _ask(
       'route',
       {
@@ -301,21 +313,35 @@ class PlacesAndRoutes {
         'to': {'lat': to.latitude, 'lng': to.longitude},
         'mode': bike ? 'bike' : 'car',
         'alternatives': alternatives,
+        if (avoid.isNotEmpty) 'avoid': avoid,
+        if (stops.isNotEmpty) 'stops': [
+          for (final p in stops) {'lat': p.point.latitude, 'lng': p.point.longitude},
+        ],
       },
       // Rerouting uses an exact GPS origin instead of the rounded cache.
       key: fresh
-          ? 'fresh|${from.latitude},${from.longitude}|${to.latitude},${to.longitude}|$bike|$alternatives'
-          : _routeKey(from, to, bike, alternatives),
+          ? 'fresh|${from.latitude},${from.longitude}|${to.latitude},${to.longitude}|$bike|$alternatives$suffix'
+          : _routeKey(from, to, bike, alternatives) + suffix,
       cache: fresh ? null : routes,
       maxAge: routeMaxAge,
       // "No route" isn't kept: it may be a hiccup worth asking again.
       worthKeeping: (d) =>
+          (!custom || d['routeOptionsVersion'] == 1) &&
           d['routes'] is List && (d['routes'] as List).isNotEmpty,
     );
     final list = (data as Map)['routes'] as List? ?? const [];
+    final snapped = data['snapped'] as List? ?? const [];
+    if (custom && (data['routeOptionsVersion'] != 1 || snapped.length != stops.length)) {
+      throw StateError('Routing service did not confirm the trip options');
+    }
+    final confirmed = options.withStops([
+      for (final (i, p) in stops.indexed)
+        Place(id: p.id, name: p.name, category: p.category, subtitle: p.subtitle,
+          point: LatLng((snapped[i]['lat'] as num).toDouble(), (snapped[i]['lng'] as num).toDouble())),
+    ]);
     return [
       for (final r in list)
-        PlannedRoute.fromJson(Map<String, dynamic>.from(r as Map)),
+        PlannedRoute.fromJson(Map<String, dynamic>.from(r as Map), options: confirmed),
     ];
   }
 }

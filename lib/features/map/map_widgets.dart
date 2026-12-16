@@ -217,6 +217,7 @@ class FromToCard extends StatelessWidget {
     required this.onDestination,
     required this.onSwap,
     this.onPreference,
+    this.editTrip,
   });
 
   final String origin;
@@ -226,6 +227,7 @@ class FromToCard extends StatelessWidget {
   final VoidCallback onDestination;
   final VoidCallback? onSwap;
   final ValueChanged<bool>? onPreference;
+  final VoidCallback? editTrip;
 
   @override
   Widget build(BuildContext context) {
@@ -282,7 +284,13 @@ class FromToCard extends StatelessWidget {
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (onPreference != null)
+              if (editTrip != null)
+                IconButton(
+                  tooltip: 'Route options',
+                  onPressed: editTrip,
+                  icon: Icon(PhosphorIconsRegular.slidersHorizontal, color: pal.text, size: 20),
+                )
+              else if (onPreference != null)
                 PopupMenuButton<bool>(
                   tooltip: 'Route options',
                   icon: Icon(
