@@ -1039,7 +1039,6 @@ class DirectionsBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        divider,
         stagger(title('${operatorLabel(op)} signal on the way')),
         stagger(
           Padding(

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/services.dart' show EventChannel, PlatformException;
 
 import 'package:flutter/material.dart';
@@ -111,6 +112,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   ({LatLng center, double zoom, double bearing})? _exploreView;
 
   void _takeCamera() {
+    _overview = null;
     _cameraAction++;
     _initialCenter = false;
     _fitHelp = false;
@@ -258,6 +260,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   @override
   void initState() {
     super.initState();
+    _sheet.addListener(_followSheet);
     if (_mode == MapMode.directions) _reveal.value = 1;
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncBack());
     unawaited(_firstLocationAsk());
@@ -306,6 +309,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     _towerStatus.dispose();
     _bearing.dispose();
     _reveal.dispose();
+    _sheet.removeListener(_followSheet);
     _sheet.dispose();
     super.dispose();
   }
@@ -359,21 +363,81 @@ class _MapScreenState extends ConsumerState<MapScreen>
     );
   }
 
-  void _fitRoutes(Session session) {
-    final size = MediaQuery.sizeOf(context);
-    final safe = MediaQuery.paddingOf(context);
-    final side = (size.width * .09).clamp(22.0, 48.0).toDouble();
-    _map.fitPoints(
-      session.route.points,
-      maxZoom: 17.5,
-      padding: EdgeInsets.fromLTRB(
-        side,
-        math.min(safe.top + 120, size.height * .28),
-        side + 8,
-        math.min(DirectionsBody.halfHeight + safe.bottom + 12, size.height * .52),
-      ),
-      duration: Motion.of(context, Motion.camera),
+  RouteOverview? _overview;
+  bool _openingSheet = false;
+  bool _framePending = false;
+  Rect? _lastViewport;
+
+  Future<void> _fitRoutes(Session session) async {
+    final action = _cameraAction;
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.postFrameCallbacks) {
+      await binding.endOfFrame;
+    }
+    if (!mounted || _mode != MapMode.directions || action != _cameraAction ||
+        !_map.isReady || _map.touching || !_sheet.isAttached) return;
+
+    _overview = RouteOverview(
+      origin: session.origin.point,
+      path: session.route.points,
+      destination: session.destination.point,
     );
+    _lastViewport = null;
+    _openingSheet = _sheet.detent == SheetDetent.half;
+    // The initial camera glide and the incoming sheet have different curves.
+    // Aim straight at the resting height until the user takes over the sheet.
+    _positionOverview(_sheet.heightAt(_sheet.detent), Motion.of(context, Motion.camera));
+  }
+
+  void _followSheet() {
+    if (_overview == null || _framePending) return;
+    _framePending = true;
+    void update(Duration _) {
+      _framePending = false;
+      if (!mounted || _overview == null || !_sheet.isAttached ||
+          _map.touching || !_map.isReady) return;
+      final height = _sheet.height;
+      if (_openingSheet && _sheet.detent == SheetDetent.half &&
+          _sheet.isSettling && (height - _sheet.heightAt(SheetDetent.half)).abs() > .5) {
+        return;
+      }
+      _openingSheet = false;
+      // The spring already supplies the interpolation. Starting a fresh
+      // animation at every pointer event would lag behind the user's hand.
+      _positionOverview(height, Duration.zero);
+    }
+
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.postFrameCallbacks) {
+      update(Duration.zero);
+    } else {
+      binding.addPostFrameCallback(update);
+    }
+  }
+
+  void _positionOverview(double height, Duration duration) {
+    final size = context.size ?? MediaQuery.sizeOf(context);
+    final safe = MediaQuery.paddingOf(context);
+    final top = safe.top + 108; // From/to card and its top margin.
+    final half = _sheet.heightAt(SheetDetent.half);
+    final normalHeight = size.height - top - half;
+    // Once the sheet covers most of the map, let the details slide over
+    // the route instead of fitting the whole trip into a sliver.
+    final minHeight = math.max(180.0, normalHeight * .6);
+    final available = size.height - top - math.max(height, _sheet.heightAt(SheetDetent.peek));
+    final viewport = normalHeight > 0
+        ? Rect.fromLTRB(safe.left, top, size.width - safe.right,
+            top + math.max(math.min(normalHeight, minHeight), available))
+        : safe.deflateRect(Offset.zero & size);
+    if (viewport == _lastViewport) return;
+    _lastViewport = viewport;
+    unawaited(_overview!.showOn(
+      _map,
+      size: size,
+      viewport: viewport,
+      referenceHeight: normalHeight > 0 ? normalHeight : viewport.height,
+      duration: duration,
+    ));
   }
 
   /// A route-preference chip changed: apply it and switch to whichever route

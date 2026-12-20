@@ -127,6 +127,101 @@ const _placeLayers = [
 /// (256-pixel) zoom everywhere; only the MapLibre calls convert.
 const _mlZoomOffset = 1.0;
 
+Offset _world(LatLng p, double zoom) {
+  final scale = 256 * math.pow(2, zoom).toDouble();
+  final x = (p.longitude + 180) / 360 * scale;
+  final lat = p.latitude.clamp(-85.0, 85.0) * math.pi / 180;
+  final y =
+      (1 - math.log(math.tan(lat) + 1 / math.cos(lat)) / math.pi) / 2 * scale;
+  return Offset(x, y);
+}
+
+LatLng _unworld(Offset o, double zoom) {
+  final scale = 256 * math.pow(2, zoom).toDouble();
+  final lon = o.dx / scale * 360 - 180;
+  final n = math.pi - 2 * math.pi * o.dy / scale;
+  final lat = 180 / math.pi * math.atan(0.5 * (math.exp(n) - math.exp(-n)));
+  return LatLng(lat, lon);
+}
+
+/// Project the road geometry once per selection, not once per drag frame.
+class RouteOverview {
+  RouteOverview._(this.start, this.end, this.bounds);
+
+  factory RouteOverview({
+    required LatLng origin,
+    required List<LatLng> path,
+    required LatLng destination,
+  }) {
+    final start = _world(origin, 0);
+    final end = _world(destination, 0);
+    var bounds = Rect.fromPoints(start, end);
+    for (final point in path) {
+      final p = _world(point, 0);
+      bounds = bounds.expandToInclude(Rect.fromPoints(p, p));
+    }
+    return RouteOverview._(start, end, bounds);
+  }
+
+  final Offset start, end;
+  final Rect bounds;
+
+  Future<void> showOn(
+    AppMapController map, {
+    required Size size,
+    required Rect viewport,
+    required Duration duration,
+    double? referenceHeight,
+  }) {
+    // The pin extends 40 px above its anchor. Only spend that extra
+    // space if the destination is actually near the northern edge.
+    final side = (viewport.width * .05).clamp(20.0, 36.0);
+    final width = math.max(1.0, viewport.width - 2 * side);
+    double scaleFor(double height) => math.min(
+      math.pow(2, 17.5).toDouble(),
+      math.min(width / bounds.width, math.max(1.0, height) / bounds.height),
+    );
+    // Pick corner clearances once at the normal sheet height. Rechecking
+    // them against a moving edge would cause visible jumps mid-drag.
+    final reference = referenceHeight ?? viewport.height;
+    final initial = scaleFor(reference - 36);
+    double top = (46 - (end.dy - bounds.top) * initial).clamp(18.0, 46.0);
+    double bottom = 18;
+    // Keep pins clear of the floating buttons in the two right corners.
+    // A diagonal route can still use the entire width in between them.
+    for (final pin in [start, end]) {
+      final delta = (pin - bounds.center) * initial;
+      if (viewport.center.dx + delta.dx < size.width - 78) continue;
+      if (reference * .44 + delta.dy < 100) {
+        top = pin == end ? 100 : 80;
+      }
+      if (reference * .56 - delta.dy < 76) bottom = 76;
+    }
+    final room = math.max(0.0, viewport.height - 48);
+    if (room < top + bottom) {
+      final factor = room / (top + bottom);
+      top *= factor;
+      bottom *= factor;
+    }
+    final scale = scaleFor(viewport.height - top - bottom);
+    final half = bounds.height * scale / 2;
+    final y = (viewport.top + viewport.height * .44).clamp(
+      viewport.top + top + half,
+      math.max(viewport.top + top + half, viewport.bottom - bottom - half),
+    );
+    final focus = Offset(viewport.center.dx, y.toDouble());
+    final center = bounds.center + (size.center(Offset.zero) - focus) / scale;
+    return map.moveTo(
+      _unworld(center, 0),
+      math.log(scale) / math.ln2,
+      duration: duration,
+      padding: EdgeInsets.zero,
+      bearing: 0,
+      pitch: 0,
+    );
+  }
+}
+
 /// Moves the map's camera. Create one per screen, hand it to [AppMap].
 ///
 /// Zoom levels are the usual web-map ones (13 is a town, 16 a street), the
@@ -842,23 +937,6 @@ class _StandInCamera implements _Camera {
 
   @override
   bool get isAnimating => false;
-
-  static Offset _world(LatLng p, double zoom) {
-    final scale = 256 * math.pow(2, zoom).toDouble();
-    final x = (p.longitude + 180) / 360 * scale;
-    final lat = p.latitude.clamp(-85.0, 85.0) * math.pi / 180;
-    final y =
-        (1 - math.log(math.tan(lat) + 1 / math.cos(lat)) / math.pi) / 2 * scale;
-    return Offset(x, y);
-  }
-
-  static LatLng _unworld(Offset o, double zoom) {
-    final scale = 256 * math.pow(2, zoom).toDouble();
-    final lon = o.dx / scale * 360 - 180;
-    final n = math.pi - 2 * math.pi * o.dy / scale;
-    final lat = 180 / math.pi * math.atan(0.5 * (math.exp(n) - math.exp(-n)));
-    return LatLng(lat, lon);
-  }
 
   @override
   List<Offset> toScreen(List<LatLng> points) {

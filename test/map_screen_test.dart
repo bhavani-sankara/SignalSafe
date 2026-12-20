@@ -58,6 +58,70 @@ void main() {
     expect(camera.zoom, 18);
   });
 
+  testWidgets('Opening directions frames the selected route above the sheet', (tester) async {
+    final c = await _pumpMap(tester);
+    c.read(sessionProvider.notifier).update((s) => s.copyWith(destinationId: 'srisailam'));
+    c.read(directionsRequestProvider.notifier).open();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    final session = c.read(sessionProvider)!;
+    final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
+    final sheet = tester.widget<SpringSheet>(find.byType(SpringSheet)).controller;
+    final visible = Rect.fromLTRB(19, 105, 393, 915 - sheet.height);
+    for (final p in [session.origin.point, ...session.route.points, session.destination.point]) {
+      expect(visible.contains(camera.toScreen(p)!), isTrue, reason: 'Point outside route preview: $p');
+    }
+    expect(camera.toScreen(session.destination.point)!.dy, greaterThan(145));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Sheet follows the drag until the user moves the map', (tester) async {
+    final c = await _pumpMap(tester);
+    c.read(sessionProvider.notifier).update((s) => s.copyWith(destinationId: 'srisailam'));
+    c.read(directionsRequestProvider.notifier).open();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 600));
+    final app = tester.widget<AppMap>(find.byType(AppMap));
+    final camera = app.controller;
+    final sheet = tester.widget<SpringSheet>(find.byType(SpringSheet)).controller;
+    final halfZoom = camera.zoom!;
+    final halfCenter = camera.center!;
+    final drag = await tester.startGesture(Offset(205, 915 - sheet.height + 12));
+    await drag.moveBy(const Offset(0, -30));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, -100));
+    await tester.pump();
+    expect(camera.zoom!, lessThan(halfZoom));
+    final duringDrag = camera.zoom!;
+    await drag.moveBy(const Offset(0, -45));
+    await tester.pump();
+    expect(camera.zoom!, lessThan(duringDrag));
+    await drag.up();
+    Future<void> snap(SheetDetent target) async {
+      sheet.snapTo(target);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+    await snap(SheetDetent.full);
+    expect(camera.zoom!, greaterThan(halfZoom - 1.5));
+    await snap(SheetDetent.peek);
+    expect(camera.zoom!, greaterThanOrEqualTo(halfZoom));
+    expect(camera.center, isNot(halfCenter));
+    await snap(SheetDetent.half);
+    expect(camera.zoom!, closeTo(halfZoom, .01));
+    app.onUserMove!();
+    const selected = LatLng(17.41, 78.5);
+    await camera.moveTo(selected, 16);
+    await snap(SheetDetent.peek);
+    await snap(SheetDetent.full);
+    expect(camera.center, selected);
+    expect(camera.zoom, 16);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Back closes directions and restores the previous camera', (tester) async {
     final c = await _pumpMap(tester);
     final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;

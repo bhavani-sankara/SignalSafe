@@ -17,6 +17,9 @@ class SpringSheetController extends ChangeNotifier {
   /// Current visible height of the sheet, in logical pixels.
   double get height => _state?._height ?? 0;
 
+  /// Where the sheet will settle, including navigation and system insets.
+  double heightAt(SheetDetent detent) => _state?._px(detent) ?? 0;
+
   /// 0 at the half detent, 1 at full. Used to fade chrome out as the sheet
   /// takes over the screen.
   double get expansion => _state?._expansion ?? 0;
@@ -25,6 +28,8 @@ class SpringSheetController extends ChangeNotifier {
   double get lift => _state?._lift ?? 0;
 
   SheetDetent get detent => _state?._detent ?? SheetDetent.half;
+
+  bool get isSettling => _state?._anim.isAnimating ?? false;
 
   bool get isAttached => _state != null;
 
