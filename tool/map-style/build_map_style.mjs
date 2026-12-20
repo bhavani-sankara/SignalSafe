@@ -648,7 +648,7 @@ function style(look, c) {
     Object.assign(hood.layout, {
       'text-font': fonts.bold,
       'text-size': grow([[11, 10.5], [13, 11.5], [16, 14]], 1.15),
-      'text-letter-spacing': .075,
+      'text-letter-spacing': ['case', ['has', 'name:te'], 0, .075],
       'text-padding': 5,
     });
     for (const type of ['neighbourhood', 'village', 'town', 'city']) {
@@ -657,6 +657,18 @@ function style(look, c) {
       layout['text-line-height'] = 1.28;
       layout['text-padding'] = 4;
       layout['text-max-width'] = 10;
+    }
+    // Keep the usual marker anchor free at local scales. City labels
+    // sit diagonally below their point, clear of the destination pin.
+    Object.assign(layer('place-city').layout, {
+      'text-variable-anchor': ['top-right', 'top-left', 'top'],
+      'text-radial-offset': grow([[7, .15], [10, 1.15]], 1),
+    });
+    for (const type of ['neighbourhood', 'village', 'town']) {
+      Object.assign(layer('place-' + type).layout, {
+        'text-anchor': 'top',
+        'text-offset': [0, 1.6],
+      });
     }
     const road = layer('road-label');
     road.minzoom = 11;
