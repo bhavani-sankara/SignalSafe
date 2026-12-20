@@ -909,6 +909,24 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final op = session.operatorFilter;
 
     if (_drawT >= 1) {
+      if (session.origin.category != 'origin') {
+        markers.add(MapMarker(
+          key: const ValueKey('route-origin'),
+          point: session.origin.point,
+          size: const Size.square(20),
+          child: Semantics(
+            label: 'Start, ${session.origin.name}',
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: pal.surface,
+                border: Border.all(color: pal.text, width: 4),
+                boxShadow: softShadow(context),
+              ),
+            ),
+          ),
+        ));
+      }
       markers.add(_destinationPin(context, session, pal));
     }
 
@@ -1130,10 +1148,16 @@ class _MapScreenState extends ConsumerState<MapScreen>
               onTap: () => _placeSheet(context, session.destination),
               child: Align(
                 alignment: Alignment.bottomCenter,
-                child: Icon(
-                  PhosphorIconsFill.mapPin,
-                  size: 40,
-                  color: pal.destination,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Icon(PhosphorIconsFill.mapPin, size: 44, color: Colors.white,
+                        shadows: const [Shadow(color: Colors.black26,
+                            blurRadius: 5, offset: Offset(0, 2))]),
+                    Icon(PhosphorIconsFill.mapPin, size: 40, color: pal.destination),
+                    const Positioned(top: 12, child: Icon(Icons.circle,
+                        size: 12, color: Colors.white)),
+                  ],
                 ),
               ),
             ),

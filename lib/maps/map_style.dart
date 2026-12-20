@@ -115,7 +115,7 @@ Future<String> mapAssetsBase({AssetBundle? bundle}) =>
         });
 
 /// Bump when the fonts or icons in assets/map change, so phones copy again.
-const _assetsVersion = 1;
+const _assetsVersion = 2;
 
 Future<String> _resolveAssetsBase(AssetBundle bundle) async {
   if (kIsWeb) return Uri.base.resolve('assets/assets/map').toString();

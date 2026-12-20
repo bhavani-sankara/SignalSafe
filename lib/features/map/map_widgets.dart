@@ -643,11 +643,12 @@ class RouteBubble extends StatelessWidget {
         child: AnimatedContainer(
           duration: Motion.standard,
           curve: Motion.enter,
-          padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           decoration: BoxDecoration(
             color: selected ? pal.beacon : pal.surface,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: softShadow(context, strength: 1.4),
+            border: Border.all(color: selected ? pal.surface : pal.border),
+            borderRadius: BorderRadius.circular(11),
+            boxShadow: softShadow(context, strength: selected ? 1.8 : 1.3),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -657,7 +658,9 @@ class RouteBubble extends StatelessWidget {
                 style: TextStyle(
                   color: fg,
                   fontWeight: FontWeight.w700,
-                  fontSize: 13,
+                  fontSize: selected ? 15 : 14,
+                  height: 1.15,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
               Container(
@@ -673,7 +676,7 @@ class RouteBubble extends StatelessWidget {
                 low
                     ? PhosphorIconsRegular.wifiSlash
                     : PhosphorIconsFill.cellSignalHigh,
-                size: 13,
+                size: 15,
                 color: selected
                     ? Colors.white
                     : low

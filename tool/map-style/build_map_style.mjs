@@ -19,57 +19,56 @@ const fonts = {
   italic: ['NotoSans-Italic'],
 };
 
-// Light: calm and pastel, so routes, pins and signal colours carry the
-// meaning. Pale grey land, white roads, soft green parks, soft blue water,
-// pale amber highways.
+// A cool neutral base separates land, water and streets without competing
+// with SignalSafe's network colours. Dark navigation keeps its own palette.
 const light = {
-  background: '#F4F3F0',
-  wood: '#D7EDD4',
-  grass: '#DDEFD9',
-  park: '#D3EED3',
+  background: '#F7F8FA',
+  wood: '#BDE8CE',
+  grass: '#D4F2E2',
+  park: '#C5EFD5',
   sand: '#F3EBD6',
   ice: '#FFFFFF',
-  wetland: '#D9ECE4',
-  hospital: '#FBE4E4',
-  school: '#F3EEE0',
-  industrial: '#ECEBEE',
-  commercial: '#F1EEEA',
+  wetland: '#C5E8E1',
+  hospital: '#FAE8EA',
+  school: '#F6F1E4',
+  industrial: '#EBEDF3',
+  commercial: '#F4F1F8',
   cemetery: '#E2EBDD',
-  stadium: '#DDEFD9',
+  stadium: '#D1F1DF',
   military: '#EDE9E6',
-  aeroway: '#E9EBF0',
-  runway: '#DCDFE6',
-  water: '#A9D5F5',
-  building: '#E7E5E1',
-  buildingOutline: '#DEDCD8',
-  rail: '#CFCDCA',
-  boundary: '#A9A7B0',
-  path: '#D6D3CE',
+  aeroway: '#E8ECF9',
+  runway: '#D3DBF0',
+  water: '#8EDBEC',
+  building: '#E8EAED',
+  buildingOutline: '#DDE1E6',
+  rail: '#B4C1CF',
+  boundary: '#A1ADBC',
+  path: '#CCD5DB',
   minor: '#FFFFFF',
-  major: '#FFFFFF',
-  highway: '#FBE7A6',
-  minorCasing: '#E0DEDA',
-  majorCasing: '#D6D4D0',
-  highwayCasing: '#E2C66F',
-  tunnel: '#F2F1EE',
-  tunnelHighway: '#F7EBC4',
-  roadLabel: '#5F6368',
-  minorRoadLabel: '#80868B',
+  major: '#D1DBE5',
+  highway: '#A5B8D1',
+  minorCasing: '#DFE5EA',
+  majorCasing: '#CBD6E2',
+  highwayCasing: '#96ACC8',
+  tunnel: '#E9EEF4',
+  tunnelHighway: '#C7D5E6',
+  roadLabel: '#46576A',
+  minorRoadLabel: '#657487',
   halo: '#FFFFFF',
-  waterLabel: '#5B8DB8',
+  waterLabel: '#24758B',
   placeLabel: '#3C4043',
-  subplaceLabel: '#7A7F85',
+  subplaceLabel: '#536375',
   stateLabel: '#9AA0A6',
   countryLabel: '#80868B',
   addressLabel: '#9AA0A6',
   poi: {
-    food: '#C26A1B',
+    food: '#AC5512',
     health: '#C5221F',
     safety: '#3367D6',
-    transport: '#3367D6',
-    nature: '#3B8A47',
-    shop: '#7B5BB5',
-    other: '#6B7075',
+    transport: '#416782',
+    nature: '#237748',
+    shop: '#146AB3',
+    other: '#536879',
   },
 };
 
@@ -161,7 +160,17 @@ const width = {
 const casing = (w) => w.map(([z, v]) => [z, v + (z < 12 ? 0.6 : z < 15 ? 1.4 : 2.4)]);
 
 // Which road classes draw with which widths and colours.
-const roads = (c) => [
+// Show arterial roads between motorways and residential streets. Match
+// casings and fills through bridges and tunnels at fractional zoom levels.
+const dayRoads = [
+  { id: 'service', classes: ['service', 'track', 'raceway', 'busway'], w: width.service, min: 13, fill: light.minor, casing: light.minorCasing },
+  { id: 'minor', classes: ['minor'], w: [[11, .6], [13, 1.6], [15, 4.5], [18, 16]], min: 11, fill: light.minor, casing: light.minorCasing },
+  { id: 'collector', classes: ['tertiary'], w: [[9, .5], [11, 1.1], [13, 2.8], [15, 6], [18, 20]], min: 9, fill: '#E2E8EE', casing: '#D9E1EA' },
+  { id: 'major', classes: ['secondary'], w: [[7, .5], [10, 1.4], [12, 2.6], [15, 7], [18, 24]], min: 7, fill: light.major, casing: light.majorCasing },
+  { id: 'primary', classes: ['primary'], w: [[6, .5], [10, 1.8], [12, 3.4], [15, 8], [18, 26]], min: 6, fill: '#B7C8DC', casing: '#ABBED5' },
+  { id: 'highway', classes: ['motorway', 'trunk'], w: [[5, .7], [9, 2], [12, 4.2], [15, 10], [18, 28]], min: 5, fill: light.highway, casing: light.highwayCasing },
+];
+const roads = (c) => c === light ? dayRoads : [
   { id: 'service', classes: ['service', 'track', 'raceway', 'busway'], w: width.service, min: 13, fill: c.minor, casing: c.minorCasing },
   { id: 'minor', classes: ['minor'], w: width.minor, min: 11, fill: c.minor, casing: c.minorCasing },
   { id: 'major', classes: ['primary', 'secondary', 'tertiary'], w: width.major, min: 7, fill: c.major, casing: c.majorCasing },
@@ -264,6 +273,16 @@ const poiMatch = (pick, fallback) => [
   ['get', 'class'],
   ...Object.entries(poiKinds).flatMap(([k, v]) => [k, pick(v)]),
   fallback,
+];
+
+// Only show a second line where the tile actually has a different Telugu
+// name. Keep it smaller and avoid applying Latin letter spacing to Telugu.
+const telugu = ['coalesce', ['get', 'name:te'], ''];
+const localName = [
+  'format', name, {},
+  ['case', ['all', ['!=', telugu, ''], ['!=', telugu, name]],
+    ['concat', '\n', telugu], ''],
+  { 'font-scale': .86, 'text-color': '#526576' },
 ];
 
 function style(look, c) {
@@ -619,6 +638,58 @@ function style(look, c) {
       paint: { 'text-color': c.countryLabel, ...textHalo },
     },
   ];
+
+  if (look === 'light') {
+    const layer = id => layers.find(item => item.id === id);
+    const hood = layer('place-neighbourhood');
+    hood.minzoom = 11;
+    hood.filter = ['any', cls('suburb', 'quarter'),
+      ['all', ['>=', ['zoom'], 12], hood.filter]];
+    Object.assign(hood.layout, {
+      'text-font': fonts.bold,
+      'text-size': grow([[11, 10.5], [13, 11.5], [16, 14]], 1.15),
+      'text-letter-spacing': .075,
+      'text-padding': 5,
+    });
+    for (const type of ['neighbourhood', 'village', 'town', 'city']) {
+      const { layout } = layer('place-' + type);
+      layout['text-field'] = localName;
+      layout['text-line-height'] = 1.28;
+      layout['text-padding'] = 4;
+      layout['text-max-width'] = 10;
+    }
+    const road = layer('road-label');
+    road.minzoom = 11;
+    road.filter = ['all', road.filter, ['any', ['>=', ['zoom'], 12],
+      cls('primary', 'trunk', 'motorway')]];
+    road.layout['text-size'] = grow([[11, 10], [14, 12], [17, 14]], 1.15);
+    const poi = layer('poi');
+    poi.minzoom = 11;
+    const rank = ['coalesce', ['get', 'rank'], 99];
+    poi.filter = ['all', ['has', 'name'], ['any',
+      ['all', cls('railway', 'airport', 'ferry_terminal'), ['<=', rank, 8]],
+      ['all', ['>=', ['zoom'], 12], cls('hospital', 'university', 'stadium', 'park', 'mall'), ['<=', rank, 5]],
+      ['all', ['>=', ['zoom'], 13], cls('fuel', 'police', 'pharmacy', 'college', 'school', 'museum'), ['<=', rank, 5]],
+      ['all', ['>=', ['zoom'], 14], poi.filter],
+    ]];
+    Object.assign(poi.layout, {
+      'symbol-sort-key': rank,
+      'icon-size': grow([[11, .82], [14, 1], [17, 1.15]], 1),
+      'icon-padding': 4,
+      'text-size': grow([[11, 10.5], [14, 11.5], [17, 13]], 1),
+      'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+      'text-radial-offset': 1.08,
+      'text-padding': 3,
+      'text-max-width': 9,
+    });
+    delete poi.layout['text-offset'];
+    delete poi.layout['text-anchor'];
+    for (const [key, value] of [['icon-image', 'supermarket'], ['text-color', c.poi.shop]]) {
+      const match = (key === 'icon-image' ? poi.layout : poi.paint)[key];
+      match.splice(-1, 0, 'mall', value);
+    }
+    poi.layout['icon-image'].splice(-1, 0, 'university', 'university');
+  }
 
   return {
     version: 8,

@@ -1033,7 +1033,7 @@ class _MarkerStack extends StatelessWidget {
     Rect box(int i, Offset at) {
       final m = markers[i];
       if (m.routeLabel) {
-        return Rect.fromCenter(center: at, width: 90, height: 36);
+        return Rect.fromCenter(center: at, width: m.size.width, height: m.size.height);
       }
       return Rect.fromCenter(
         center: at + Offset(0, m.alignment.y == 1 ? -12 : 0),
@@ -1057,7 +1057,8 @@ class _MarkerStack extends StatelessWidget {
         if (!anchor.isFinite) continue;
         var at = anchor;
         if (pass == 1) {
-          for (final dy in const [0.0, -40.0, 40.0, -80.0, 80.0]) {
+          // Leave the signal segments visible directly beneath each time.
+          for (final dy in const [-23.0, 23.0, -65.0, 65.0, 0.0]) {
             at = anchor + Offset(0, dy);
             if (!placed.any(box(i, at).overlaps)) break;
           }

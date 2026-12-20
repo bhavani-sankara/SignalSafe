@@ -4,7 +4,11 @@
   "type": "module",
   "description": "Builds the app's MapLibre styles for OpenMapTiles vector tiles (OpenFreeMap).",
   "scripts": {
-    "build": "node build_map_style.mjs && gl-style-validate ../../assets/map/style-light.json ../../assets/map/style-dark.json"
+    "build": "node build_map_style.mjs && gl-style-validate ../../assets/map/style-light.json ../../assets/map/style-dark.json",
+    "icons": "node day_icons.mjs"
   },
-  "devDependencies": { "@maplibre/maplibre-gl-style-spec": "26.8.0" }
+  "devDependencies": {
+    "@maplibre/maplibre-gl-style-spec": "26.8.0",
+    "sharp": "^0.34.5"
+  }
 }
