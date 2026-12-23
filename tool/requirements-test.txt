@@ -1,0 +1,15 @@
+cryptography
+h3>=4.2,<5
+joblib
+mapbox-vector-tile
+numpy
+osmium
+pandas<3
+pillow
+psutil
+pyarrow
+rasterio
+requests
+scikit-learn
+scipy
+shapely>=2

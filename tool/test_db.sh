@@ -2,7 +2,7 @@
 # Runs the Supabase migrations + seed on a throwaway local Postgres (with
 # PostGIS) and then supabase/tests/database_test.sql.
 #
-# Needs Postgres 15+ and PostGIS installed (apt: postgresql-16-postgis-3).
+# Needs Postgres 15+ with PostGIS, pg_cron and pg_net installed.
 # With the Supabase CLI and Docker you can instead run `supabase db reset`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,6 +25,12 @@ cleanup() { run "$PG_BIN/pg_ctl" -D "$DATA" -m immediate stop >/dev/null 2>&1 ||
 trap cleanup EXIT
 
 run "$PG_BIN/initdb" -D "$DATA" -A trust -U postgres >/dev/null
+# Exercise real schedule creation without dispatching any background jobs.
+cat >> "$DATA/postgresql.conf" <<'CONF'
+shared_preload_libraries = 'pg_cron,pg_net'
+cron.database_name = 'postgres'
+cron.launch_active_jobs = off
+CONF
 run "$PG_BIN/pg_ctl" -D "$DATA" -o "-p $PORT -k /tmp -c wal_level=logical" -l "$DATA/log" start >/dev/null
 
 PSQL=(psql -h /tmp -p "$PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -q)

@@ -215,7 +215,13 @@ void main() {
       }
 
       await choose(Icons.directions_bike_rounded);
-      expect(find.text('Start'), findsNothing);
+      // The signal chart also has a Start axis label.
+      final startAction = find.descendant(
+        of: find.byType(DirectionsFooter),
+        matching: find.text('Start'),
+      );
+      expect(startAction, findsNothing);
+      expect(find.text('Cancel route change').hitTestable(), findsOneWidget);
       expect(inHeader(find.text('Finding route…')), findsOneWidget);
       expect(arrival, findsNothing);
       await choose(Icons.moped_rounded);
@@ -245,7 +251,7 @@ void main() {
       await choose(Icons.directions_car_rounded);
       expect(c.read(sessionProvider)!.route, same(route));
       expect(find.textContaining('Car route unavailable'), findsOneWidget);
-      expect(find.text('Start'), findsOneWidget);
+      expect(startAction.hitTestable(), findsOneWidget);
       await choose(Icons.directions_bus_rounded);
       expect(
         find.textContaining('Estimated from mapped transit lines'),
