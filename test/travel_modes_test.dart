@@ -180,8 +180,9 @@ void main() {
       final header = find.byType(DirectionsHeader);
       Finder inHeader(Finder child) =>
           find.descendant(of: header, matching: child);
-      final arrival = inHeader(find.textContaining('Arrive around'));
+      final arrival = inHeader(find.textContaining('arrive around'));
       expect(arrival, findsOneWidget);
+      expect(inHeader(find.text('Drive')), findsOneWidget);
       final actions = inHeader(find.byType(IconButton));
       expect(actions, findsNWidgets(2));
       for (final size in tester.elementList(actions).map((e) => e.size!)) {
@@ -194,6 +195,12 @@ void main() {
       expect(sheet.contains(modes.center), isTrue);
       expect(tester.getBottomLeft(arrival).dy, lessThanOrEqualTo(modes.top));
       expect(modes.top, greaterThan(780 * .65));
+      final centers = ['Car', 'Motorbike', 'Scooter', 'Bicycle', 'Bus']
+          .map((label) => tester.getCenter(inHeader(find.text(label))).dx)
+          .toList();
+      for (var i = 1; i < centers.length; i++) {
+        expect(centers[i] - centers[i - 1], closeTo(modes.width / 5, 0.5));
+      }
       expect(
         tester.getBottomLeft(find.byType(FromToCard)).dy,
         lessThan(tester.getTopLeft(find.byTooltip('Map layers')).dy),
@@ -237,7 +244,10 @@ void main() {
       );
       expect(arrival, findsOneWidget);
       expect(inHeader(find.text('3h 15m')), findsOneWidget);
-      expect(inHeader(find.textContaining('175 km')), findsOneWidget);
+      expect(inHeader(find.textContaining('(175 km)')), findsOneWidget);
+      final duration = tester.getRect(inHeader(find.text('3h 15m')));
+      expect(duration.top, greaterThanOrEqualTo(modes.bottom + 12));
+      expect(duration.left, closeTo(sheet.left + 20, 0.5));
       // A separate time bubble belongs on the map, outside the sheet.
       expect(
         find.descendant(

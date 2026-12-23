@@ -14,8 +14,10 @@ class TravelModes extends StatelessWidget {
     super.key,
     required this.selected,
     required this.onChanged,
+    this.underlined = false,
   });
 
+  final bool underlined;
   final RoadMode? selected;
   final ValueChanged<RoadMode?>? onChanged;
 
@@ -27,7 +29,9 @@ class TravelModes extends StatelessWidget {
     Widget tab(RoadMode? mode, IconData icon) {
       final active = selected == mode;
       final label = mode?.label ?? 'Bus';
-      final color = active ? pal.onSecondaryContainer : pal.muted;
+      final color = active
+          ? (underlined ? pal.beacon : pal.onSecondaryContainer)
+          : pal.muted;
       return Semantics(
         button: true,
         selected: active,
@@ -37,36 +41,51 @@ class TravelModes extends StatelessWidget {
         onTap: onChanged == null ? null : () => onChanged!(mode),
         child: Material(
           animationDuration: Motion.of(context, Motion.quick),
-          color: active ? pal.secondaryContainer : Colors.transparent,
+          color: active && !underlined ? pal.secondaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(13),
           child: InkWell(
             borderRadius: BorderRadius.circular(13),
             onTap: onChanged == null ? null : () => onChanged!(mode),
             child: Container(
               constraints: const BoxConstraints(minWidth: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              padding: EdgeInsets.symmetric(horizontal: underlined ? 2 : 6),
               height: height,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  Icon(icon, size: 18, color: color),
-                  const SizedBox(height: 2),
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.1,
-                          color: color,
-                          fontWeight: active
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
+                  if (underlined && active)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: FractionallySizedBox(
+                        widthFactor: 0.62,
+                        child: Container(height: 3, color: pal.beacon),
                       ),
                     ),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, size: 18, color: color),
+                      const SizedBox(height: 2),
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.1,
+                              color: color,
+                              fontWeight: active
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -76,23 +95,33 @@ class TravelModes extends StatelessWidget {
       );
     }
 
+    final tabs = [
+      tab(RoadMode.car, Icons.directions_car_rounded),
+      tab(RoadMode.motorcycle, Icons.two_wheeler_rounded),
+      tab(RoadMode.scooter, Icons.moped_rounded),
+      tab(RoadMode.bicycle, Icons.directions_bike_rounded),
+      tab(null, Icons.directions_bus_rounded),
+    ];
     return LayoutBuilder(
-      builder: (context, bounds) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: bounds.maxWidth),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      builder: (context, bounds) {
+        if (underlined && bounds.maxWidth >= 48 * tabs.length) {
+          return Row(
             children: [
-              tab(RoadMode.car, Icons.directions_car_rounded),
-              tab(RoadMode.motorcycle, Icons.two_wheeler_rounded),
-              tab(RoadMode.scooter, Icons.moped_rounded),
-              tab(RoadMode.bicycle, Icons.directions_bike_rounded),
-              tab(null, Icons.directions_bus_rounded),
+              for (final item in tabs) Expanded(child: item),
             ],
+          );
+        }
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: bounds.maxWidth),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: tabs,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

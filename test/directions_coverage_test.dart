@@ -87,7 +87,9 @@ void main() {
           find.bySemanticsLabel('Destination ${session.destination.name}'),
           findsNothing,
         );
-        final summary = find.textContaining('without strength data');
+        final summary = find.text('Jio coverage · 144.0 km without strength data');
+        expect(summary, findsOneWidget);
+        expect(tester.getTopLeft(summary).dx, closeTo(44, 0.5));
         final heading = find.text('Jio signal on the way');
         final gap =
             tester.getTopLeft(heading).dy - tester.getBottomLeft(summary).dy;
