@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,10 +28,17 @@ class StudyTest(unittest.TestCase):
             study.register('north','Other',[(5,6)],['1-coverage-2026'])
 
     def test_overlap(self):
-        import sys
-        with patch.dict(sys.modules,{'psutil':unittest.mock.MagicMock()}):
-            import live_dashboard as monitor
-        with sqlite3.connect(self.path/'queue.sqlite') as db:
+        import collection_progress as progress
+
+        catalog, active = study.catalog()
+        self.assertEqual(active, 'south')
+        self.assertEqual(catalog['north']['tiles'], [[1, 2]])
+        self.assertEqual(catalog['south']['tiles'], [[1, 2], [3, 4]])
+        self.assertEqual(catalog['south']['layers'], ['1-coverage-2026'])
+
+        # The dashboard now reports national progress regardless of the
+        # active study. Count shared jobs once, and distinct layers separately.
+        with closing(sqlite3.connect(self.path/'queue.sqlite')) as db:
             db.executescript("""
                 create table jobs(layer,z,x,y,state,points);
                 create table cooldown(until_ts);
@@ -39,21 +47,28 @@ class StudyTest(unittest.TestCase):
                    ('1-coverage-2026',15,5,6,'todo',0),
                    ('2-coverage-2026',15,1,2,'done',80);
             """)
-        db.close()
-        with patch.object(monitor,'TRAI',self.path):
-            q = monitor.queue(*study.catalog())
-            with patch.object(monitor,'workers',return_value=set()), patch.object(
-                    monitor,'read_index',return_value='example.pbf'), patch.object(
-                    monitor,'tiles',return_value=[]), patch.object(monitor,'DEM',self.path):
-                (self.path/'catalog-30.txt').touch()
-                self.assertIsNone(monitor.snapshot()['model'])
-                self.assertEqual(monitor.snapshot('north')['selected'],'north')
-                self.assertEqual(monitor.snapshot('india')['trai']['scope']['points'],152)
-        self.assertEqual(q['areas']['north']['checked'],1)
-        self.assertEqual(q['scope']['checked'],2)
-        self.assertEqual(q['scope']['points'],72)
-        self.assertEqual(q['points'],152)
-        self.assertEqual(q['pending'],1)
+        land = self.path/'land.sqlite'
+        with closing(sqlite3.connect(land)) as db:
+            db.executescript("""
+                create table jobs(op,tech,x,y,state);
+                create table cooldown(op,until_ts);
+            """)
+        (self.path/'v4').mkdir()
+        with closing(sqlite3.connect(self.path/'v4/udt.sqlite')) as db:
+            db.executescript("create table jobs(done); create table cells(id);")
+
+        with patch.multiple(progress, BASE=self.path, TRAI=self.path,
+                            LAND=land, DEM=self.path, LOG=self.path/'log.json'):
+            for key in ('north', 'south'):
+                study.activate(key)
+                sample = progress.sample(record=False)
+                self.assertEqual(sample['counts']['todo'], 1)
+                self.assertEqual(sample['counts']['empty'], 1)
+                report = progress.report(set(), snapshot=sample)
+                self.assertEqual(report['points'], 152)
+                self.assertEqual(report['sources'][0]['done'], 3)
+                self.assertEqual(report['sources'][0]['total'], 4)
+                self.assertIn('1 queued', report['sources'][0]['detail'])
 
 
 if __name__ == '__main__':

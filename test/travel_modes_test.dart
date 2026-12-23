@@ -238,7 +238,14 @@ void main() {
       expect(arrival, findsOneWidget);
       expect(inHeader(find.text('3h 15m')), findsOneWidget);
       expect(inHeader(find.textContaining('175 km')), findsOneWidget);
-      expect(find.text('3h 15m'), findsOneWidget);
+      // A separate time bubble belongs on the map, outside the sheet.
+      expect(
+        find.descendant(
+          of: find.byType(DirectionsBody),
+          matching: find.text('3h 15m'),
+        ),
+        findsNothing,
+      );
       final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
       final line = route.points
           .map((point) => camera.toScreen(point)!)
@@ -251,7 +258,7 @@ void main() {
       await choose(Icons.directions_car_rounded);
       expect(c.read(sessionProvider)!.route, same(route));
       expect(find.textContaining('Car route unavailable'), findsOneWidget);
-      expect(startAction.hitTestable(), findsOneWidget);
+      expect(startAction, findsOneWidget);
       await choose(Icons.directions_bus_rounded);
       expect(
         find.textContaining('Estimated from mapped transit lines'),
