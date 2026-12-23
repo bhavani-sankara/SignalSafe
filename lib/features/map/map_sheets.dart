@@ -682,14 +682,14 @@ class _TripMetrics extends StatelessWidget {
             formatDuration(route.durationMin),
             style: TextStyle(
               color: pal.text,
-              fontSize: 23,
-              height: 1.12,
+              fontSize: 21,
+              height: 1.15,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.4,
             ),
           ),
           Text(
-            '  ·  ${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
+            '  (${km.toStringAsFixed(km < 10 ? 1 : 0)} km)',
             style: TextStyle(color: pal.muted, fontSize: 16, height: 1.1),
           ),
           if (tag != null)
@@ -705,7 +705,10 @@ class _TripMetrics extends StatelessWidget {
 
 /// Live trips keep the time and distance visible at every sheet height.
 class DirectionsHeader extends StatelessWidget {
-  static const liveHeight = 60.0 + TravelModes.height + 2;
+  static const _titleHeight = 48.0;
+  static const _metricsHeight = 40.0;
+  static const liveHeight =
+      _titleHeight + TravelModes.height + 2 + _metricsHeight;
   static const height = 64.0;
 
   const DirectionsHeader({
@@ -733,64 +736,68 @@ class DirectionsHeader extends StatelessWidget {
     );
     final time = MaterialLocalizations.of(context).formatTimeOfDay(arrive);
     if (modes != null) {
+      final mode = pending ?? session.travelMode;
+      final actionStyle = IconButton.styleFrom(
+        foregroundColor: pal.text,
+        minimumSize: const Size.square(48),
+        padding: EdgeInsets.zero,
+        iconSize: 20,
+      );
+      // Keep the 36 dp circles inside full 48 dp touch targets.
+      Widget actionIcon(IconData icon) => DecoratedBox(
+        decoration: BoxDecoration(color: pal.elevated, shape: BoxShape.circle),
+        child: SizedBox.square(dimension: 36, child: Icon(icon, size: 20)),
+      );
+
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: 60,
+            height: _titleHeight,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
+              padding: const EdgeInsets.only(left: 20, right: 12),
               child: Row(
                 children: [
                   Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Flexible(
-                          flex: 3,
-                          child: pending == null
-                              ? _TripMetrics(session.route)
-                              : FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    pending!.label,
-                                    style: TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w700,
-                                      color: pal.text,
-                                    ),
-                                  ),
-                                ),
-                        ),
-                        const SizedBox(height: 3),
-                        Flexible(
-                          flex: 2,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              pending != null
-                                  ? 'Finding route…'
-                                  : 'Arrive around $time${tag == null ? '' : '  ·  $tag'}',
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              mode == RoadMode.car ? 'Drive' : mode.label,
                               style: TextStyle(
-                                fontSize: 14,
-                                height: 1.2,
-                                color: pal.muted,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                color: pal.text,
                               ),
                             ),
-                          ),
+                            Text(' · ', style: TextStyle(color: pal.muted)),
+                            Text(
+                              pending == null ? 'arrive around $time' : 'Finding route…',
+                              style: TextStyle(fontSize: 13, color: pal.muted),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 4),
                   if (onOptions != null)
                     IconButton(
-                      icon: const Icon(PhosphorIconsRegular.slidersHorizontal),
+                      style: actionStyle,
+                      icon: actionIcon(PhosphorIconsRegular.slidersHorizontal),
                       tooltip: 'Route options',
                       onPressed: onOptions,
                     ),
+                  const SizedBox(width: 4),
                   IconButton(
-                    icon: const Icon(PhosphorIconsRegular.x),
+                    style: actionStyle,
+                    icon: actionIcon(PhosphorIconsRegular.x),
                     tooltip: 'Close directions',
                     onPressed: onClose,
                   ),
@@ -805,7 +812,24 @@ class DirectionsHeader extends StatelessWidget {
           if (pending != null)
             const LinearProgressIndicator(minHeight: 2)
           else
-            const SizedBox(height: 2),
+            Divider(height: 2, thickness: 1, color: pal.border),
+          SizedBox(
+            height: _metricsHeight,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: pending == null
+                    ? _TripMetrics(session.route, tag: tag)
+                    : Text(
+                        'Updating trip time and distance…',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: pal.muted),
+                      ),
+              ),
+            ),
+          ),
         ],
       );
     }
@@ -957,9 +981,57 @@ class DirectionsBody extends StatelessWidget {
     this.onContacts,
   });
 
-  // Handle, pinned header, two lines of coverage with padding, pill footer.
-  static const coverageHeight = 60.0;
+  // One line of coverage plus the gap before the chart heading.
+  static const coverageHeight = 40.0;
   static const halfHeight = 22.0 + DirectionsHeader.liveHeight + coverageHeight + 64;
+
+  static const _summaryStyle = TextStyle(fontSize: 13, height: 1.2);
+
+  static ({String text, IconData icon}) _summary(JourneyRoute route, String op) {
+    final missing = missingStrengthKm(route, op);
+    final name = operatorLabel(op);
+    if (missing > 0) {
+      final km = missing < 0.05 ? '<0.1' : missing.toStringAsFixed(1);
+      return (
+        text: '$name coverage · $km km without strength data',
+        icon: Icons.info_outline,
+      );
+    }
+    final low = lowSignalMinutes(route, op);
+    final gap = _firstGapKm(route, op);
+    if (low > 0 && gap != null) {
+      return (
+        text: '${formatDuration(low)} with weak or no $name signal, '
+            'starting ${gap.toStringAsFixed(0)} km in',
+        icon: PhosphorIconsRegular.wifiSlash,
+      );
+    }
+    return (
+      text: route.stats['all']?.containsKey('measuredMetres') == true
+          ? 'No weak spots in the available $name data'
+          : 'Estimated $name coverage throughout',
+      icon: PhosphorIconsFill.cellSignalHigh,
+    );
+  }
+
+  // The resting sheet must fit the actual line count on narrow screens.
+  static double summaryHeight(BuildContext context, Session session) {
+    // Two 20 dp gutters, a 16 dp icon and an 8 dp gap.
+    final width = MediaQuery.sizeOf(context).width - 64;
+    if (width <= 0) return coverageHeight;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: _summary(session.route, session.operatorFilter).text,
+        style: Theme.of(context).textTheme.bodyMedium?.merge(_summaryStyle) ??
+            _summaryStyle,
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: width);
+    final height = painter.height.ceilToDouble() + 20;
+    painter.dispose();
+    return height > coverageHeight ? height : coverageHeight;
+  }
 
   final bool metricsPinned;
   final Map<String, String>? tags;
@@ -981,20 +1053,10 @@ class DirectionsBody extends StatelessWidget {
     final pal = context.palette;
     final route = session.route;
     final op = session.operatorFilter;
-    final low = lowSignalMinutes(route, op);
-    final gapKm = _firstGapKm(route, op);
     final historical = route.stats['all']?.containsKey('measuredMetres') == true;
     final risk = historical ? nextCoverageRisk(route.segments, op, 0,
         route.durationMin, horizon: double.infinity) : null;
-    final unscored = missingStrengthKm(route, op);
-    final why = unscored > 0
-        ? '${operatorLabel(op)} · ${unscored.toStringAsFixed(1)} km without strength data'
-        : historical && low == 0
-        ? 'No weak spots in the available ${operatorLabel(op)} data'
-        : low == 0 || gapKm == null
-        ? 'Estimated ${operatorLabel(op)} coverage throughout'
-        : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal, '
-              'starting ${gapKm.toStringAsFixed(0)} km in';
+    final summary = _summary(route, op);
     final labels = tags ?? routeTags(session);
     final others = session
         .rankedRoutes()
@@ -1012,7 +1074,7 @@ class DirectionsBody extends StatelessWidget {
 
     Widget title(String text, {bool afterSummary = false}) => Padding(
       padding: afterSummary
-          ? const EdgeInsets.fromLTRB(20, 8, 20, 8)
+          ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
           : const EdgeInsets.fromLTRB(20, 22, 20, 12),
       child: Text(
         text,
@@ -1025,13 +1087,6 @@ class DirectionsBody extends StatelessWidget {
     );
 
     final divider = Divider(height: 1, thickness: 1, color: pal.border);
-    final background = unscored > 0
-        ? pal.elevated
-        : low == 0 ? pal.successContainer : pal.warningContainer;
-    final foreground = unscored > 0
-        ? pal.text
-        : low == 0 ? pal.onSuccessContainer : pal.onWarningContainer;
-
     return ListView(
       key: ValueKey('content-${route.id}'),
       controller: scroll,
@@ -1046,30 +1101,24 @@ class DirectionsBody extends StatelessWidget {
               child: _TripMetrics(route, tag: labels[route.id]),
             ),
           ),
-        Container(
-          margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          constraints: const BoxConstraints(minHeight: coverageHeight - 12),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(12),
-          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
           child: Row(
             children: [
               Icon(
-                unscored > 0
-                    ? Icons.info_outline
-                    : low == 0
-                    ? PhosphorIconsFill.cellSignalHigh
-                    : PhosphorIconsRegular.wifiSlash,
-                size: 18,
-                color: foreground,
+                summary.icon,
+                size: 16,
+                color: summary.icon == Icons.info_outline
+                    ? pal.muted
+                    : summary.icon == PhosphorIconsFill.cellSignalHigh
+                    ? pal.good
+                    : pal.weak,
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  why,
-                  style: TextStyle(color: foreground, fontSize: 13, height: 1.2),
+                  summary.text,
+                  style: _summaryStyle.copyWith(color: pal.text),
                 ),
               ),
             ],

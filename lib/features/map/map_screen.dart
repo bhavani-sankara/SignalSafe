@@ -578,7 +578,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 peekHeight: directions
                     ? 22 + (liveDirections ? DirectionsHeader.liveHeight : DirectionsHeader.height) + 64
                     : 88,
-                minHalfExpansion: liveDirections ? DirectionsBody.coverageHeight : 80,
+                minHalfExpansion: liveDirections
+                    ? DirectionsBody.summaryHeight(context, session)
+                    : 80,
                 halfFraction: 0.42,
                 // Opens tucked at the bottom: just the area + signal chip,
                 // until you drag it, tap a spot, or search.
@@ -610,6 +612,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             tag: tags[session.route.id],
                             modes: liveDirections
                                 ? TravelModes(
+                                    underlined: true,
                                     selected: _pendingMode ?? session.travelMode,
                                     onChanged: _swapping ? null : (mode) => _changeMode(session, mode),
                                   )

@@ -23,9 +23,9 @@ class CoverageKey extends StatelessWidget {
       String name,
       double km, {
       bool dashed = false,
-      bool grey = false,
+      Color? swatch,
     }) {
-      final color = grey ? routeSignalColor('unknown', pal) : pal.text;
+      final color = swatch ?? pal.text;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
@@ -121,8 +121,8 @@ class CoverageKey extends StatelessWidget {
               style: TextStyle(color: pal.muted, fontSize: 13),
             ),
           ),
-        if (claimed > 0) source('Operator map only', claimed, grey: true),
-        if (unknown > 0) source('Unknown', unknown, grey: true),
+        if (claimed > 0) source('Operator map', claimed, swatch: pal.route),
+        source('Unknown', unknown, swatch: routeSignalColor('unknown', pal)),
       ],
     );
   }
