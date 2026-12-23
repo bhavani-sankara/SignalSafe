@@ -48,16 +48,13 @@ class CoverageKey extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                km > 0 && km < 0.05 ? '<0.1 km' : '${km.toStringAsFixed(1)} km',
-                textAlign: TextAlign.end,
-                style: TextStyle(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                  color: pal.text,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
+            Text(
+              km > 0 && km < 0.05 ? '<0.1 km' : '${km.toStringAsFixed(1)} km',
+              style: TextStyle(
+                fontFeatures: const [FontFeature.tabularFigures()],
+                color: pal.text,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ],
@@ -98,31 +95,41 @@ class CoverageKey extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        Divider(height: 1, color: pal.border),
-        const SizedBox(height: 16),
-        Text(
-          'Coverage by source',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: pal.text,
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: pal.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Coverage by source',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: pal.text,
+                ),
+              ),
+              const SizedBox(height: 6),
+              source('Measured', measured),
+              source('Predicted', predicted, dashed: true),
+              if (route.segments.any(
+                (s) => s.estimateAccuracy[op] == RouteSegment.regionalEstimate,
+              ))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Dashed sections include approximate regional predictions. Local signal may vary.',
+                    style: TextStyle(color: pal.muted, fontSize: 13),
+                  ),
+                ),
+              if (claimed > 0) source('Operator map only', claimed, grey: true),
+              if (unknown > 0) source('Unknown', unknown, grey: true),
+            ],
           ),
         ),
-        const SizedBox(height: 6),
-        source('Measured', measured),
-        source('Predicted', predicted, dashed: true),
-        if (route.segments.any(
-          (s) => s.estimateAccuracy[op] == RouteSegment.regionalEstimate,
-        ))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              'Dashed sections include approximate regional predictions. Local signal may vary.',
-              style: TextStyle(color: pal.muted, fontSize: 13),
-            ),
-          ),
-        if (claimed > 0) source('Operator map only', claimed, grey: true),
-        if (unknown > 0) source('Unknown', unknown, grey: true),
       ],
     );
   }

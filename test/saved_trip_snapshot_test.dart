@@ -242,7 +242,7 @@ void main() {
     );
     await show(saved);
     expect(find.byIcon(PhosphorIconsFill.bookmarkSimple), findsOneWidget);
-    expect(find.text('Saved'), findsOneWidget);
+    expect(find.byTooltip('Saved'), findsOneWidget);
     for (final other in [
       saved.copyWith(selectedRouteId: 'alternate'),
       saved.copyWith(originId: 'elsewhere'),
@@ -251,7 +251,7 @@ void main() {
     ]) {
       await show(other);
       expect(find.byIcon(PhosphorIconsRegular.bookmarkSimple), findsOneWidget);
-      expect(find.text('Save'), findsOneWidget);
+      expect(find.byTooltip('Save'), findsOneWidget);
     }
   });
 

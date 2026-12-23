@@ -7,6 +7,38 @@ import 'package:signalsafe/features/map/map_sheets.dart';
 import 'package:signalsafe/theme/app_theme.dart';
 
 void main() {
+  testWidgets('all five actions fit without swiping at 320 dp', (tester) async {
+    final taps = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.of(Brightness.light),
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.3)),
+            child: SizedBox(
+              width: 320,
+              child: DirectionsFooter(
+                saved: false,
+                onStart: () => taps.add('start'),
+                onCheck: () => taps.add('check'),
+                onShare: () => taps.add('share'),
+                onSave: () => taps.add('save'),
+                onOffline: () => taps.add('offline'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Start'));
+    await tester.tap(find.text('Signal Check'));
+    for (final label in ['Share', 'Save', 'Offline maps']) {
+      await tester.tap(find.byTooltip(label));
+    }
+    expect(taps, ['start', 'check', 'share', 'save', 'offline']);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'Directions keeps sources and offline actions accessible on a narrow screen ($brightness)',
@@ -92,6 +124,12 @@ void main() {
         final gap =
             tester.getTopLeft(heading).dy - tester.getBottomLeft(summary).dy;
         expect(gap, inInclusiveRange(16, 18));
+        expect(find.text('Jio · 7.3 km weak or no signal'), findsOneWidget);
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('You may still have service'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
         final details = find.text('How coverage was measured');
         await tester.scrollUntilVisible(
           details,

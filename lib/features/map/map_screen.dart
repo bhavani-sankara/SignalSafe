@@ -588,7 +588,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 // Drive stops under the coverage note and Explore right under
                 // the Signal Check card, so nothing peeks in half-cut.
                 halfHeight: directions
-                    ? (liveDirections ? DirectionsBody.halfHeight : 238.0)
+                    ? (liveDirections ? DirectionsBody.liveHalfHeight(context, session) : 238.0)
                     : ExploreBody.halfHeight,
                 header: AnimatedBuilder(
                   animation: _sheet,

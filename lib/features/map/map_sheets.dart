@@ -15,6 +15,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
 import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
+import '../../widgets/staged_sheet.dart';
 import '../assistant/assistant_screen.dart' show signalCheckIdeas;
 import 'map_widgets.dart';
 import 'travel_modes.dart';
@@ -853,8 +854,7 @@ class DirectionsHeader extends StatelessWidget {
   }
 }
 
-/// Start / Signal Check / Share / Save, pinned to the bottom of the sheet at
-/// every height (the collapsed Drive sheet is just the header and this).
+/// Keep all five actions reachable without scrolling the footer sideways.
 class DirectionsFooter extends StatelessWidget {
   const DirectionsFooter({
     super.key,
@@ -878,52 +878,211 @@ class DirectionsFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.palette;
-    return DecoratedBox(
+    return Container(
+      height: 64,
+      padding: const EdgeInsets.fromLTRB(12, 7, 12, 8),
       decoration: BoxDecoration(
         color: pal.surface,
-        border: Border(
-          top: BorderSide(color: pal.border.withValues(alpha: 0.7)),
-        ),
+        border: Border(top: BorderSide(color: pal.border)),
       ),
-      child: Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 8),
-        child: PillRow(
-          children: onCancelChange != null ? [
-            ActionPill(
-              icon: PhosphorIconsRegular.x,
-              label: 'Cancel route change',
-              onTap: onCancelChange!,
+      child: onCancelChange != null
+          ? OutlinedButton(
+              onPressed: onCancelChange,
+              child: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Cancel route change'),
+              ),
+            )
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final showIcons = constraints.maxWidth >= 360 &&
+                    MediaQuery.textScalerOf(context).scale(14) <= 15;
+                Widget label(String text, IconData icon) => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showIcons) ...[
+                        Icon(icon, size: 17),
+                        const SizedBox(width: 6),
+                      ],
+                      Text(text),
+                    ],
+                  ),
+                );
+
+                return Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        onPressed: onStart,
+                        child: label('Start', PhosphorIconsRegular.navigationArrow),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 6,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                        ),
+                        onPressed: onCheck,
+                        child: label('Signal Check', PhosphorIconsRegular.sparkle),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Share',
+                      onPressed: onShare,
+                      icon: const Icon(PhosphorIconsRegular.shareNetwork),
+                    ),
+                    IconButton(
+                      tooltip: saved ? 'Saved' : 'Save',
+                      onPressed: onSave,
+                      color: saved ? pal.beacon : pal.text,
+                      icon: Icon(saved
+                          ? PhosphorIconsFill.bookmarkSimple
+                          : PhosphorIconsRegular.bookmarkSimple),
+                    ),
+                    IconButton(
+                      tooltip: 'Offline maps',
+                      onPressed: onOffline,
+                      icon: const Icon(PhosphorIconsRegular.downloadSimple),
+                    ),
+                  ],
+                );
+              },
             ),
-          ] : [
-            ActionPill(
-              icon: PhosphorIconsRegular.navigationArrow,
-              label: 'Start',
-              tone: PillTone.filled,
-              onTap: onStart,
+    );
+  }
+}
+
+String _distanceKm(double km) => km < 0.05 ? '<0.1' : km.toStringAsFixed(1);
+
+/// Keep missing measurements distinct from known weak stretches.
+class _CoverageNotice extends StatelessWidget {
+  const _CoverageNotice({
+    required this.route,
+    required this.op,
+    required this.missing,
+    required this.headline,
+    required this.hasWeakSpots,
+  });
+
+  factory _CoverageNotice.forRoute(JourneyRoute route, String op, double missing) {
+    final weak = route.segments.fold<double>(0, (sum, segment) {
+      final level = segment.levels[op];
+      return segment.km > 0 && (level == 'weak' || level == 'none')
+          ? sum + segment.km
+          : sum;
+    });
+    return _CoverageNotice(
+      route: route,
+      op: op,
+      missing: '${_distanceKm(missing)} km without strength data',
+      headline: weak > 0
+          ? '${operatorLabel(op)} · ${_distanceKm(weak)} km weak or no signal'
+          : '${operatorLabel(op)} · Incomplete signal data',
+      hasWeakSpots: weak > 0,
+    );
+  }
+
+  static const _heading = TextStyle(
+    fontSize: 14,
+    height: 1.2,
+    fontWeight: FontWeight.w600,
+  );
+  static const _caption = TextStyle(fontSize: 13, height: 1.2);
+
+  // Reserve space for wrapped lines when the sheet opens at half height.
+  double heightFor(BuildContext context) {
+    // Side margins, padding, leading icon + gap and trailing chevron.
+    final width = MediaQuery.sizeOf(context).width - 32 - 24 - 30 - 20;
+    if (width <= 0) return DirectionsBody.coverageHeight;
+    double measure(String value, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: value,
+          style: Theme.of(context).textTheme.bodyMedium?.merge(style) ?? style,
+        ),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: Directionality.of(context),
+      )..layout(maxWidth: width);
+      final height = painter.height;
+      painter.dispose();
+      return height;
+    }
+
+    return 30 + measure(headline, _heading) + measure(missing, _caption);
+  }
+
+  final JourneyRoute route;
+  final String op, missing, headline;
+  final bool hasWeakSpots;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Material(
+        color: pal.elevated,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => showStagedSheet<void>(
+            context: context,
+            title: '${operatorLabel(op)} coverage',
+            builder: (context) => SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(missing, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'You may still have service on these stretches. '
+                    'There is no reading or prediction for signal strength.',
+                  ),
+                  const SizedBox(height: 16),
+                  Text(historySummary(route, op, includeDistances: false)),
+                ],
+              ),
             ),
-            ActionPill(
-              icon: PhosphorIconsRegular.sparkle,
-              label: 'Signal Check',
-              onTap: onCheck,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  hasWeakSpots ? Icons.signal_cellular_alt_1_bar : Icons.info_outline,
+                  color: hasWeakSpots ? pal.onWarningContainer : pal.muted,
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        headline,
+                        style: _heading.copyWith(color: pal.text),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        missing,
+                        style: _caption.copyWith(color: pal.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: pal.muted, size: 20),
+              ],
             ),
-            ActionPill(
-              icon: PhosphorIconsRegular.shareNetwork,
-              label: 'Share',
-              onTap: onShare,
-            ),
-            ActionPill(
-              icon: saved
-                  ? PhosphorIconsFill.bookmarkSimple
-                  : PhosphorIconsRegular.bookmarkSimple,
-              label: saved ? 'Saved' : 'Save',
-              onTap: onSave,
-            ),
-            ActionPill(
-              icon: PhosphorIconsRegular.downloadSimple,
-              label: 'Offline',
-              onTap: onOffline,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -961,6 +1120,19 @@ class DirectionsBody extends StatelessWidget {
   static const coverageHeight = 60.0;
   static const halfHeight = 22.0 + DirectionsHeader.liveHeight + coverageHeight + 64;
 
+  static double liveHalfHeight(BuildContext context, Session session) {
+    final route = session.route;
+    if (route.stats['all']?.containsKey('measuredMetres') != true) {
+      return halfHeight;
+    }
+    final op = session.operatorFilter;
+    final missing = missingStrengthKm(route, op);
+    if (missing <= 0) return halfHeight;
+    final notice = _CoverageNotice.forRoute(route, op, missing);
+    final height = notice.heightFor(context);
+    return height > coverageHeight ? halfHeight + height - coverageHeight : halfHeight;
+  }
+
   final bool metricsPinned;
   final Map<String, String>? tags;
   final Session session;
@@ -987,8 +1159,11 @@ class DirectionsBody extends StatelessWidget {
     final risk = historical ? nextCoverageRisk(route.segments, op, 0,
         route.durationMin, horizon: double.infinity) : null;
     final unscored = missingStrengthKm(route, op);
+    final notice = historical && unscored > 0
+        ? _CoverageNotice.forRoute(route, op, unscored)
+        : null;
     final why = unscored > 0
-        ? '${operatorLabel(op)} · ${unscored.toStringAsFixed(1)} km without strength data'
+        ? '${operatorLabel(op)} · ${_distanceKm(unscored)} km without strength data'
         : historical && low == 0
         ? 'No weak spots in the available ${operatorLabel(op)} data'
         : low == 0 || gapKm == null
@@ -1046,35 +1221,38 @@ class DirectionsBody extends StatelessWidget {
               child: _TripMetrics(route, tag: labels[route.id]),
             ),
           ),
-        Container(
-          margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          constraints: const BoxConstraints(minHeight: coverageHeight - 12),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                unscored > 0
-                    ? Icons.info_outline
-                    : low == 0
-                    ? PhosphorIconsFill.cellSignalHigh
-                    : PhosphorIconsRegular.wifiSlash,
-                size: 18,
-                color: foreground,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  why,
-                  style: TextStyle(color: foreground, fontSize: 13, height: 1.2),
+        if (notice != null)
+          notice
+        else
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            constraints: const BoxConstraints(minHeight: coverageHeight - 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  unscored > 0
+                      ? Icons.info_outline
+                      : low == 0
+                      ? PhosphorIconsFill.cellSignalHigh
+                      : PhosphorIconsRegular.wifiSlash,
+                  size: 18,
+                  color: foreground,
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    why,
+                    style: TextStyle(color: foreground, fontSize: 13, height: 1.2),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
         if (!historical) Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
           child: RouteSignalLegend(
