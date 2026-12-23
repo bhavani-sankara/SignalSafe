@@ -43,8 +43,8 @@ jobs:
           git clone --depth 1 --branch v0.19.7 https://github.com/supabase/pg_net.git "$RUNNER_TEMP/pg_net"
           cd "$RUNNER_TEMP/pg_net"
           test "$(git rev-parse HEAD)" = 314d00e34e22378ca2b733838f96b4c179d727a9
-          make PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config
-          sudo make install PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config
+          make with_llvm=no PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config
+          sudo make install with_llvm=no PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config
       - run: ./tool/test_db.sh
         env:
           PG_BIN: /usr/lib/postgresql/16/bin
