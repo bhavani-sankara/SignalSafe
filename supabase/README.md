@@ -138,7 +138,7 @@ Two Edge Functions live in `supabase/functions/`. The app calls them through
 | Function | What it does | Needs |
 | --- | --- | --- |
 | `search` | Type-as-you-go place suggestions from Geoapify (OpenStreetMap data), falling back to openrouteservice when Geoapify is down or out of quota. Works in any country; results near you rank first. | `GEOAPIFY_API_KEY` (free plan). Uses `ORS_API_KEY` for the fallback. |
-| `route` | Real road routes (up to 3) from OpenRouteService, as plain lines plus turn-by-turn steps. | A free key from [account.heigit.org](https://account.heigit.org) (openrouteservice now lives at `api.heigit.org`) |
+| `route` | Car and bicycle use openrouteservice with Geoapify fallback. Motorbike, scooter and transit use Geoapify directly. | `ORS_API_KEY` and `GEOAPIFY_API_KEY` |
 | `nearest-help` | Hospitals, police, fuel… nearest **by road** (one ORS matrix call), fastest first. Falls back to straight-line order without a key. | The same ORS key |
 
 The database function `describe_location(lat, lng)` turns a spot into "400 m NE of Sri
@@ -162,9 +162,21 @@ Instead they protect themselves with shared limits (`_shared/limits.ts`, counted
 
 | | Per address | Shared daily budget (free plan cap) |
 | --- | --- | --- |
-| `route` | 20 a minute, 300 a day | 1,800 ORS directions (2,000) |
-| `search` | 90 a minute, 2,000 a day | 2,700 Geoapify (3,000), then 900 ORS geocodes (1,000) |
+| `route` | 20 a minute, 300 a day | 1,800 ORS directions (2,000) and 2,700 Geoapify credits (3,000) shared with search |
+| `search` | 90 a minute, 2,000 a day | Shared Geoapify credits, then 900 ORS geocodes (1,000) |
 | `nearest-help` | 30 a minute, 500 a day | 450 ORS matrices (500) |
+
+Deploy the `route` function before rolling out the updated app. It returns the requested
+`mode` with the routes so the client can reject unconfirmed non-car responses from older
+deployments. Supported road modes are `car` (default), `motorcycle`, `scooter` and `bicycle`.
+The old `bike` parameter still selects a bicycle. Only car routes can avoid tolls and
+highways. All four road modes support intermediate stops and ferry avoidance.
+
+The `transit` mode returns an uncached `itinerary` with passenger instructions or null
+if no transit leg is present. Where scheduled transit is missing, a second budgeted
+request checks mapped public transport and marks any result as estimated.
+Transit accepts two endpoints without stops or road options.
+Geoapify's `bus` mode is for bus drivers and is never used for passenger directions.
 
 The address is Cloudflare's `cf-connecting-ip`, else the **last** `x-forwarded-for` entry: a
 client can write anything at the front of that header. `nearest-help` answers SOS, so a limit

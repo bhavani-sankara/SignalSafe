@@ -13,7 +13,7 @@ import 'package:signalsafe/core/location.dart';
 import 'package:signalsafe/core/geo.dart' show splitByWeight;
 import 'package:signalsafe/features/map/route_signal.dart';
 import 'package:signalsafe/theme/app_theme.dart';
-import 'package:signalsafe/core/models.dart' show JourneyRoute;
+import 'package:signalsafe/core/models.dart' show JourneyRoute, RoadMode;
 import 'package:signalsafe/features/map/route_details.dart' show routeSteps;
 import 'package:signalsafe/features/navigation/route_progress.dart';
 import 'package:signalsafe/core/session.dart';
@@ -141,7 +141,7 @@ void main() {
   });
 
   test(
-    'operator changes recolour the route and only dead zones are dashed',
+    'operator changes recolour the route and measured outages stay solid',
     () {
       final route = journeyFromPlanned(
         line(17.4, 16),
@@ -155,7 +155,7 @@ void main() {
         expect(good[1].color, routeSignalColor('good', palette));
         expect(weak[1].color, routeSignalColor('weak', palette));
         expect(weak[1].dashed, isFalse);
-        expect(good.last.dashed, isTrue);
+        expect(good.last.dashed, isFalse);
         expect(good.last.color, routeSignalColor('none', palette));
         expect(
           signalRouteLines(route, 'missing', palette)[1].color,
@@ -254,6 +254,7 @@ void main() {
         await routeGate.future;
         if (routeError != null) throw routeError!;
         return {
+          'mode': body['mode'],
           'routes': [
             {
               'distanceKm': 152.4,
@@ -328,6 +329,19 @@ void main() {
       expect(s.route.name, 'Via NH765');
       expect(s.route.distanceKm, 152.4);
       expect(s.recents.first, 'Mallela Theertham');
+    });
+
+    testWidgets('a rider can request bicycle directions directly in search', (tester) async {
+      routeError = null;
+      final container = await open(tester);
+      await tester.tap(find.text('Bicycle'));
+      await tester.enterText(find.byType(TextField), 'mallela');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mallela Theertham'));
+      await tester.pumpAndSettle();
+      expect(calls, ['search', 'route']);
+      expect(container.read(sessionProvider)!.travelMode, RoadMode.bicycle);
     });
 
     testWidgets('Back discards an in-flight route during search exit', (

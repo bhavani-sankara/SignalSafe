@@ -53,3 +53,28 @@ verify_jwt = false
 
 [functions.nearest-help]
 verify_jwt = false
+
+# Separate high-entropy upload and receiver credentials checked inside the function.
+[functions.field-sync]
+verify_jwt = false
+
+[functions.route-predictions]
+# Public read, authenticated publisher writes only.
+verify_jwt = false
+
+# Enrollment uses the signed-in user's RPC. Job tokens cannot read or enroll.
+[functions.community-drive]
+verify_jwt = false
+
+[functions.coverage-history]
+# Readable by all phones. Writes require a signed IDT package.
+verify_jwt = false
+
+[functions.history-worker]
+verify_jwt = false
+
+[functions.history-regions]
+verify_jwt = false
+
+[functions.route-evidence]
+verify_jwt = false

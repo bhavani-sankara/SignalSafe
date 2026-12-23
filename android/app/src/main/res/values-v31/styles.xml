@@ -1,6 +1,6 @@
 <resources>
     <style name="LaunchTheme" parent="LaunchBase">
-        <item name="android:windowSplashScreenBackground">@color/startup_surface</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/signal_pin</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mark</item>
     </style>
 </resources>

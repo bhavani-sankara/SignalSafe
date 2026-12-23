@@ -15,7 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../core/models.dart' show TripOptions, Place;
+import '../core/models.dart' show TripOptions, Place, RoadMode;
 import 'backend.dart';
 import 'lookup_cache.dart';
 
@@ -61,6 +61,18 @@ class RouteStep {
   final double distanceKm;
 }
 
+/// Passenger instructions are time-sensitive and cannot be used to drive.
+typedef TransitPreview = ({
+  bool estimated,
+  int durationMin,
+  List<({String text, bool ride})> steps,
+});
+
+class ModeUnavailable implements Exception {
+  const ModeUnavailable(this.mode);
+  final RoadMode mode;
+}
+
 /// A real road route from A to B.
 class PlannedRoute {
   const PlannedRoute({
@@ -68,11 +80,18 @@ class PlannedRoute {
     required this.durationMin,
     required this.points,
     required this.steps,
+    this.provider,
     this.options = const TripOptions(),
   });
 
   final TripOptions options;
-  factory PlannedRoute.fromJson(Map<String, dynamic> j, {TripOptions options = const TripOptions()}) => PlannedRoute(
+  final String? provider;
+  factory PlannedRoute.fromJson(
+    Map<String, dynamic> j, {
+    String? provider,
+    TripOptions options = const TripOptions(),
+  }) => PlannedRoute(
+    provider: provider,
     options: options,
     distanceKm: (j['distanceKm'] as num).toDouble(),
     durationMin: (j['durationMin'] as num).toInt(),
@@ -167,7 +186,7 @@ CallFailure callFailure(Object error) {
 ///     "station" in Hyderabad and in Delhi stay apart.
 ///   • Routes for [routeMaxAge]. openrouteservice has no live traffic, so the
 ///     same trip gives the same answer; the limit only catches road changes.
-///     Keyed by start and end rounded to ~100 m, and car or bike.
+///     Keyed by start and end rounded to ~100 m, road mode and options.
 /// The same question asked twice while the first is still on its way shares
 /// that one call.
 class PlacesAndRoutes {
@@ -233,11 +252,11 @@ class PlacesAndRoutes {
     return '$text|$area|$limit|${lang ?? ''}';
   }
 
-  static String _routeKey(LatLng from, LatLng to, bool bike, bool alts) {
+  static String _routeKey(LatLng from, LatLng to, RoadMode mode, bool alts) {
     // 0.001° is about 100 m: GPS wobble at the start still finds the route.
     String r(LatLng p) =>
         '${p.latitude.toStringAsFixed(3)},${p.longitude.toStringAsFixed(3)}';
-    return '${r(from)}>${r(to)}|${bike ? 'bike' : 'car'}|${alts ? 'alt' : 'one'}';
+    return '${r(from)}>${r(to)}|${mode.name}|${alts ? 'alt' : 'one'}';
   }
 
   /// Suggestions already in memory for exactly this search, or null. Lets
@@ -290,19 +309,46 @@ class PlacesAndRoutes {
     ];
   }
 
+  Future<TransitPreview?> transit(LatLng from, LatLng to) async {
+    final data = await _call('route', {
+      'from': {'lat': from.latitude, 'lng': from.longitude},
+      'to': {'lat': to.latitude, 'lng': to.longitude},
+      'mode': 'transit',
+      'alternatives': false,
+    });
+    if (data['mode'] != 'transit' || data['itinerary'] == null) return null;
+    final itinerary = data['itinerary'] as Map;
+    final steps = [
+      for (final s in itinerary['steps'] as List)
+        (text: s['text'] as String, ride: s['ride'] == true),
+    ];
+    if (!steps.any((s) => s.ride && s.text.trim().isNotEmpty)) return null;
+    return (
+      durationMin: itinerary['durationMin'] as int,
+      estimated: itinerary['estimated'] == true,
+      steps: steps,
+    );
+  }
+
   /// Up to three road routes from [from] to [to], best first.
   Future<List<PlannedRoute>> route(
     LatLng from,
     LatLng to, {
-    bool bike = false,
     bool alternatives = true,
     bool fresh = false,
     TripOptions options = const TripOptions(),
   }) async {
+    final mode = options.mode;
+    // Older functions silently interpret unknown modes as driving.
+    bool confirmedMode(Map data) =>
+        data['mode'] == mode.name ||
+        (mode == RoadMode.car && data['mode'] == null);
     final stops = options.stops;
     final avoid = options.avoid.toList()..sort();
     final custom = stops.isNotEmpty || avoid.isNotEmpty;
-    if (stops.isNotEmpty) alternatives = false;
+    if (stops.isNotEmpty || !mode.supportsAlternatives) {
+      alternatives = false;
+    }
     final suffix = custom
         ? '|v1|${avoid.join(",")}|${stops.map((p) => "${p.point.latitude},${p.point.longitude}").join(";")}'
         : '';
@@ -311,37 +357,55 @@ class PlacesAndRoutes {
       {
         'from': {'lat': from.latitude, 'lng': from.longitude},
         'to': {'lat': to.latitude, 'lng': to.longitude},
-        'mode': bike ? 'bike' : 'car',
+        'mode': mode.name,
         'alternatives': alternatives,
         if (avoid.isNotEmpty) 'avoid': avoid,
-        if (stops.isNotEmpty) 'stops': [
-          for (final p in stops) {'lat': p.point.latitude, 'lng': p.point.longitude},
-        ],
+        if (stops.isNotEmpty)
+          'stops': [
+            for (final p in stops)
+              {'lat': p.point.latitude, 'lng': p.point.longitude},
+          ],
       },
       // Rerouting uses an exact GPS origin instead of the rounded cache.
       key: fresh
-          ? 'fresh|${from.latitude},${from.longitude}|${to.latitude},${to.longitude}|$bike|$alternatives$suffix'
-          : _routeKey(from, to, bike, alternatives) + suffix,
+          ? 'fresh|${from.latitude},${from.longitude}|${to.latitude},${to.longitude}|${mode.name}|$alternatives$suffix'
+          : _routeKey(from, to, mode, alternatives) + suffix,
       cache: fresh ? null : routes,
       maxAge: routeMaxAge,
       // "No route" isn't kept: it may be a hiccup worth asking again.
       worthKeeping: (d) =>
+          confirmedMode(d) &&
           (!custom || d['routeOptionsVersion'] == 1) &&
-          d['routes'] is List && (d['routes'] as List).isNotEmpty,
+          d['routes'] is List &&
+          (d['routes'] as List).isNotEmpty,
     );
-    final list = (data as Map)['routes'] as List? ?? const [];
+    if (!confirmedMode(data as Map)) throw ModeUnavailable(mode);
+    final list = data['routes'] as List? ?? const [];
     final snapped = data['snapped'] as List? ?? const [];
-    if (custom && (data['routeOptionsVersion'] != 1 || snapped.length != stops.length)) {
+    if (custom &&
+        (data['routeOptionsVersion'] != 1 || snapped.length != stops.length)) {
       throw StateError('Routing service did not confirm the trip options');
     }
     final confirmed = options.withStops([
       for (final (i, p) in stops.indexed)
-        Place(id: p.id, name: p.name, category: p.category, subtitle: p.subtitle,
-          point: LatLng((snapped[i]['lat'] as num).toDouble(), (snapped[i]['lng'] as num).toDouble())),
+        Place(
+          id: p.id,
+          name: p.name,
+          category: p.category,
+          subtitle: p.subtitle,
+          point: LatLng(
+            (snapped[i]['lat'] as num).toDouble(),
+            (snapped[i]['lng'] as num).toDouble(),
+          ),
+        ),
     ]);
     return [
       for (final r in list)
-        PlannedRoute.fromJson(Map<String, dynamic>.from(r as Map), options: confirmed),
+        PlannedRoute.fromJson(
+          Map<String, dynamic>.from(r as Map),
+          options: confirmed,
+          provider: data['provider'] as String?,
+        ),
     ];
   }
 }

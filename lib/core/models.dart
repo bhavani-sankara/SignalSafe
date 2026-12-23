@@ -100,6 +100,8 @@ class Blackspot {
 
 class RouteSegment {
   RouteSegment({
+    this.estimateAccuracy = const {},
+    this.udt = const {},
     required this.label,
     required this.km,
     required this.min,
@@ -110,8 +112,14 @@ class RouteSegment {
   final double km;
   final int min;
   final Map<String, String> levels;
+  // Negative marks the coarse spatial model, zero an unscored local forecast.
+  static const regionalEstimate = -1;
+  final Map<String, int> estimateAccuracy;
+  final Set<String> udt;
 
   factory RouteSegment.fromJson(Map<String, dynamic> json) => RouteSegment(
+        udt: Set<String>.from(json['udt'] ?? const []),
+        estimateAccuracy: Map<String,int>.from(json['estimateAccuracy'] ?? const {}),
         label: json['label'] as String,
         km: (json['km'] as num).toDouble(),
         min: json['min'] as int,
@@ -125,27 +133,53 @@ class RouteSegment {
         'km': km,
         'min': min,
         'levels': levels,
+        if (udt.isNotEmpty) 'udt': udt.toList(),
+        if (estimateAccuracy.isNotEmpty) 'estimateAccuracy': estimateAccuracy,
       };
 
   String levelFor(String operator) => levels[operator] ?? levels['all'] ?? 'none';
 }
 
+enum RoadMode {
+  car('Car'),
+  motorcycle('Motorbike'),
+  scooter('Scooter'),
+  bicycle('Bicycle');
+
+  const RoadMode(this.label);
+  final String label;
+
+  bool supportsAvoid(String feature) => this == car || feature == 'ferries';
+  bool get supportsAlternatives => this == car || this == bicycle;
+}
+
 class TripOptions {
-  const TripOptions({this.stops = const [], this.avoid = const {}, this.fastest = false});
+  const TripOptions({
+    this.mode = RoadMode.car,
+    this.stops = const [],
+    this.avoid = const {},
+    this.fastest = false,
+  });
+  final RoadMode mode;
   final List<Place> stops;
   final Set<String> avoid;
   final bool fastest;
 
   TripOptions withStops(Iterable<Place> places) =>
-      TripOptions(stops: places.toList(), avoid: avoid, fastest: fastest);
+      TripOptions(mode: mode, stops: places.toList(), avoid: avoid, fastest: fastest);
+
+  TripOptions withMode(RoadMode value) =>
+      TripOptions(mode: value, stops: stops, avoid: avoid, fastest: fastest);
 
   Map<String, dynamic> toJson() => {
+    'mode': mode.name,
     'stops': [for (final p in stops) p.toJson()],
     'avoid': avoid.toList(),
     'fastest': fastest,
   };
 
   factory TripOptions.fromJson(Map? j) => TripOptions(
+    mode: RoadMode.values.byName(j?['mode'] as String? ?? 'car'),
     stops: [for (final p in j?['stops'] ?? const []) Place.fromJson(Map<String, dynamic>.from(p))],
     avoid: Set<String>.from(j?['avoid'] ?? const []),
     fastest: j?['fastest'] == true,
@@ -166,6 +200,7 @@ class JourneyRoute {
     required this.segments,
     required this.stats,
     this.maneuvers = const [],
+    this.provider,
     this.options = const TripOptions(),
   });
 
@@ -182,8 +217,10 @@ class JourneyRoute {
   final Map<String, Map<String, int>> stats;
   final List<({String text, double km})> maneuvers;
   final TripOptions options;
+  final String? provider;
 
   factory JourneyRoute.fromJson(Map<String, dynamic> json) => JourneyRoute(
+        provider: json['provider'] as String?,
         id: json['id'] as String,
         name: json['name'] as String,
         via: json['via'] as String,
@@ -230,11 +267,13 @@ class JourneyRoute {
           for (final step in maneuvers) [step.text,step.km],
         ],
         'options': options.toJson(),
+        if (provider != null) 'provider': provider,
         'stats': stats,
       };
 
   /// The same route under another id, with [points] swapped if given.
   JourneyRoute copyWith({String? id, List<LatLng>? points}) => JourneyRoute(
+        provider: provider,
         id: id ?? this.id,
         name: name,
         via: via,

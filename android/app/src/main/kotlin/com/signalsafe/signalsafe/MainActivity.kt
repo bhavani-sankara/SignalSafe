@@ -19,6 +19,12 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private val community by lazy { org.signalsafe.field.Community(this) }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (Build.VERSION.SDK_INT >= 31) community.permissionsResult(requestCode)
+    }
     private val startupTime = android.os.SystemClock.elapsedRealtime()
     private var firstDisplay = true
 
@@ -92,7 +98,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var historyChannel: MethodChannel? = null
     override fun onDestroy() {
+        if (HistorySync.listener === historyChannel) HistorySync.listener = null
+        if (isFinishing && Build.VERSION.SDK_INT >= 31) community.stopNavigation()
         voiceResult?.success(null)
         voiceResult = null
         super.onDestroy()
@@ -137,6 +146,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        historyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/history").also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "start") HistorySync.start(applicationContext, channel, result)
+                else if (call.method == "regions")
+                    HistorySync.prepare(applicationContext, call.arguments<List<Int>>() ?: emptyList(), result)
+                else result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/community")
+            .setMethodCallHandler(community)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "signalsafe/task")
             .setMethodCallHandler { call, result ->
                 if (call.method == "background") {

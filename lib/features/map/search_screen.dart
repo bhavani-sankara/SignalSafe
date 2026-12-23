@@ -26,6 +26,7 @@ import '../../widgets/staged_sheet.dart';
 import '../auth/require_account.dart';
 import 'live_routes.dart';
 import 'map_widgets.dart';
+import 'travel_modes.dart';
 import 'voice_search.dart';
 
 /// Where the map was looking when search opened. Results are ranked near
@@ -103,6 +104,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   /// The place whose routes are being fetched, to show a spinner on its row.
   String? _planning;
+  RoadMode? _roadMode;
+  bool _transit = false;
 
   @override
   void initState() {
@@ -195,16 +198,34 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       return;
     }
     if (_saving) return _save(place);
-    final online = ref.read(placesAndRoutesProvider) != null;
+    final api = ref.read(placesAndRoutesProvider);
+    final online = api != null;
     if (online && !origin && !await ensureRouteStart(context, ref)) return;
     if (!mounted || !_current || _planning != null) return;
     if (online) {
+      final session = ref.read(sessionProvider)!;
+      if (_transit) {
+        _focus.unfocus();
+        await showTransit(context, api, session.origin, place, hasStops: false);
+        return;
+      }
+      final mode = _roadMode ?? session.travelMode;
+      final settings = origin || place.id == session.destinationId
+          ? session.route.options.withMode(mode)
+          : TripOptions(mode: mode);
+      if (!settings.avoid.every(mode.supportsAvoid)) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Turn off toll and highway avoidance in Route options first.'),
+        ));
+        return;
+      }
       setState(() => _planning = place.id);
       try {
         await planLiveTrip(
           ref,
           destination: place,
           asOrigin: origin,
+          options: settings,
           stillActive: () => mounted && _current,
         );
       } on Object catch (e) {
@@ -450,6 +471,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       ),
                     ),
                   ),
+                  if (widget.mode == 'destination' && !_saving &&
+                      ref.watch(placesAndRoutesProvider) != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: TravelModes(
+                        selected: _transit ? null : _roadMode ?? session.travelMode,
+                        onChanged: _planning != null ? null : (mode) => setState(() {
+                          _transit = mode == null;
+                          _roadMode = mode;
+                        }),
+                      ),
+                    ),
                   const SizedBox(height: 4),
                   Expanded(
                     child: nothing
@@ -971,6 +1004,7 @@ Future<bool> ensureRouteStart(BuildContext context, WidgetRef ref) async {
 /// The snackbar text when routes can't be loaded. Only blames the person's
 /// connection when the request really didn't get through.
 String routeFailureText(Object error, String place) {
+  if (error is ModeUnavailable) return '${error.mode.label} routing is unavailable. Try another mode.';
   if (error is NoRouteFound) return 'No road route found to $place.';
   return switch (callFailure(error)) {
     CallFailure.offline =>

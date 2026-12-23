@@ -13,7 +13,7 @@ globalThis.fetch = async (url, init = {}) => {
   const u = String(url);
   if (u.includes("take_api_calls")) {
     calls.push(JSON.parse(init.body).checks.map((c) => c.bucket));
-    return new Response(JSON.stringify(over));
+    return Response.json(Array.isArray(over) ? over.shift() : over);
   }
   calls.push(u.split("?")[0]);
   if (u.includes("geocode/autocomplete")) return new Response(JSON.stringify({ results: [] }));
@@ -22,7 +22,16 @@ globalThis.fetch = async (url, init = {}) => {
     return new Response(JSON.stringify([{ id: "a", kind: "hospital", name: "H", lat: 1, lng: 1, distance_m: 10 }]));
   }
   if (u.includes("matrix")) return new Response(JSON.stringify({ durations: [[60]], distances: [[1000]] }));
-  if (u.includes("directions")) return new Response(JSON.stringify({ type: "FeatureCollection", features: [] }));
+  if (u.includes("directions")) return Response.json({features: [{
+    properties: {summary: {distance: 16000, duration: 1500}},
+    geometry: {coordinates: [[78,17],[78.1,17.1]]},
+  }]});
+  if (u.includes("/v1/routing")) return Response.json({features: [{
+    properties: {distance: 16000, time: 1500, legs: [{steps: [
+      {distance: 16000, instruction: {text:"Continue"}},
+    ]}]},
+    geometry: {type:"MultiLineString", coordinates: [[[78,17],[78.1,17.1]]]},
+  }]});
   return new Response("?", { status: 404 });
 };
 const quiet = console.error;
@@ -45,7 +54,8 @@ const call = async (h, body, answer) => {
 };
 const providerCalls = (c) => c.filter((x) => typeof x === "string" && !x.startsWith("https://db"));
 
-// Route: per-address limits and the shared budget both refuse, before ORS.
+// Per-address limits refuse immediately. An exhausted ORS budget can
+// still use Geoapify, subject to the same shared budget as search.
 const route = await load("route");
 const trip = { from: { lat: 17, lng: 78 }, to: { lat: 17.1, lng: 78.1 } };
 let r = await call(route, trip, null);
@@ -58,9 +68,17 @@ r = await call(route, trip, 0);
 assert.equal(r.status, 429);
 assert.match(r.body.error, /Wait a minute/);
 assert.equal(providerCalls(r.calls).length, 0, "ORS not called");
-r = await call(route, trip, 2);
-assert.equal(r.status, 429);
-assert.match(r.body.error, /busy for today/);
+r = await call(route, trip, [2, null]);
+assert.equal(r.status, 200);
+assert.equal(r.body.provider, "Geoapify");
+assert.deepEqual(r.calls[1], ["budget:geoapify"]);
+assert.equal(providerCalls(r.calls).length, 1);
+for (const mode of ["car","motorcycle","scooter","transit"]) {
+  r = await call(route, {...trip, mode}, [mode === "car" ? 2 : null, 0]);
+  assert.equal(r.status, 503);
+  assert.match(r.body.error, /busy/);
+  assert.equal(providerCalls(r.calls).length, 0);
+}
 
 // Search: Geoapify's budget gone → falls back to ORS's geocoder.
 const search = await load("search");

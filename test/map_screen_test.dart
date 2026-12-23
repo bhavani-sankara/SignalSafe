@@ -226,7 +226,8 @@ void main() {
       expect(find.textContaining('Drive · arrive around'), findsOneWidget);
 
       await tester.pump(const Duration(milliseconds: 1600));
-      expect(find.text('Start'), findsOneWidget);
+      // The chart's offscreen axis label also reads 'Start'.
+      expect(find.text('Start').hitTestable(), findsOneWidget);
       // The sheet is about your network: no carrier tabs, no scores.
       expect(container.read(sessionProvider)?.operatorFilter, 'jio');
       expect(find.text('Airtel'), findsNothing);

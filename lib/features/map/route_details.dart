@@ -81,7 +81,7 @@ List<SignalStretch> signalStretches(
         break;
       }
     }
-    final wobble = ((seed + i * 977) % 17) - 8; // −8 … +8
+    final wobble = route.stats['all']?.containsKey('measuredMetres') == true ? 0 : ((seed + i * 977) % 17) - 8; // −8 … +8
     final strength = switch (seg.levels[op]) {
       'good' => 84 + wobble,
       'moderate' => 58 + wobble,
@@ -428,6 +428,7 @@ class SignalNotes extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final name = operatorLabel(op);
+    final historical = route.stats['all']?.containsKey('measuredMetres') == true;
     final notes = <Widget>[];
     final segs = route.segments;
     var lastLow = -1;
@@ -446,14 +447,14 @@ class SignalNotes extends StatelessWidget {
           tint: none ? SignalBand.none : SignalBand.weak,
           title: none
               ? 'No $name signal ${_near(s.label)}'
-              : 'Weak $name signal ${_near(s.label)}',
+              : '${s.estimateAccuracy.containsKey(op) ? "Estimated weak" : "Weak"} $name signal ${_near(s.label)}',
           subtitle:
               '${s.km.toStringAsFixed(s.km < 10 ? 1 : 0)} km  ·  ${s.min == 0 ? "under 1 min" : "about ${formatDuration(s.min)}"}'
               '${none ? '  ·  calls and SOS may not go through' : ''}',
         ),
       );
     }
-    if (lastLow >= 0 && lastLow + 1 < segs.length) {
+    if (!historical && lastLow >= 0 && lastLow + 1 < segs.length) {
       final back = _ends(segs[lastLow + 1].label).$1;
       notes.add(
         _NoteRow(
@@ -474,6 +475,9 @@ class SignalNotes extends StatelessWidget {
           subtitle: blackspot!.warning,
         ),
       );
+    }
+    if (notes.isEmpty && historical) {
+      return Text('Grey stretches may still have service. No weak signal is shown in the available data.', style: TextStyle(color:pal.muted));
     }
     if (notes.isEmpty) {
       notes.add(
@@ -687,7 +691,7 @@ List<RouteStep> routeSteps(JourneyRoute route, String op, String destination) {
         PhosphorIconsBold.arrowUp,
         // Live routes label stretches "km 12–30"; catalog ones by place.
         s.label.startsWith('km ')
-            ? 'Drive ${s.label.replaceFirst('km ', 'from km ').replaceFirst('–', ' to ')}'
+            ? '${route.options.mode == RoadMode.car ? "Drive" : "Ride"} ${s.label.replaceFirst('km ', 'from km ').replaceFirst('–', ' to ')}'
             : 'Continue ${_near(s.label).replaceFirst('between', 'from').replaceFirst(' and ', ' to ')}',
         note: low
             ? '${level == 'none' ? 'No' : 'Weak'} ${operatorLabel(op)} signal '

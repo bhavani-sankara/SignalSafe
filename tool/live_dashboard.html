@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SignalSafe · India data collection</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#132f3e;font:15px/1.45 "Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;--muted:#516875;--line:#dbe4e7;--teal:#087669;--blue:#205dca}
+header{border-bottom:1px solid var(--line);background:white}main,header>div{width:min(1216px,94%);margin:auto}
+header>div,.row,.brand,.legend{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header>div{padding:15px 0}.brand{gap:8px;font-size:20px;font-weight:700;letter-spacing:-.7px}.brand svg{background:var(--teal);border-radius:9px;padding:6px}
+button,a{color:#15569a;font:inherit;font-weight:600}button{border:1px solid #ccdadf;border-radius:7px;padding:6px 12px;background:#fff;cursor:pointer}button:hover{background:#eef6fb}button:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid #4d91d3}
+h1,h2,p{margin:0}h1{font-size:clamp(26px,3vw,36px);letter-spacing:-1.2px;line-height:1.2}h2{font-size:19px;letter-spacing:-.45px}
+.intro{margin:28px 0 20px}.note,small,footer{color:var(--muted);font-size:13px}.intro p{margin-top:6px}.status{font-weight:600;font-size:13px;color:var(--teal)}.warn{color:#9c5006!important}
+section,aside{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.layout{display:grid;grid-template-columns:minmax(0,2.35fr) minmax(295px,1fr);gap:18px;align-items:start}
+.pad{padding:20px 22px}.meta{margin-top:7px;color:var(--muted);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:14px 18px;text-align:left;border-top:1px solid var(--line);vertical-align:middle}th{font-size:12px;color:var(--muted);font-weight:600;background:#f7fafb}td:first-child{width:50%}td:nth-child(2){width:27%}td:last-child,th:last-child{text-align:right;white-space:nowrap}td small{display:block;margin-top:3px;font-size:12px}
+.track{height:6px;border-radius:6px;background:#e4ebef;margin:6px 0;overflow:hidden}.track span{display:block;height:100%;background:var(--blue);border-radius:6px}.ok{color:var(--teal)}.ok .track span{background:var(--teal)}.warn .track span{background:#b5701c}
+.regional td{background:#effaf6}.regional td:first-child{border-left:4px solid var(--teal)}.regional .track span{background:var(--teal)}.regional td:first-child b{color:var(--teal)}
+.sub td:first-child{padding-left:30px}.sub td{background:#f8fafc}.toggle{padding:0;border:none;color:var(--blue);font-size:13px;margin-top:4px}.amount{font-size:16px}.legend{justify-content:flex-start;gap:15px;font-size:12px;color:var(--muted)}i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+#grid{width:100%;max-height:325px;margin:10px auto;display:block}aside p{margin-top:10px}aside hr{border:0;border-top:1px solid var(--line);margin:18px 0}
+#summary{font-weight:650;font-size:32px;letter-spacing:-1px;line-height:1.25;margin-top:7px}
+#evidence{margin-top:18px}#evidence td:first-child{width:24%}#evidence td:nth-child(2){width:auto}
+.sources{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px}.sources a{font-size:13px}
+footer{padding:19px 0 35px}#error{margin-bottom:12px;background:#fff1dc;padding:12px 16px;border-radius:9px}#stamp{font-size:13px}
+[hidden]{display:none!important}@media(max-width:950px){.layout{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr;gap:24px}aside hr{display:none}.secondary{align-self:center}}
+@media(max-width:590px){.pad{padding:16px}td,th{padding:10px 8px;font-size:12px}td small,th{font-size:11px}.amount{font-size:13px}.sub td:first-child{padding-left:15px}td:first-child{width:41%}td:nth-child(2){width:31%}aside{display:block}aside hr{display:block}.brand{font-size:18px}header>div{gap:6px}#stamp{font-size:11px}.intro{margin:20px 0 16px}#evidence table{min-width:570px}.scroll{overflow-x:auto}.toggle{font-size:12px}}
+</style></head>
+<body><header><div><div class="brand"><svg width="33" height="33" viewBox="0 0 24 24" role="img" aria-label="Signal bars"><path d="M3 20v-3m6 3v-8m6 8V7m6 13V2" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round"/></svg>SignalSafe</div>
+<div class="row"><span id="stamp" role="status">Connecting…</span><button id="refresh">Refresh</button></div></div></header>
+<main><div class="intro row"><div><h1>India data collection</h1><p class="note">Nationwide survey · All four operators · Updates every 10 seconds</p></div><span id="training" class="note"></span></div>
+<div id="error" role="alert" hidden>Live counts unavailable. Estimates are hidden until fresh data arrives.</div>
+<div class="layout" id="content" hidden>
+<section><div class="pad"><h2>Progress by source</h2><p class="meta" id="window"></p></div>
+<table><thead><tr><th>Source</th><th>Checks finished</th><th>Time left</th></tr></thead><tbody id="rows"></tbody></table>
+<div class="pad note">Checks include empty and unavailable results. The grid survey is part of the drive-test queue. Downloads run in parallel, so their times overlap.</div></section>
+<aside class="pad"><div><h2>Drive-test survey</h2><p class="note" id="gridInfo"></p>
+<svg id="grid" role="img" aria-label="India survey tiles by number of completed checks"></svg>
+<div class="legend"><span><i style="background:#d9e3e8"></i>Pending</span><span><i style="background:#77babe"></i>Partial</span><span><i style="background:#087669"></i>Checked</span></div>
+<p class="note">Each tile has eight checks across operators and years. Colour shows collection progress, not signal strength.</p></div>
+<hr><div class="secondary"><h2>Current workload</h2><div id="summary"></div><p class="note" id="forecast"></p><p class="note" id="growth"></p><div class="sources"><a href="/tiles.json" download>Grid inventory ↓</a></div></div></aside>
+</div>
+<section id="evidence" hidden><div class="pad"><h2>Signal strength available in the app</h2><p class="meta" id="sample"></p></div><div class="scroll"><table>
+<thead><tr><th>Operator</th><th>Measured</th><th>Estimated</th><th>Map only</th><th>Unknown</th><th>With strength</th></tr></thead><tbody id="quality"></tbody></table></div></section>
+<footer>SignalSafe · Local collection monitor · Times in India Standard Time</footer></main>
+<script>
+const $=id=>document.getElementById(id),fmt=n=>n.toLocaleString('en-IN'),pct=(n,d)=>d?(100*n/d).toFixed(1)+'%':'—'
+const clock=t=>new Date(t*1000).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Kolkata'})
+function duration(seconds){
+ const mins=Math.ceil(seconds/60)
+ if(mins<60)return mins+' min'
+ if(mins>=1440)return Math.floor(mins/1440)+'d '+Math.floor(mins%1440/60)+'h'
+ return Math.floor(mins/60)+'h '+mins%60+'m'
+}
+let expanded=false,last,busy=false
+function put(parent,tag,txt,cls=''){
+ const e=document.createElement(tag);e.textContent=txt;e.className=cls;parent.append(e);return e
+}
+function source(r,idx){
+ const row=$('rows').insertRow(),name=row.insertCell(),bar=row.insertCell(),eta=row.insertCell()
+ if(idx===1||idx===-1)row.className='sub'
+ put(name,'b',r.name);put(name,'small',r.detail)
+ if(idx===-2){
+  row.className='regional'
+  put(name,'small',r.training)
+  if(r.discovering)put(name,'small','About '+fmt(Math.round(r.projected/100)*100)+' checks left including expected new tiles.')
+ }
+ if(idx===2){
+  const b=put(name,'button',expanded?'Hide operators −':'Show operators +','toggle')
+  b.setAttribute('aria-expanded',expanded)
+  b.onclick=()=>{expanded=!expanded;renderTable(last);$('rows').querySelector('button').focus()}
+ }
+ const done=r.total>0&&r.done>=r.total
+ const style=done&&!r.issues?'ok':r.status==='Collecting'?'':'warn'
+ bar.className=style;put(bar,'b',pct(r.done,r.total))
+ const track=put(bar,'div','','track');put(track,'span','').style.width=(r.total?100*r.done/r.total:0)+'%'
+ put(bar,'small',fmt(r.done)+' / '+fmt(r.total)+(idx===-2?' known':''))
+ eta.className=style
+ put(eta,'b',r.seconds?'≈ '+duration(idx===-2&&r.discovering?Math.ceil(r.seconds/1800)*1800:r.seconds):r.status==='Collecting'?'Calculating':r.status,'amount')
+ put(eta,'small',idx===-2&&r.discovering&&r.seconds?'Estimate':r.hourly?fmt(Math.round(r.hourly))+' / hour':done?(r.issues?fmt(r.issues)+' exceptions':'0 remaining'):r.status==='Collecting'?'Sampling rate':'ETA unknown')
+}
+function renderTable(d){
+ $('rows').replaceChildren()
+ if(d.telangana)source(d.telangana,-2)
+ d.sources.forEach((r,i)=>{source(r,i);if(i===2&&expanded)d.maps.forEach(m=>source(m,-1))})
+}
+function render(d){
+ last=d
+ $('content').hidden=false;$('error').hidden=true
+ $('stamp').className='status';$('stamp').textContent='Updated '+clock(d.at)
+ $('training').textContent=d.paused?'India model '+(d.waitingForIndia?'waiting for downloads':'paused'):''
+ $('window').textContent=d.window<60?'Measuring download speed…':'Estimates use the last '+duration(d.window)+' of activity. The PC must stay awake.'
+ renderTable(d)
+ const [x,y]=[0,1].map(i=>Math.min(...d.grid.map(t=>t[i])))
+ const [w,h]=[0,1].map(i=>Math.max(...d.grid.map(t=>t[i])))
+ $('grid').setAttribute('viewBox',[x,y,w-x+1,h-y+1].join(' '))
+ const paths=['','','']
+ for(const [col,row,n] of d.grid)paths[n===8?2:n?1:0]+='M'+col+' '+row+'h.91v.91h-.91Z'
+ $('grid').replaceChildren(...paths.map((v,i)=>{const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',v);p.setAttribute('fill',['#d9e3e8','#77babe','#087669'][i]);return p}))
+ $('gridInfo').textContent=fmt(d.grid.filter(t=>t[2]===8).length)+' of '+fmt(d.grid.length)+' tiles fully checked'
+ const open=d.sources.filter((s,i)=>i!==1&&(!s.total||s.done<s.total))
+ $('summary').textContent=!open.length?'Checks finished':open.every(s=>s.seconds)?'≈ '+duration(Math.max(...open.map(s=>s.seconds))):'ETA pending'
+ $('forecast').textContent='Time for jobs already known at current speeds. New drive-test jobs can extend the finish time.'
+ $('growth').textContent=d.growth===null?'Measuring new jobs…':'Drive tests added about '+fmt(Math.round(d.growth))+' jobs per hour during this sample.'
+ $('evidence').hidden=!d.test
+ if(!d.test)return
+ const total=d.test.all.metres.reduce((n,m)=>n+m,0)
+ const km=n=>(n/1000).toLocaleString('en-IN',{maximumFractionDigits:1})+' km'
+ $('sample').textContent='Offline sample of '+km(total)+' across India · Last checked '+new Date(d.tested*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+'. Results apply to this sample only.'
+ $('quality').replaceChildren()
+ for(const [key,label] of Object.entries({airtel:'Airtel',bsnl:'BSNL',jio:'Jio',vi:'Vi',all:'All networks'})){
+  const m=d.test[key].metres,row=$('quality').insertRow()
+  for(const val of [label,...m.map(km),pct(m[0]+m[1],m.reduce((a,b)=>a+b,0))])row.insertCell().textContent=val
+ }
+}
+async function update(){
+ if(busy)return
+ busy=true
+ try{const response=await fetch('/api/status',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+ if(!response.ok)throw Error()
+ render(await response.json())}
+ catch{ $('content').hidden=true;$('error').hidden=false;$('stamp').textContent='Offline';$('stamp').className='warn'}
+ finally{busy=false}
+}
+$('refresh').onclick=update;update();setInterval(update,10000)
+</script></body></html>

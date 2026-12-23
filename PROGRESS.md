@@ -4,7 +4,7 @@
 
 SignalSafe helps drivers see where mobile signal drops along a route before they go, and keeps them safe when it does. It started as a Flutter demo on mock data. It is now a real app: there's a Supabase backend, real search and routes, phone-stored emergency contacts, an SOS that calls 112 and texts your location, offline map downloads and rendering, GPS-based navigation with spoken directions, route/place sharing, and a network picker that reads your SIM in any country.
 
-The one big thing still on hold is **how signal is calculated**. Signal data still comes from the mock provider behind `lib/signal/signal_provider.dart`. A real candidate (towers + reports + phone readings) is built but switched off until the team picks an approach.
+**Product priority** · Historical signal coverage comes first. The main app uses the offline TRAI snapshot for newly planned routes and shows unknown where readings are missing. Model calibration is a separate research activity. Next priorities are historical data quality, consent and withdrawal, push notifications, live location sharing, web voice search and device validation. The AI chatbot API comes last. See [coverage implementation](docs/signal-coverage.md#historical-route-coverage).
 
 The screenshots below are historical progress snapshots from web builds in Chromium at phone size (mostly from the December 1 update). They illustrate the redesign but may not match current `main` pixel for pixel.
 
@@ -192,7 +192,7 @@ The map is cut into ~1.2 km squares. Each square and network gets a score and a 
 
 ### Signal-data-dependent work
 
-- Decide the final signal calculation/data source. The coverage v1 candidate remains off by default; the default provider is mock data.
+- Refresh the historical TRAI snapshot and verify new route summaries. Keep model outputs separate from measurements.
 - Validate coverage accuracy, confidence, dead-zone predictions and network comparisons against real measurements before treating them as reliable.
 - Signal-based push alerts ultimately need reliable report/coverage inputs; the delivery infrastructure can be implemented independently.
 

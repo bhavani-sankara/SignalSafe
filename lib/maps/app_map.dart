@@ -22,6 +22,21 @@ import 'package:maplibre/maplibre.dart' as ml;
 import 'map_style.dart';
 import 'offline_maps.dart';
 
+// The stock layer has butt caps. Subpixel features otherwise leave seams
+// around bends. Keep dashed caps flat so gaps remain visible.
+class _JoinedLine extends ml.PolylineLayer {
+  const _JoinedLine({required super.polylines, super.width, super.color, super.dashArray});
+
+  @override
+  ml.LineStyleLayer createStyleLayer({required String id, required String sourceId}) =>
+      ml.LineStyleLayer(
+        id: id, sourceId: sourceId, color: color, width: width,
+        cap: ml.Expression.literal(dashArray == null ? ml.LineCap.round : ml.LineCap.butt),
+        join: const ml.Expression.literal(ml.LineJoin.round),
+        dasharray: dashArray,
+      );
+}
+
 /// A line on the map, such as a route.
 @immutable
 class MapLine {
@@ -44,6 +59,22 @@ class MapLine {
 
   /// Passed to [AppMap.onLineTap] when the line is tapped.
   final String? tapValue;
+
+  // Group equal styles into one native layer, preserving casing and alternative order.
+  static Iterable<List<MapLine>> batches(List<MapLine> lines) sync* {
+    final groups=<(Color,double,bool),List<MapLine>>{};
+    for(final line in lines){
+      if(line.points.length<2)continue;
+      if(line.tapValue!=null||line.width!=7){
+        yield* groups.values;
+        groups.clear();
+        yield [line];
+      }else{
+        (groups[(line.color,line.width,line.dashed)]??=[]).add(line);
+      }
+    }
+    yield* groups.values;
+  }
 }
 
 /// A filled area, such as a known dead zone.
@@ -653,19 +684,18 @@ class _AppMapState extends ConsumerState<AppMap> {
             outlineColor: ml.Expression.literal(a.outline ?? a.fill),
           ),
         ],
-        for (final l in widget.lines)
-          if (l.points.length >= 2)
-            ml.PolylineLayer(
+        for (final batch in MapLine.batches(widget.lines))
+            _JoinedLine(
               polylines: [
-                ml.Feature(
+                for(final l in batch) ml.Feature(
                   geometry: ml.LineString.from([
                     for (final p in l.points) _geo(p),
                   ]),
                 ),
               ],
-              color: ml.Expression.literal(l.color),
-              width: ml.Expression.literal(l.width),
-              dashArray: l.dashed
+              color: ml.Expression.literal(batch.first.color),
+              width: ml.Expression.literal(batch.first.width),
+              dashArray: batch.first.dashed
                   ? const ml.Expression.literal([1.1, 1.3])
                   : null,
             ),

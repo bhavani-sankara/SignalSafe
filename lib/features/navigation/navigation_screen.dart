@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../signal/coverage_risk.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,7 +20,10 @@ import 'route_progress.dart';
 import 'drive_camera.dart';
 import 'reroute_gate.dart';
 import '../../signal/signal_provider.dart';
+import '../../signal/history.dart';
+import '../../signal/published_predictions.dart';
 import '../map/live_routes.dart' show LiveCatalog, journeysFromPlanned;
+import '../profile/community_coverage.dart';
 import '../../core/geo.dart';
 import '../../core/models.dart';
 import '../../core/session.dart';
@@ -46,6 +50,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   StreamSubscription<Position>? _positions;
   Timer? _expiry;
   final _arrival = ArrivalGate();
+  final _contribution = NavigationContribution();
   int _visited = 0;
   bool _arrived = false;
   bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -77,6 +82,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     if (_live) {
       WidgetsBinding.instance.addObserver(this);
       _listen();
+      if (_android) _contribution.start();
       if (_android) unawaited(_requestNotification());
     }
   }
@@ -128,7 +134,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                     intervalDuration: const Duration(seconds: 1),
                     foregroundNotificationConfig: const ForegroundNotificationConfig(
                       notificationTitle: 'SignalSafe navigation',
-                      notificationText: 'Drive is using your location. Tap to return to navigation.',
+                      notificationText: 'SignalSafe is using your location. Tap to return to navigation.',
                       notificationChannelName: 'Navigation',
                       enableWakeLock: true,
                       setOngoing: true,
@@ -185,6 +191,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
       onRoute: !off && _visited == stops.length,
     )) {
       _arrived = true;
+      _contribution.finish();
       _expiry?.cancel();
       _positions?.cancel();
       _positions = null;
@@ -280,7 +287,6 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           .route(
             from,
             original.destination.point,
-            bike: original.travelMode == 'bike',
             alternatives: false,
             fresh: true,
             options: original.route.options.withStops(original.route.options.stops.skip(_visited)),
@@ -298,6 +304,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           )
           .toList();
       if (usable.isEmpty) throw StateError('No usable route');
+      final provider = ref.read(signalProvider);
+      if (provider is HistoricalSignal) {
+        await provider.prepare(usable.map((r)=>r.points));
+        if (!_canApplyReroute(original, token)) return;
+      }
       final routes = journeysFromPlanned(
         usable,
         signal: ref.read(signalProvider),
@@ -380,6 +391,8 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   final _map = AppMapController();
 
   String? _spoken;
+  final _coverageCues = CoverageCueGate();
+  bool _coverageSpeaking = false;
   bool _playing = false;
   bool _expanded = false;
   bool _following = true;
@@ -411,6 +424,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   @override
   void dispose() {
+    _contribution.finish();
     WidgetsBinding.instance.removeObserver(this);
     _rerouteGate.reset();
     _positions?.cancel();
@@ -418,7 +432,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     _expiry?.cancel();
     _timer?.cancel();
     _bearing.dispose();
-    if (_spoken != null) _tts.stop();
+    if (_spoken != null || _coverageSpeaking || _live) _tts.stop();
     super.dispose();
   }
 
@@ -464,7 +478,32 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
     final session = _view(state);
     final turns = _turnsFor(session);
     final next = upcomingTurn(session.route, session.navProgress);
-    if (_live && next.km > .25) return;
+    if (_live && next.km > .25) {
+      final op = session.operatorFilter;
+      final risk = _coverageCues.take(
+        route: session.route,
+        op: op,
+        progress: session.navProgress,
+        nextTurnKm: next.km,
+        speedKmh: _speed,
+        now: DateTime.now(),
+        enabled: session.notify.blackspots && !_offRoute && _fix != null &&
+            (_fixAccuracy ?? double.infinity) <= 50 && !_arrived,
+      );
+      if (risk == null) return;
+      final who = op == 'all' ? 'All four networks' : operatorLabel(op);
+      final distance = risk.ahead < .1 ? 'less than one hundred metres' :
+          '${(risk.ahead * 10).round() * 100} metres';
+      try {
+        _coverageSpeaking = true;
+        await _tts.speak('$who may have weak signal in $distance.');
+      } catch (_) {
+        // The visual warning remains available if speech is unavailable.
+      } finally {
+        _coverageSpeaking = false;
+      }
+      return;
+    }
     final line = turns[_turnIndex(session).clamp(0, turns.length - 1)].$1;
     final key = '${session.route.id}:${_turnIndex(session)}:$line';
     if (key == _spoken) return;
@@ -647,6 +686,9 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final predictions = _live && showForecasts
+        ? ref.watch(predictionFeedProvider).asData?.value
+        : null;
     return SessionGate(
       builder: (context, state) {
         final session = _view(state);
@@ -655,9 +697,15 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
             _lastFix ??
             pointAlong(session.route.points, session.navProgress);
         final level = session.currentSegmentLevel();
-        final gap = !session.notify.blackspots || _status != null
+        final forecast = _fix == null || _offRoute || _status != null
             ? null
-            : nextGap(
+            : predictions?.at(here, session.operatorFilter);
+        final historical = session.route.stats['all']?.containsKey('measuredMetres') == true;
+        final warnings = session.notify.blackspots && _status == null && !_offRoute;
+        final risk = historical && warnings ? nextCoverageRisk(
+            session.route.segments, session.operatorFilter, session.navProgress,
+            session.route.durationMin) : null;
+        final gap = historical ? risk?.gap : !warnings ? null : nextGap(
                 session.route,
                 session.operatorFilter,
                 session.navProgress,
@@ -691,7 +739,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                   ? 0
                   : 42 + (session.navProgress * 28).round())
             : null;
-        final kmToGap = gap == null ? null : _kmToGap(session, gap);
+        final kmToGap = gap == null ? null : risk?.ahead ?? _kmToGap(session, gap);
         _scheduleFollow();
 
         return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -747,7 +795,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                                   ),
                                   child: Align(
                                     alignment: Alignment.centerLeft,
-                                    child: _signalStatus(session, level),
+                                    child: _signalStatus(session, forecast ?? level, forecast != null),
                                   ),
                                 ),
                               if (session.notify.safety && level == 'none' &&
@@ -969,7 +1017,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
 
   // ── Signal status + warning ───────────────────────────────────────────────
 
-  Widget _signalStatus(Session session, String level) {
+  Widget _signalStatus(Session session, String level, bool predicted) {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 7, 14, 7),
       decoration: BoxDecoration(
@@ -983,7 +1031,11 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              '${operatorLabel(session.operatorFilter)}: ${levelWord(level)}',
+              predicted
+                  ? '${session.operatorFilter == 'all' ? 'Best' : operatorLabel(session.operatorFilter)} forecast · ${levelWord(level)}'
+                  : session.route.stats['all']?.containsKey('measuredMetres') == true
+                  ? '${operatorLabel(session.operatorFilter)} ${session.historySegment.estimateAccuracy.containsKey(session.operatorFilter) ? "Predicted" : level == "unknown" || level=="claimed" ? "Coverage" : "Measured"} · ${levelWord(level)}'
+                  : '${operatorLabel(session.operatorFilter)}: ${levelWord(level)}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1008,7 +1060,10 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
   }) {
     final noSignal = gap.levelFor(session.operatorFilter) == 'none';
     final inside = kmToGap < 0.5;
-    final headline = inside
+    final historical = session.route.stats['all']?.containsKey('measuredMetres') == true;
+    final headline = historical
+        ? (kmToGap <= 0 ? 'Signal may be weak here' : 'Possible weak signal in ${riskDistance(kmToGap)}')
+        : inside
         ? (noSignal
               ? 'No signal on this stretch'
               : 'Weak signal on this stretch')
@@ -1064,7 +1119,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                       ),
                     ),
                     Text(
-                      '${gap.km.toStringAsFixed(0)} km · about ${formatDuration(gap.min)} ${noSignal ? 'without signal' : 'with weak signal'}',
+                      '${riskDistance(gap.km)} · about ${formatDuration(gap.min)} ${noSignal ? 'without signal' : 'with weak signal'}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1356,10 +1411,13 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
                     icon: Icon(
                       _playing
                           ? PhosphorIconsFill.pause
-                          : PhosphorIconsFill.car,
+                          : session.travelMode == RoadMode.car
+                          ? PhosphorIconsFill.car
+                          : Icons.play_arrow_rounded,
                     ),
                     label: Text(
-                      _playing ? 'Pause simulation' : 'Simulate drive',
+                      _playing ? 'Pause simulation' : session.travelMode == RoadMode.car
+                          ? 'Simulate drive' : 'Simulate ride',
                     ),
                   ),
                 ),
@@ -1428,7 +1486,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
           if (gap != null) ...[
             const SizedBox(height: 8),
             Text(
-              '${gap.label} · ${gap.km.toStringAsFixed(0)} km · ${formatDuration(gap.min)}',
+              '${gap.label} · ${riskDistance(gap.km)} · ${formatDuration(gap.min)}',
               style: TextStyle(color: context.palette.text),
             ),
           ],
@@ -1505,7 +1563,7 @@ class _NavigationScreenState extends ConsumerState<NavigationScreen>
         if (_following) _gestureZoom = _map.zoom;
         if (_following) setState(() => _following = false);
       },
-      lines: signalRouteLines(session.route, session.operatorFilter, pal),
+      lines: signalRouteLines(session.route, session.operatorFilter, pal, zoom: _map.zoom ?? 15),
       markers: [
         for (final (i, stop) in session.route.options.stops.indexed)
           if (i >= _visited)
@@ -1761,6 +1819,11 @@ class _RouteCoveragePainter extends CustomPainter {
         final dot = Paint()..color = color;
         for (var x = left + 2.5; x < left + width; x += 8) {
           canvas.drawCircle(Offset(x, centerY), 2.2, dot);
+        }
+      } else if (segment.estimateAccuracy.containsKey(operator)) {
+        final dash = Paint()..color = color..strokeWidth = 5;
+        for(var x=left;x<left+width;x+=9) {
+          canvas.drawLine(Offset(x,centerY),Offset(math.min(x+5,left+width),centerY),dash);
         }
       } else {
         canvas.drawLine(

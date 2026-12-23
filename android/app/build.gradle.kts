@@ -25,7 +25,18 @@ if (!hasReleaseKey && gradle.startParameter.taskNames.any { it.contains("bundleR
     )
 }
 
+// Only the runtime sources belong in the app. Exclude emulator instrumentation.
+val fieldSources = layout.buildDirectory.dir("generated/field/java")
+val prepareFieldSources by tasks.registering(Sync::class) {
+    from(rootProject.file("../tool/field")) {
+        include("Drive.java", "Recorder.java", "Sync.java")
+    }
+    into(fieldSources.map { it.dir("org/signalsafe/field") })
+}
+tasks.named("preBuild") { dependsOn(prepareFieldSources) }
+
 android {
+    sourceSets.getByName("main").java.srcDir(fieldSources.get().asFile)
     namespace = "com.signalsafe.signalsafe"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion

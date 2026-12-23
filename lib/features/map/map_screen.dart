@@ -46,6 +46,7 @@ import 'map_sheets.dart';
 import 'nearby_towers.dart';
 import 'map_widgets.dart';
 import 'trip_editor.dart';
+import 'travel_modes.dart';
 import 'offline_map_sheet.dart';
 import 'voice_search.dart';
 import 'route_signal.dart';
@@ -316,10 +317,28 @@ class _MapScreenState extends ConsumerState<MapScreen>
 
   // ── Mode changes (the staged reveal) ─────────────────────────────────────
 
+  int _routeZoom = 8;
+  LatLng? _inspection;
+  JourneyRoute? _inspectedRoute;
+
+  void _inspect(JourneyRoute route,double fraction,{bool show=false}) {
+    if (!mounted || route.points.length<2) return;
+    final point = fraction<=0 ? route.points.first : fraction>=1 ? route.points.last :
+        splitByWeight(route.points,[fraction,1-fraction]).first.last;
+    setState(() { _inspection=point; _inspectedRoute=route; });
+    if (show) {
+      _takeCamera();
+      _sheet.snapTo(SheetDetent.half);
+      _map.moveTo(point,12,padding:const EdgeInsets.only(top:_directionsTop,bottom:DirectionsBody.halfHeight));
+    }
+  }
+
   /// Directions: the sheet swaps to shimmering placeholders, the top pill
   /// becomes the from/to card, the camera glides out to fit the route, the
   /// routes draw themselves, and the time/signal bubbles pop in last.
   void _enterDirections(Session session) {
+    _cancelModeChange();
+    _inspection=null;
     _takeCamera();
     final center = _map.center;
     if (_mode == MapMode.explore && center != null) {
@@ -347,6 +366,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   void _exitDirections(Session session) {
+    _cancelModeChange();
     _takeCamera();
     setState(() => _mode = MapMode.explore);
     _reveal.value = 0;
@@ -517,6 +537,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
           });
         }
         final directions = _mode == MapMode.directions;
+        final liveDirections = directions && ref.watch(placesAndRoutesProvider) != null;
         return Scaffold(
           resizeToAvoidBottomInset: false,
           body: Stack(
@@ -553,7 +574,9 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 controller: _sheet,
                 onDetentChanged: (_) => _syncBack(),
                 // Peek: handle + title row (+ the pill footer in Drive).
-                peekHeight: directions ? 22 + DirectionsHeader.height + 65 : 88,
+                peekHeight: directions
+                    ? 22 + (liveDirections ? DirectionsHeader.liveHeight : DirectionsHeader.height) + 57
+                    : 88,
                 halfFraction: 0.42,
                 // Opens tucked at the bottom: just the area + signal chip,
                 // until you drag it, tap a spot, or search.
@@ -580,6 +603,14 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             key: const ValueKey('dir'),
                             session: session,
                             onClose: () => _exitDirections(session),
+                            onOptions: liveDirections ? () => _editTrip(session) : null,
+                            pending: _pendingMode,
+                            modes: liveDirections
+                                ? TravelModes(
+                                    selected: _pendingMode ?? session.travelMode,
+                                    onChanged: _swapping ? null : (mode) => _changeMode(session, mode),
+                                  )
+                                : null,
                           )
                         : ExploreHeader(
                             key: const ValueKey('explore'),
@@ -605,6 +636,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                       ? DirectionsFooter(
                           key: const ValueKey('dir-footer'),
                           onStart: () => _start(context, session),
+                          onCancelChange: _pendingMode == null ? null : _cancelModeChange,
                           onCheck: () => _openAssistant(session),
                           onShare: () => _share(context, session),
                           saved: session.isRouteSaved,
@@ -636,10 +668,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                     ),
                                   ) ??
                               false,
-                          onDestination: () =>
-                              _placeSheet(context, session.destination),
                           onSelectRoute: _selectRoute,
                           onCompare: () => _compareSheet(context),
+                          onInspect: (v)=>_inspect(session.route,v),
+                          onShowMap: (v)=>_inspect(session.route,v,show:true),
                           onOffline: () => _offline(context),
                           onContacts: () => context.go('/safety'),
                         )
@@ -712,13 +744,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                       _search(context, session, 'origin'),
                                   onDestination: () =>
                                       _search(context, session, 'destination'),
-                                  onSwap: _swapping
+                                  changingMode: _pendingMode != null,
+                                  onSwap: _swapping || _pendingMode != null
                                       ? null
                                       : () => _swap(session),
-                                  editTrip: ref.watch(backendEnabledProvider)
-                                      ? () => _editTrip(session) : null,
                                   onPreference:
-                                      session.catalog.routes.length < 2
+                                      liveDirections || session.catalog.routes.length < 2
                                       ? null
                                       : (fastest) {
                                           final op = session.operatorFilter;
@@ -831,6 +862,10 @@ class _MapScreenState extends ConsumerState<MapScreen>
         },
         onSettled: () {
           Startup.mark('map-idle');
+          final zoom = _map.zoom?.round();
+          if (mounted && directions && zoom!=null && zoom!=_routeZoom) {
+            setState(()=>_routeZoom=zoom);
+          }
           _rememberView();
           unawaited(_readArea());
           if (_showTowers) unawaited(_refreshTowers());
@@ -909,6 +944,12 @@ class _MapScreenState extends ConsumerState<MapScreen>
               MapMarker(point: stop.point, size: const Size.square(32),
                 child: Tooltip(message: stop.name, child: CircleAvatar(child: Text('${i + 1}')))),
           if (directions) ..._routeMarkers(context, session, pal),
+          if (directions && _inspection!=null && _inspectedRoute==session.route)
+            MapMarker(key:const ValueKey('signal-inspector'),point:_inspection!,
+              size:const Size.square(22),child:IgnorePointer(child:DecoratedBox(
+                decoration:BoxDecoration(shape:BoxShape.circle,color:pal.route,
+                  border:Border.all(color:Colors.white,width:3),
+                  boxShadow:const [BoxShadow(color:Colors.black38,blurRadius:5)])))) ,
           if (showPuck)
             MapMarker(
               key: const ValueKey('you'),
@@ -959,7 +1000,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
       ],
     ];
 
-    lines.addAll(signalRouteLines(route,op,pal,progress:t));
+    lines.addAll(signalRouteLines(route,op,pal,progress:t,zoom:_routeZoom.toDouble()));
     return lines;
   }
 
@@ -1023,6 +1064,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 child: RouteBubble(
                   duration: formatDuration(r.durationMin),
                   lowMinutes: lowSignalMinutes(r, op),
+                  missingKm: missingStrengthKm(r, op),
                   selected: r.id == route.id,
                   onTap: () => _selectRoute(r.id),
                 ),
@@ -1309,6 +1351,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     String mode, {
     String? initialQuery,
   }) async {
+    _cancelModeChange();
     // Before there's a GPS fix, search ranks results around what's on
     // screen rather than nowhere in particular.
     ref.read(searchAreaProvider.notifier).set(_map.center);
@@ -1342,7 +1385,66 @@ class _MapScreenState extends ConsumerState<MapScreen>
     context.push('/navigate');
   }
 
+  RoadMode? _pendingMode;
+  int _modeRequest = 0;
+
+  void _cancelModeChange() {
+    if (_pendingMode == null) return;
+    _modeRequest++;
+    setState(() => _pendingMode = null);
+  }
+
+  Future<void> _changeMode(Session session, RoadMode? mode) async {
+    if (_swapping || (_pendingMode != null && mode == _pendingMode)) return;
+    _cancelModeChange();
+    if (mode == session.travelMode) return;
+    final options = session.route.options;
+    if (mode == null) {
+      final api = ref.read(placesAndRoutesProvider);
+      if (api != null) {
+        await showTransit(context, api, session.origin, session.destination,
+            hasStops: options.stops.isNotEmpty);
+      }
+      return;
+    }
+    if (!options.avoid.every(mode.supportsAvoid)) {
+      _modeMessage('Turn off toll and highway avoidance in Route options first.');
+      return;
+    }
+    final request = ++_modeRequest;
+    setState(() => _pendingMode = mode);
+    bool active() => mounted && request == _modeRequest &&
+        _mode == MapMode.directions && ref.read(sessionProvider)?.route.id == session.route.id;
+    try {
+      await planLiveTrip(ref, destination: session.destination,
+          options: options.withMode(mode), stillActive: active);
+      if (mounted && request == _modeRequest) {
+        final updated = ref.read(sessionProvider);
+        if (updated != null && updated.travelMode == mode) _enterDirections(updated);
+      }
+    } on Object {
+      if (mounted && active()) {
+        _modeMessage('${mode.label} route unavailable. Keeping your current route.');
+      }
+    } finally {
+      if (mounted && request == _modeRequest) _cancelModeChange();
+    }
+  }
+
+  // Keep the mode tabs tappable when a route request fails.
+  void _modeMessage(String text) {
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(12, 0, 12, MediaQuery.paddingOf(context).bottom + 8),
+        content: Text(text),
+        duration: const Duration(seconds: 3),
+      ));
+  }
+
   Future<void> _editTrip(Session session) async {
+    _cancelModeChange();
     if (_swapping) return;
     final options = await Navigator.of(context, rootNavigator: true).push<TripOptions>(
       MaterialPageRoute(builder: (_) => TripEditor(
@@ -1405,15 +1507,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
   }
 
   Future<void> _share(BuildContext context, Session s) {
-    String coords(Place p) => [p.point.latitude, p.point.longitude].join(',');
-    final url = Uri.https('www.google.com', '/maps/dir/', {
-      'api': '1',
-      'origin': coords(s.origin),
-      'destination': coords(s.destination),
-      'travelmode': 'driving',
-      if (s.route.options.stops.isNotEmpty)
-        'waypoints': s.route.options.stops.map(coords).join('|'),
-    });
+    final url = mapsDirections(s.origin, s.destination, s.route.options);
     final title = '${s.origin.name} → ${s.destination.name}';
     return _shareText(context, title, '$title\n$url');
   }
@@ -1645,15 +1739,15 @@ class _MapScreenState extends ConsumerState<MapScreen>
   void _compareSheet(BuildContext context) {
     final session = ref.read(sessionProvider)!;
     final route = session.route;
-    final ops = [...currentRegion().operatorIds]
-      ..sort(
-        (a, b) =>
-            lowSignalMinutes(route, a).compareTo(lowSignalMinutes(route, b)),
-      );
+    final ops = [...currentRegion().operatorIds];
+    // Keep the region order when incomplete evidence prevents a fair ranking.
+    if (ops.every((op) => missingStrengthKm(route, op) == 0)) {
+      ops.sort((a,b) => lowSignalMinutes(route,a).compareTo(lowSignalMinutes(route,b)));
+    }
     showStagedSheet<void>(
       context: context,
       title: 'Other networks on this trip',
-      subtitle: 'Time with weak or no signal on ${route.name}',
+      subtitle: 'Weak signal estimates only cover stretches with strength data.',
       builder: (sheetContext) {
         final pal = sheetContext.palette;
         return Padding(
@@ -1689,11 +1783,13 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             ),
                           ),
                         ),
-                        Text(
-                          lowSignalMinutes(route, op) == 0
-                              ? 'Signal all the way'
-                              : '${formatDuration(lowSignalMinutes(route, op))} weak or none',
-                          style: TextStyle(fontSize: 14, color: pal.muted),
+                        Flexible(
+                          flex: 2,
+                          child: Text(
+                            strengthSummary(lowSignalMinutes(route, op), missingStrengthKm(route, op)),
+                            textAlign: TextAlign.end,
+                            style: TextStyle(fontSize: 14, color: pal.muted),
+                          ),
                         ),
                       ],
                     ),
@@ -1725,7 +1821,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
     final drive = (api == null || you == null)
         ? null
         : api
-              .route(you, place.point)
+              .route(you, place.point, options: TripOptions(mode: session.travelMode))
               .timeout(const Duration(seconds: 20))
               .then((r) => r.isEmpty ? null : r.first)
               .catchError((Object _) => null);
@@ -2277,6 +2373,8 @@ class _TopChrome extends StatelessWidget {
   }
 }
 
+const _directionsTop = 116.0;
+
 class _FloatingControls extends StatelessWidget {
   const _FloatingControls({
     required this.sheet,
@@ -2304,7 +2402,7 @@ class _FloatingControls extends StatelessWidget {
         // Layers: top right, under the search chrome.
         Positioned(
           right: 12,
-          top: top + (directions ? 120 : 124),
+          top: top + (directions ? _directionsTop : 124),
           child: AnimatedBuilder(
             animation: sheet,
             builder: (context, child) => Opacity(
@@ -2320,7 +2418,7 @@ class _FloatingControls extends StatelessWidget {
           ),
         ),
         Positioned(
-          top: top + 174,
+          top: top + (directions ? _directionsTop + 50 : 174),
           right: 12,
           child: ListenableBuilder(
             listenable: Listenable.merge([bearing, sheet]),
@@ -2630,7 +2728,7 @@ class _DriveLine extends StatelessWidget {
           if (category.isNotEmpty) category,
           if (r != null) ...[
             '${_km(r.distanceKm)} by road',
-            '${formatDuration(r.durationMin)} drive',
+            '${formatDuration(r.durationMin)} by ${r.options.mode.label.toLowerCase()}',
           ] else
             '${_km(straight)} straight line',
         ]);

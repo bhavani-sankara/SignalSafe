@@ -1,3 +1,5 @@
 <resources>
+    <!-- The splash mark is white and needs contrast in either system theme. -->
+    <color name="splash_surface">#0C1017</color>
     <color name="startup_surface">#F4F6FA</color>
 </resources>

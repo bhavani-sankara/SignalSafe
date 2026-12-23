@@ -119,6 +119,7 @@ class SignalPalette {
   );
 
   Color level(String level) => switch (level) {
+        'claimed' || 'unknown' => muted,
         'good' => good,
         'moderate' => moderate,
         'weak' => weak,

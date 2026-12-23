@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../signal/coverage_risk.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:latlong2/latlong.dart';
@@ -6,6 +7,9 @@ import 'package:latlong2/latlong.dart';
 import '../../backend/help_points.dart';
 import '../../core/geo.dart';
 import '../../core/models.dart';
+import '../../signal/history.dart';
+import '../../signal/prediction_strip.dart';
+import '../../signal/published_predictions.dart' show showForecasts;
 import '../../core/session.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/motion.dart';
@@ -13,7 +17,10 @@ import '../../widgets/hud.dart';
 import '../../widgets/pills.dart';
 import '../assistant/assistant_screen.dart' show signalCheckIdeas;
 import 'map_widgets.dart';
+import 'travel_modes.dart';
 import 'route_details.dart';
+import 'coverage_key.dart';
+import 'signal_timeline.dart';
 
 // ===========================================================================
 // EXPLORE sheet (no route yet)
@@ -333,46 +340,50 @@ class ReadyCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: dark ? pal.elevated : const Color(0xFFEFF7F1),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        children: [
-          for (final (done, label, action) in items)
-            InkWell(
-              onTap: action,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Row(
-                  children: [
-                    Icon(
-                      done
-                          ? PhosphorIconsFill.checkCircle
-                          : PhosphorIconsRegular.circle,
-                      size: 20,
-                      color: done ? pal.good : pal.muted,
+    return Material(
+      color: dark ? pal.elevated : const Color(0xFFEFF7F1),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Column(
+          children: [
+            for (final (done, label, action) in items)
+              Semantics(
+                checked: done,
+                child: InkWell(
+                  onTap: action,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          done
+                              ? PhosphorIconsFill.checkCircle
+                              : PhosphorIconsRegular.circle,
+                          size: 20,
+                          color: done ? pal.good : pal.muted,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: TextStyle(fontSize: 14.5, color: pal.text),
+                          ),
+                        ),
+                        if (action != null) ...[
+                          const SizedBox(width: 8),
+                          Icon(PhosphorIconsRegular.caretRight,
+                              size: 16, color: pal.muted),
+                        ],
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        label,
-                        style: TextStyle(fontSize: 14.5, color: pal.text),
-                      ),
-                    ),
-                    if (action != null)
-                      Icon(
-                        PhosphorIconsRegular.caretRight,
-                        size: 16,
-                        color: pal.muted,
-                      ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -636,16 +647,23 @@ class _ReportRow extends StatelessWidget {
 /// Pinned header: where you're going and when you'd get there, with a
 /// close button. At peek only this shows, sitting on the pill footer.
 class DirectionsHeader extends StatelessWidget {
+  static const liveHeight = 40.0 + TravelModes.height + 2;
   static const height = 64.0;
 
   const DirectionsHeader({
     super.key,
     required this.session,
     required this.onClose,
+    this.onOptions,
+    this.modes,
+    this.pending,
   });
 
   final Session session;
   final VoidCallback onClose;
+  final VoidCallback? onOptions;
+  final TravelModes? modes;
+  final RoadMode? pending;
 
   @override
   Widget build(BuildContext context) {
@@ -654,6 +672,52 @@ class DirectionsHeader extends StatelessWidget {
       DateTime.now().add(Duration(minutes: session.route.durationMin)),
     );
     final time = MaterialLocalizations.of(context).formatTimeOfDay(arrive);
+    if (modes != null) {
+      final mode = pending ?? session.travelMode;
+      final title = mode == RoadMode.car ? 'Drive' : mode.label;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 40,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: title,
+                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: pal.text),
+                        children: [
+                          TextSpan(
+                            text: pending == null ? ' · arrive around $time' : ' · finding route…',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: pal.muted),
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (onOptions != null) ...[
+                    CircleAction(icon: PhosphorIconsRegular.slidersHorizontal,
+                        tooltip: 'Route options', onTap: onOptions!),
+                    const SizedBox(width: 10),
+                  ],
+                  CircleAction(icon: PhosphorIconsRegular.x, tooltip: 'Close directions', onTap: onClose),
+                ],
+              ),
+            ),
+          ),
+          modes!,
+          if (pending != null)
+            const LinearProgressIndicator(minHeight: 2)
+          else
+            Divider(height: 2, color: pal.border),
+        ],
+      );
+    }
     return SizedBox(
       height: height,
       child: Padding(
@@ -678,7 +742,7 @@ class DirectionsHeader extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Drive · arrive around $time',
+                    '${session.travelMode == RoadMode.car ? "Drive" : session.travelMode.label} · arrive around $time',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: pal.muted),
@@ -703,6 +767,7 @@ class DirectionsHeader extends StatelessWidget {
 class DirectionsFooter extends StatelessWidget {
   const DirectionsFooter({
     super.key,
+    this.onCancelChange,
     required this.onStart,
     required this.onCheck,
     required this.onShare,
@@ -712,6 +777,7 @@ class DirectionsFooter extends StatelessWidget {
   });
 
   final VoidCallback onStart;
+  final VoidCallback? onCancelChange;
   final VoidCallback onCheck;
   final VoidCallback onShare;
   final bool saved;
@@ -731,7 +797,13 @@ class DirectionsFooter extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.only(top: 8, bottom: 8),
         child: PillRow(
-          children: [
+          children: onCancelChange != null ? [
+            ActionPill(
+              icon: PhosphorIconsRegular.x,
+              label: 'Cancel route change',
+              onTap: onCancelChange!,
+            ),
+          ] : [
             ActionPill(
               icon: PhosphorIconsRegular.navigationArrow,
               label: 'Start',
@@ -767,99 +839,6 @@ class DirectionsFooter extends StatelessWidget {
   }
 }
 
-class _DestinationRow extends StatelessWidget {
-  const _DestinationRow({
-    required this.place,
-    required this.op,
-    required this.arrivalLevel,
-    required this.onTap,
-  });
-
-  final Place place;
-  final String op;
-  final String arrivalLevel;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final pal = context.palette;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Semantics(
-      button: true,
-      label: 'Destination ${place.name}',
-      excludeSemantics: true,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: dark
-                      ? pal.destination.withValues(alpha: 0.18)
-                      : const Color(0xFFFDE7E6),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  PhosphorIconsFill.mapPin,
-                  size: 20,
-                  color: pal.destination,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      place.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: pal.text,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          if (place.subtitle.isNotEmpty)
-                            TextSpan(
-                              text: '${place.subtitle.split(' · ').first}  ·  ',
-                            ),
-                          TextSpan(
-                            text: arrivalLevel == 'none'
-                                ? 'No ${operatorLabel(op)} signal on arrival'
-                                : '${operatorLabel(op)}: ${levelWord(arrivalLevel).toLowerCase()} signal on arrival',
-                            style: TextStyle(
-                              color: pal.level(arrivalLevel),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: pal.muted),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(PhosphorIconsRegular.caretRight, size: 18, color: pal.muted),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Where the first weak-or-none stretch starts, in km from the start.
 double? _firstGapKm(JourneyRoute route, String op) {
   var km = 0.0;
@@ -877,26 +856,25 @@ class DirectionsBody extends StatelessWidget {
     required this.session,
     required this.scroll,
     required this.physics,
-    required this.onDestination,
     required this.onSelectRoute,
     required this.onCompare,
+    this.onInspect, this.onShowMap,
     this.ready = false,
     this.onOffline,
     this.onContacts,
   });
 
-  /// Drive's resting height above the nav: handle (22) + header (64) + the
-  /// ETA lines (87) + the pill footer (65).
+  /// Handle (22), mode header (90), ETA and coverage (69), footer (57).
   static const halfHeight = 238.0;
 
   final Session session;
   final ScrollController scroll;
   final ScrollPhysics physics;
-  final VoidCallback onDestination;
   final ValueChanged<String> onSelectRoute;
 
   /// Opens the "other networks on this trip" sheet.
   final VoidCallback onCompare;
+  final ValueChanged<double>? onInspect, onShowMap;
   final bool ready;
   final VoidCallback? onOffline, onContacts;
 
@@ -909,7 +887,15 @@ class DirectionsBody extends StatelessWidget {
     final op = session.operatorFilter;
     final low = lowSignalMinutes(route, op);
     final gapKm = _firstGapKm(route, op);
-    final why = low == 0 || gapKm == null
+    final historical = route.stats['all']?.containsKey('measuredMetres') == true;
+    final risk = historical ? nextCoverageRisk(route.segments, op, 0,
+        route.durationMin, horizon: double.infinity) : null;
+    final unscored = missingStrengthKm(route, op);
+    final why = unscored > 0
+        ? '${operatorLabel(op)} coverage · ${unscored.toStringAsFixed(1)} km without strength data'
+        : historical && low == 0
+        ? 'No weak spots in the available ${operatorLabel(op)} data'
+        : low == 0 || gapKm == null
         ? 'Estimated ${operatorLabel(op)} coverage throughout'
         : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal, '
               'starting ${gapKm.toStringAsFixed(0)} km in';
@@ -924,7 +910,7 @@ class DirectionsBody extends StatelessWidget {
         ? null
         : r.id == fastest.id
         ? 'Fastest'
-        : r.id == mostSignal.id &&
+        : !historical && r.id == mostSignal.id &&
               lowSignalMinutes(r, op) < lowSignalMinutes(fastest, op)
         ? 'Most signal'
         : null;
@@ -942,8 +928,10 @@ class DirectionsBody extends StatelessWidget {
         .fadeIn(duration: 260.ms, curve: Motion.enter)
         .slideY(begin: 0.04, end: 0, duration: 300.ms, curve: Motion.enter);
 
-    Widget title(String text) => Padding(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
+    Widget title(String text, {bool afterSummary = false}) => Padding(
+      padding: afterSummary
+          ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
+          : const EdgeInsets.fromLTRB(20, 22, 20, 12),
       child: Text(
         text,
         style: TextStyle(
@@ -963,7 +951,7 @@ class DirectionsBody extends StatelessWidget {
       physics: physics,
       padding: const EdgeInsets.only(bottom: 16),
       children: [
-        const SizedBox(height: 10),
+        const SizedBox(height: 14),
         stagger(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -978,6 +966,7 @@ class DirectionsBody extends StatelessWidget {
                         style: TextStyle(
                           color: pal.text,
                           fontSize: 22,
+                          height: 1.1,
                           fontWeight: FontWeight.w600,
                           letterSpacing: -0.3,
                         ),
@@ -986,31 +975,30 @@ class DirectionsBody extends StatelessWidget {
                         text:
                             '  (${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km)'
                             '${routeTag == null ? '' : '  ·  $routeTag'}',
-                        style: TextStyle(color: pal.muted, fontSize: 16),
+                        style: TextStyle(color: pal.muted, fontSize: 16, height: 1.1),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(top: 1),
                       child: Icon(
-                        low == 0
-                            ? PhosphorIconsFill.cellSignalHigh
+                        unscored > 0 ? Icons.info_outline
+                            : low == 0 ? PhosphorIconsFill.cellSignalHigh
                             : PhosphorIconsRegular.wifiSlash,
                         size: 16,
-                        color: low == 0 ? pal.good : pal.weak,
+                        color: unscored > 0 ? pal.muted : low == 0 ? pal.good : pal.weak,
                       ),
                     ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
                         why,
-                        maxLines: 2,
-                        style: TextStyle(color: pal.text, fontSize: 14),
+                        style: TextStyle(color: pal.text, fontSize: 13, height: 1.2),
                       ),
                     ),
                   ],
@@ -1019,41 +1007,74 @@ class DirectionsBody extends StatelessWidget {
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+        if (!historical) Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
           child: RouteSignalLegend(
             showUnknown: route.segments.any(
               (s) => s.levels[op] == null || s.levels[op] == 'unknown',
             ),
           ),
         ),
-        stagger(
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _DestinationRow(
-              place: session.destination,
-              op: op,
-              arrivalLevel: route.segments.last.levelFor(op),
-              onTap: onDestination,
+        stagger(title('${operatorLabel(op)} signal on the way', afterSummary: true)),
+        if (historical)
+          LayoutBuilder(
+            builder: (context, box) => Padding(
+              padding: EdgeInsets.symmetric(horizontal: box.maxWidth < 336 ? 12 : 20),
+              child: SignalTimeline(
+                segments: route.segments,
+                op: op,
+                onInspect: onInspect,
+                onShowMap: onShowMap,
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 4),
-        stagger(title('${operatorLabel(op)} signal on the way')),
-        stagger(
+        if (historical)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20,6,20,12),
+            child: CoverageKey(route: route,op: op),
+          ),
+        if (historical)
+          ExpansionTile(
+            key: PageStorageKey('sources-${route.id}-$op'),
+            tilePadding: const EdgeInsets.symmetric(horizontal: 20),
+            childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            leading: Icon(Icons.info_outline, size: 20, color: pal.muted),
+            title: Text('How coverage was measured',
+                style: TextStyle(fontSize: 14, color: pal.text)),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(historySummary(route, op, includeDistances: false),
+                  style: TextStyle(color: pal.muted, fontSize: 13, height: 1.5)),
+            ],
+          ),
+        if (!historical) stagger(
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: SignalStretchChart(route: route, op: op),
           ),
         ),
-        const SizedBox(height: 10),
-        Padding(
+        if (!historical) const SizedBox(height: 10),
+        if (!historical) Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: SignalNotes(route: route, op: op, blackspot: blackspot),
         ),
+        if (showForecasts)
+          PredictionStrip(route: route, op: op, label: operatorLabel(op)),
         _CompareRow(onTap: onCompare),
         divider,
         title('Before you go'),
+        if (risk != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: Text(
+              '${risk.gap.label} near km ${risk.ahead.toStringAsFixed(1)} · '
+              '${riskDistance(risk.gap.km)} · about ${formatDuration(risk.gap.min)}. '
+              '${ready ? "Offline map ready." : "Download the map before leaving."}',
+              style: TextStyle(color: pal.text, fontSize: 14, height: 1.4),
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           child: ReadyCard(
@@ -1081,6 +1102,13 @@ class DirectionsBody extends StatelessWidget {
           steps: routeSteps(route, op, session.destination.name),
         ),
         const SizedBox(height: 8),
+        if (route.provider == 'Geoapify') const GeoapifyCredit(),
+        if (route.provider == 'openrouteservice')
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('© openrouteservice.org by HeiGIT · © OpenStreetMap contributors',
+                style: TextStyle(fontSize: 12)),
+          ),
         if (others.isNotEmpty) ...[
           divider,
           title('Other routes'),

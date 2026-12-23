@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:signalsafe/backend/lookup_cache.dart';
 import 'package:signalsafe/backend/places_and_routes.dart';
+import 'package:signalsafe/core/models.dart';
 
 void main() {
   var now = DateTime(2026, 12, 3, 20);
@@ -92,6 +93,7 @@ void main() {
           calls.add(name);
           if (name == 'search') return searchReply;
           return {
+            'mode': body['mode'],
             'routes': [
               {
                 'distanceKm': 20.4,
@@ -154,9 +156,13 @@ void main() {
       final again = await api.route(const LatLng(17.4402, 78.3491), to);
       expect(calls, ['route']);
       expect(again.single.durationMin, 48);
-      // Bike is a different question.
-      await api.route(here, to, bike: true);
-      expect(calls, ['route', 'route']);
+      for (final mode in RoadMode.values) {
+        final options = TripOptions(mode: mode);
+        await api.route(here, to, options: options);
+        final cached = await api.route(here, to, options: options);
+        expect(cached.single.options.mode, mode);
+      }
+      expect(calls, List.filled(RoadMode.values.length, 'route'));
     });
 
     test('two taps while the first is on its way share one call', () async {

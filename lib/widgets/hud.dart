@@ -280,6 +280,8 @@ class SignalChip extends StatelessWidget {
     final background = pal.levelContainer(level);
     final text = label ??
         switch (level) {
+          'claimed' => 'Operator map',
+          'unknown' => 'Unknown',
           'good' => 'Good signal',
           'moderate' => 'Fair signal',
           'weak' => 'Weak signal',
@@ -327,6 +329,7 @@ class SignalBars extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = context.palette;
     final activeBars = switch (level) {
+      'claimed' || 'unknown' => 0,
       'good' => 4,
       'moderate' => 3,
       'weak' => 2,
@@ -533,6 +536,8 @@ class SignalCoverageBar extends StatelessWidget {
   static const _levels = ['good', 'moderate', 'weak', 'none'];
 
   static String levelName(String level) => switch (level) {
+        'claimed' => 'operator map',
+        'unknown' => 'unknown',
         'good' => 'strong',
         'moderate' => 'fair',
         'weak' => 'weak',
@@ -757,6 +762,8 @@ IconData categoryIcon(String category) {
 
 /// The one set of words the whole app uses for a signal level.
 String levelWord(String level) => switch (level) {
+      'claimed' => 'Operator map',
+      'unknown' => 'Unknown',
       'good' => 'Good',
       'moderate' => 'Fair',
       'weak' => 'Weak',

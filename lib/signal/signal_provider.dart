@@ -1,9 +1,8 @@
 // The one door the app reads signal through.
 //
-// How signal gets worked out (rules, tower data, crowdsourced readings, or a
-// mix) is still being decided. Screens and the backend only ever ask this
-// interface, so whichever approach wins replaces [MockSignalProvider] and
-// nothing else has to change.
+// Configured builds select the offline TRAI history snapshot in main.dart.
+// The mock catalog is for demos. The experimental coverage source remains
+// available via an explicit build flag.
 //
 // Rule for new code: never read signal levels straight from the catalog in
 // a widget; add a method here instead.
@@ -23,7 +22,7 @@ import 'coverage_signal_provider.dart';
 typedef SignalLevel = String;
 
 abstract interface class SignalProvider {
-  /// How strong [op] is at [point] right now.
+  /// Signal category for [op] at [point] in the selected dataset.
   SignalLevel levelAt(LatLng point, String op);
 
   /// Every network's strength at [point], keyed by operator id.

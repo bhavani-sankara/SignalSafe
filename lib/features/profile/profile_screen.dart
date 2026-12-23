@@ -21,6 +21,7 @@ import '../../widgets/session_gate.dart';
 import '../../widgets/section_layout.dart';
 import '../../widgets/text_prompt.dart';
 import '../../widgets/staged_sheet.dart';
+import 'community_coverage.dart';
 
 /// Keep in step with `version:` in pubspec.yaml.
 const appVersion = '1.0.0';
@@ -110,6 +111,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ],
           'Help and privacy': [
+            if (supportsCommunityCoverage)
+              _Row(
+                icon: PhosphorIconsRegular.wifiHigh,
+                title: 'Community coverage',
+                subtitle: 'Offline recording and optional sync',
+                onTap: () => showCommunityCoverage(context, signIn: () async {
+                  final ok = await requireAccount(context, ref, 'Contribute coverage with your account');
+                  if (ok && context.mounted) await showCommunityCoverage(context);
+                }),
+              ),
             _Row(
               icon: PhosphorIconsRegular.shieldCheck,
               title: 'Location and search history',

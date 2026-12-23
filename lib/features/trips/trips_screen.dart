@@ -513,6 +513,7 @@ class _TripsScreenState extends ConsumerState<TripsScreen> {
                 children: [
                   if (route != null)
                     MetaLine([
+                      if (route.options.mode != RoadMode.car) route.options.mode.label,
                       formatDuration(route.durationMin),
                       '${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km',
                     ]),

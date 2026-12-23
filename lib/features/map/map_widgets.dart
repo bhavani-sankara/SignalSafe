@@ -22,12 +22,34 @@ int networkScore(JourneyRoute route, String op) {
       .clamp(0, 100);
 }
 
+double missingStrengthKm(JourneyRoute route, String op) {
+  if (route.segments.isEmpty) return route.distanceKm;
+  return route.segments
+      .where(
+        (s) =>
+            !const {'good', 'moderate', 'weak', 'none'}.contains(s.levels[op]),
+      )
+      .fold<double>(0, (km, s) => km + s.km);
+}
+
+String strengthSummary(int minutes, double missing) {
+  final gap = missing > 0 && missing < .05
+      ? '<0.1'
+      : missing.toStringAsFixed(1);
+  final risk = minutes > 0
+      ? '${formatDuration(minutes)} weak or none'
+      : 'No weak spots found';
+  if (missing <= 0) return risk;
+  if (minutes == 0) return '$gap km without strength data';
+  return '$risk\n$gap km without strength data';
+}
+
 /// Minutes of weak or no signal on [route] for [op].
 int lowSignalMinutes(JourneyRoute route, String op) {
   var minutes = 0;
   var hasGap = false;
   for (final s in route.segments) {
-    final level = s.levelFor(op);
+    final level = s.levels[op];
     if (level == 'weak' || level == 'none') {
       hasGap = true;
       minutes += s.min;
@@ -217,7 +239,7 @@ class FromToCard extends StatelessWidget {
     required this.onDestination,
     required this.onSwap,
     this.onPreference,
-    this.editTrip,
+    this.changingMode = false,
   });
 
   final String origin;
@@ -227,7 +249,7 @@ class FromToCard extends StatelessWidget {
   final VoidCallback onDestination;
   final VoidCallback? onSwap;
   final ValueChanged<bool>? onPreference;
-  final VoidCallback? editTrip;
+  final bool changingMode;
 
   @override
   Widget build(BuildContext context) {
@@ -284,13 +306,7 @@ class FromToCard extends StatelessWidget {
           Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (editTrip != null)
-                IconButton(
-                  tooltip: 'Route options',
-                  onPressed: editTrip,
-                  icon: Icon(PhosphorIconsRegular.slidersHorizontal, color: pal.text, size: 20),
-                )
-              else if (onPreference != null)
+              if (onPreference != null)
                 PopupMenuButton<bool>(
                   tooltip: 'Route options',
                   icon: Icon(
@@ -310,7 +326,7 @@ class FromToCard extends StatelessWidget {
               IconButton(
                 tooltip: 'Swap start and destination',
                 onPressed: onSwap,
-                icon: onSwap == null
+                icon: onSwap == null && !changingMode
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
@@ -615,6 +631,7 @@ class RouteBubble extends StatelessWidget {
     super.key,
     required this.duration,
     required this.lowMinutes,
+    this.missingKm = 0,
     required this.selected,
     required this.onTap,
   });
@@ -623,6 +640,7 @@ class RouteBubble extends StatelessWidget {
 
   /// Minutes of weak or no signal on this route for your network.
   final int lowMinutes;
+  final double missingKm;
   final bool selected;
   final VoidCallback onTap;
 
@@ -634,9 +652,7 @@ class RouteBubble extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: low
-          ? '$duration, ${formatDuration(lowMinutes)} with weak or no signal'
-          : '$duration, signal all the way',
+      label: '$duration, ${strengthSummary(lowMinutes, missingKm)}',
       excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,
@@ -675,12 +691,16 @@ class RouteBubble extends StatelessWidget {
               Icon(
                 low
                     ? PhosphorIconsRegular.wifiSlash
+                    : missingKm > 0
+                    ? Icons.help_outline
                     : PhosphorIconsFill.cellSignalHigh,
                 size: 15,
                 color: selected
                     ? Colors.white
                     : low
                     ? pal.weak
+                    : missingKm > 0
+                    ? pal.muted
                     : pal.good,
               ),
             ],

@@ -17,6 +17,7 @@ import '../../core/geo.dart' show splitByWeight;
 import '../../core/region.dart';
 import '../../core/session.dart';
 import '../../signal/signal_provider.dart';
+import '../../signal/history.dart';
 
 const _distance = Distance();
 const _levels = ['good', 'moderate', 'weak', 'none'];
@@ -87,6 +88,38 @@ JourneyRoute journeyFromPlanned(
       ? splitByWeight(planned.points, List.filled(16, 1.0))
       : stretches(planned.points, count: planned.distanceKm < 30 ? 4 : 8);
   final lengths = [for (final p in parts) _lengthKm(p)];
+  final crowd=<Set<String>>[];
+  final recorded = <Map<String,String>>[];
+  final estimates = <Map<String,int>>[];
+  final counts = {for (final op in [...ops,'all']) op:<String,int>{}};
+  if (signal is HistoricalSignal) {
+    final seen=<int>{};
+    lengths.clear();
+    for (final part in signal.portions(planned.points)) {
+      final fresh=seen.add(part.grid);
+      final levels=<String,String>{};
+      final ml=<String,int>{};
+      final udt=<String>{};
+      for (final op in ops) {
+        levels[op]=signal.lookup(part.grid,op,fresh?counts[op]:null,ml,part.point,udt);
+        if (fresh && levels[op]!='unknown') {
+          signal.lookup(part.grid,op,counts['all']);
+        }
+      }
+      if (recorded.isNotEmpty && ops.every((op)=>crowd.last.contains(op)==udt.contains(op) && recorded.last[op]==levels[op] && estimates.last[op]==ml[op])) {
+        lengths.last+=part.metres/1000;
+      } else {
+        crowd.add(udt);
+        recorded.add(levels);
+        estimates.add(ml);
+        lengths.add(part.metres/1000);
+      }
+    }
+    if (lengths.isEmpty) {
+      lengths.add(0);
+      recorded.add({for (final op in ops) op:'unknown'});
+    }
+  }
   final lineKm = lengths.fold<double>(0, (a, b) => a + b);
   final segments = <RouteSegment>[];
   var runKm = 0.0;
@@ -96,20 +129,29 @@ JourneyRoute journeyFromPlanned(
   int elapsed(double km) => planned.distanceKm == 0
       ? 0
       : (km * planned.durationMin / planned.distanceKm).round();
-  for (var i = 0; i < parts.length; i++) {
-    final share = lineKm == 0 ? 1 / parts.length : lengths[i] / lineKm;
+  for (var i = 0; i < lengths.length; i++) {
+    final share = lineKm == 0 ? 1 / lengths.length : lengths[i] / lineKm;
     final km = planned.distanceKm * share;
-    final mid = parts[i][parts[i].length ~/ 2];
-    final levels = <String, String>{
+    final levels = recorded.isNotEmpty ? recorded[i] : <String, String>{
       for (final (index, op) in ops.indexed)
         op: preview
             ? signal.previewLevel(i, parts.length, index)
-            : signal?.levelAt(mid, op) ?? 'unknown',
+            : signal?.levelAt(parts[i][parts[i].length ~/ 2], op) ?? 'unknown',
     };
-    levels['all'] = levels.values.fold<String>(
-      'none',
-      (best, l) => (_rank[l] ?? 0) > (_rank[best] ?? 0) ? l : best,
-    );
+    final ml = estimates.isEmpty ? <String,int>{} : estimates[i];
+    final udt=crowd.isEmpty?<String>{}:crowd[i];
+    final measured = ops.where((op)=>!ml.containsKey(op) && !const {'unknown','claimed'}.contains(levels[op]));
+    final candidates = measured.isEmpty ? ops : measured;
+    var best = 'unknown';
+    for (final op in candidates) {
+      final level = levels[op]!;
+      if ((_rank[level]??-1) > (_rank[best]??-1)) {
+        best = level;
+        if(udt.contains(op)){udt.add('all');}else{udt.remove('all');}
+        if (ml.containsKey(op)) ml['all']=ml[op]!;
+      }
+    }
+    levels['all'] = best=='unknown'&&levels.containsValue('claimed')?'claimed':best;
     segments.add(
       RouteSegment(
         label:
@@ -117,6 +159,8 @@ JourneyRoute journeyFromPlanned(
         km: km,
         min: elapsed(runKm + km) - elapsed(runKm),
         levels: levels,
+        estimateAccuracy: ml,
+        udt:udt,
       ),
     );
     runKm += km;
@@ -125,12 +169,22 @@ JourneyRoute journeyFromPlanned(
   final stats = <String, Map<String, int>>{};
   for (final op in ['all', ...ops]) {
     final byLevel = {for (final l in _levels) l: 0.0};
+    var estimated = 0.0;
     for (final s in segments) {
+      if (s.estimateAccuracy.containsKey(op)) estimated+=s.km;
       final l = s.levelFor(op);
       byLevel[l] = (byLevel[l] ?? 0) + s.km;
     }
     final total = byLevel.values.fold<double>(0, (a, b) => a + b);
     stats[op] = {
+      if (signal is HistoricalSignal) ...{
+        ...counts[op]!,
+        'measuredMetres': ((total-(byLevel['unknown']??0)-(byLevel['claimed']??0)-estimated)*1000).round(),
+        'claimedMetres': ((byLevel['claimed']??0)*1000).round(),
+        'udtMetres': (segments.where((s)=>s.udt.contains(op)).fold<double>(0,(km,s)=>km+s.km)*1000).round(),
+        'estimatedMetres': (estimated*1000).round(),
+        'unknown': total==0?100:((byLevel['unknown']??0)/total*100).round(),
+      },
       for (final l in _levels)
         l: total == 0 ? 0 : (byLevel[l]! / total * 100).round(),
     };
@@ -150,9 +204,12 @@ JourneyRoute journeyFromPlanned(
     distanceKm: planned.distanceKm,
     durationMin: planned.durationMin,
     options: planned.options,
+    provider: planned.provider,
     connectivityScore: score,
     recommended: false,
-    outlook: noneKm < 1
+    outlook: signal is HistoricalSignal
+        ? 'TRAI history and ML estimates · ${all['unknown']}% unknown'
+        : noneKm < 1
         ? 'Some signal on at least one network the whole way.'
         : 'About ${noneKm.round()} km with no signal on any network.',
     maneuvers: [
@@ -187,7 +244,7 @@ List<JourneyRoute> journeysFromPlanned(
         operators: operators,
       ),
   ];
-  if (routes.isEmpty) return routes;
+  if (routes.isEmpty || signal is HistoricalSignal) return routes;
   final best = routes.reduce(
     (a, b) => b.connectivityScore > a.connectivityScore ? b : a,
   );
@@ -208,6 +265,7 @@ JourneyRoute _recommended(JourneyRoute r) => JourneyRoute(
   stats: r.stats,
   maneuvers: r.maneuvers,
   options: r.options,
+  provider: r.provider,
 );
 
 /// A searched place in the app's Place shape. Ids are prefixed so they
@@ -257,7 +315,7 @@ Future<void> planLiveTrip(
   final from = asOrigin ? destination : origin ?? session.origin;
   final to = asOrigin ? session.destination : destination;
   final settings = options ?? (asOrigin || to.id == session.destinationId
-      ? session.route.options : const TripOptions());
+      ? session.route.options : TripOptions(mode: session.travelMode));
   final planned = await api
       .route(from.point, to.point, options: settings)
       .timeout(const Duration(seconds: 20));
@@ -265,7 +323,12 @@ Future<void> planLiveTrip(
   if (planned.isEmpty) throw const NoRouteFound();
   // Back can dismiss the requesting screen while the network is busy.
   if (!ref.context.mounted || stillActive?.call() == false) return;
-  final routes = journeysFromPlanned(planned, signal: ref.read(signalProvider));
+  final provider=ref.read(signalProvider);
+  if(provider is HistoricalSignal) {
+    await provider.prepare(planned.map((r)=>r.points));
+    if (!ref.context.mounted || stillActive?.call() == false) return;
+  }
+  final routes = journeysFromPlanned(planned, signal: provider);
   final op = session.operatorFilter;
   int weak(JourneyRoute r) => r.segments.where((s) =>
       const {'weak', 'none'}.contains(s.levelFor(op))).fold<int>(0, (sum, s) => sum + s.min);

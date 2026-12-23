@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'backend_config.dart';
+import 'coverage_consent.dart';
 import 'repositories.dart';
 
 export 'backend_config.dart';
@@ -17,6 +18,7 @@ Future<bool> initBackend([BackendConfig? config]) async {
   final c = config ?? BackendConfig.fromEnvironment();
   if (!c.isConfigured) return false;
   await Supabase.initialize(url: c.url, publishableKey: c.anonKey);
+  await bindCoverageAccount(Supabase.instance.client, c.url);
   return true;
 }
 

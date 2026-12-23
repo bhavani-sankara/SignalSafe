@@ -25,7 +25,6 @@ class Session {
     required this.originId,
     required this.destinationId,
     required this.selectedRouteId,
-    required this.travelMode,
     required this.routePref,
     required this.avoidLongBlackspots,
     required this.stayNearServices,
@@ -55,7 +54,7 @@ class Session {
   final String originId;
   final String destinationId;
   final String selectedRouteId;
-  final String travelMode;
+  RoadMode get travelMode => route.options.mode;
   final String routePref;
   final bool avoidLongBlackspots;
   final bool stayNearServices;
@@ -118,9 +117,21 @@ class Session {
     return list;
   }
 
+  RouteSegment get historySegment {
+    var remaining = navProgress * route.distanceKm;
+    for (final segment in route.segments) {
+      if (remaining < segment.km) return segment;
+      remaining -= segment.km;
+    }
+    return route.segments.last;
+  }
+
   String currentSegmentLevel() {
     final segs = route.segments;
     if (simulateLoss || simulateBlackspot) return 'none';
+    if (route.stats['all']?.containsKey('measuredMetres') == true) {
+      return historySegment.levelFor(operatorFilter);
+    }
     final i = (navProgress * segs.length).floor().clamp(0, segs.length - 1);
     return segs[i].levelFor(operatorFilter);
   }
@@ -133,7 +144,6 @@ class Session {
     String? originId,
     String? destinationId,
     String? selectedRouteId,
-    String? travelMode,
     String? routePref,
     bool? avoidLongBlackspots,
     bool? stayNearServices,
@@ -163,7 +173,6 @@ class Session {
       originId: originId ?? this.originId,
       destinationId: destinationId ?? this.destinationId,
       selectedRouteId: selectedRouteId ?? this.selectedRouteId,
-      travelMode: travelMode ?? this.travelMode,
       routePref: routePref ?? this.routePref,
       avoidLongBlackspots: avoidLongBlackspots ?? this.avoidLongBlackspots,
       stayNearServices: stayNearServices ?? this.stayNearServices,
@@ -230,7 +239,6 @@ class SessionController extends Notifier<Session?> {
         originId: 'gachibowli',
         destinationId: 'srisailam',
         selectedRouteId: 'nh765',
-        travelMode: 'car',
         routePref: 'connectivity',
         avoidLongBlackspots: true,
         stayNearServices: false,

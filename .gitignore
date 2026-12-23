@@ -52,3 +52,11 @@ supabase/.temp/
 
 # Map style generator
 tool/map-style/node_modules/
+
+# Local TRAI drive-test exports and Python cache
+/data/trai/
+/tool/__pycache__/
+
+# India reference data
+/data/india/
+/android/build/
