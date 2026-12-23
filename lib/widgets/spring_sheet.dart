@@ -56,6 +56,7 @@ class SpringSheet extends StatefulWidget {
     required this.builder,
     this.initialDetent = SheetDetent.half,
     this.halfHeight,
+    this.minHalfExpansion = 80,
     this.header,
     this.footer,
     this.onDetentChanged,
@@ -74,6 +75,9 @@ class SpringSheet extends StatefulWidget {
   /// Exact half detent above the bottom clearance, when the content decides
   /// where the sheet should stop (overrides [halfFraction]).
   final double? halfHeight;
+
+  /// Minimum space for the scrollable content between peek and half.
+  final double minHalfExpansion;
 
   /// Pinned at the top of the sheet (handle + title). Not part of the scroll.
   final Widget? header;
@@ -117,7 +121,7 @@ class _SpringSheetState extends State<SpringSheet>
 
   double get _peek => _bottomClearance + widget.peekHeight;
   double get _half => math.max(
-    _peek + 80,
+    _peek + widget.minHalfExpansion,
     widget.halfHeight != null
         ? math.min(widget.halfHeight! + _bottomClearance, _available * 0.8)
         : _available * widget.halfFraction + _bottomClearance,
@@ -161,6 +165,7 @@ class _SpringSheetState extends State<SpringSheet>
     // The half detent moved (e.g. Explore → Drive): glide to the new spot
     // if we're resting on, or heading to, half.
     if ((old.halfHeight != widget.halfHeight ||
+            old.minHalfExpansion != widget.minHalfExpansion ||
             old.peekHeight != widget.peekHeight) &&
         _initialised) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

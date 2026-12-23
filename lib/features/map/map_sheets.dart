@@ -644,10 +644,68 @@ class _ReportRow extends StatelessWidget {
 // DIRECTIONS sheet
 // ===========================================================================
 
-/// Pinned header: where you're going and when you'd get there, with a
-/// close button. At peek only this shows, sitting on the pill footer.
+Map<String, String> routeTags(Session session) {
+  final routes = session.catalog.routes;
+  if (routes.length < 2) return const {};
+  final fastest = routes.reduce(
+    (a, b) => a.durationMin <= b.durationMin ? a : b,
+  );
+  final tags = {fastest.id: 'Fastest'};
+  if (session.route.stats['all']?.containsKey('measuredMetres') != true) {
+    int weak(JourneyRoute route) =>
+        lowSignalMinutes(route, session.operatorFilter);
+    final best = routes.reduce((a, b) => weak(a) <= weak(b) ? a : b);
+    if (weak(best) < weak(fastest)) tags[best.id] = 'Most signal';
+  }
+  return tags;
+}
+
+class _TripMetrics extends StatelessWidget {
+  const _TripMetrics(this.route, {this.tag});
+
+  final JourneyRoute route;
+  final String? tag;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.palette;
+    final km = route.distanceKm;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Text(
+            formatDuration(route.durationMin),
+            style: TextStyle(
+              color: pal.text,
+              fontSize: 23,
+              height: 1.12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.4,
+            ),
+          ),
+          Text(
+            '  ·  ${km.toStringAsFixed(km < 10 ? 1 : 0)} km',
+            style: TextStyle(color: pal.muted, fontSize: 16, height: 1.1),
+          ),
+          if (tag != null)
+            Text(
+              '  ·  $tag',
+              style: TextStyle(color: pal.beacon, fontSize: 14),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Live trips keep the time and distance visible at every sheet height.
 class DirectionsHeader extends StatelessWidget {
-  static const liveHeight = 40.0 + TravelModes.height + 2;
+  static const liveHeight = 60.0 + TravelModes.height + 2;
   static const height = 64.0;
 
   const DirectionsHeader({
@@ -656,6 +714,7 @@ class DirectionsHeader extends StatelessWidget {
     required this.onClose,
     this.onOptions,
     this.modes,
+    this.tag,
     this.pending,
   });
 
@@ -663,6 +722,7 @@ class DirectionsHeader extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback? onOptions;
   final TravelModes? modes;
+  final String? tag;
   final RoadMode? pending;
 
   @override
@@ -673,48 +733,79 @@ class DirectionsHeader extends StatelessWidget {
     );
     final time = MaterialLocalizations.of(context).formatTimeOfDay(arrive);
     if (modes != null) {
-      final mode = pending ?? session.travelMode;
-      final title = mode == RoadMode.car ? 'Drive' : mode.label;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
-            height: 40,
+            height: 60,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(20, 0, 12, 6),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        text: title,
-                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: pal.text),
-                        children: [
-                          TextSpan(
-                            text: pending == null ? ' · arrive around $time' : ' · finding route…',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400, color: pal.muted),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Flexible(
+                          flex: 3,
+                          child: pending == null
+                              ? _TripMetrics(session.route)
+                              : FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    pending!.label,
+                                    style: TextStyle(
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                      color: pal.text,
+                                    ),
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(height: 3),
+                        Flexible(
+                          flex: 2,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              pending != null
+                                  ? 'Finding route…'
+                                  : 'Arrive around $time${tag == null ? '' : '  ·  $tag'}',
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.2,
+                                color: pal.muted,
+                              ),
+                            ),
                           ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
-                  if (onOptions != null) ...[
-                    CircleAction(icon: PhosphorIconsRegular.slidersHorizontal,
-                        tooltip: 'Route options', onTap: onOptions!),
-                    const SizedBox(width: 10),
-                  ],
-                  CircleAction(icon: PhosphorIconsRegular.x, tooltip: 'Close directions', onTap: onClose),
+                  if (onOptions != null)
+                    IconButton(
+                      icon: const Icon(PhosphorIconsRegular.slidersHorizontal),
+                      tooltip: 'Route options',
+                      onPressed: onOptions,
+                    ),
+                  IconButton(
+                    icon: const Icon(PhosphorIconsRegular.x),
+                    tooltip: 'Close directions',
+                    onPressed: onClose,
+                  ),
                 ],
               ),
             ),
           ),
-          modes!,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: modes!,
+          ),
           if (pending != null)
             const LinearProgressIndicator(minHeight: 2)
           else
-            Divider(height: 2, color: pal.border),
+            const SizedBox(height: 2),
         ],
       );
     }
@@ -858,15 +949,20 @@ class DirectionsBody extends StatelessWidget {
     required this.physics,
     required this.onSelectRoute,
     required this.onCompare,
+    this.metricsPinned = false,
+    this.tags,
     this.onInspect, this.onShowMap,
     this.ready = false,
     this.onOffline,
     this.onContacts,
   });
 
-  /// Handle (22), mode header (90), ETA and coverage (69), footer (57).
-  static const halfHeight = 238.0;
+  // Handle, pinned header, two lines of coverage with padding, pill footer.
+  static const coverageHeight = 60.0;
+  static const halfHeight = 22.0 + DirectionsHeader.liveHeight + coverageHeight + 64;
 
+  final bool metricsPinned;
+  final Map<String, String>? tags;
   final Session session;
   final ScrollController scroll;
   final ScrollPhysics physics;
@@ -892,28 +988,14 @@ class DirectionsBody extends StatelessWidget {
         route.durationMin, horizon: double.infinity) : null;
     final unscored = missingStrengthKm(route, op);
     final why = unscored > 0
-        ? '${operatorLabel(op)} coverage · ${unscored.toStringAsFixed(1)} km without strength data'
+        ? '${operatorLabel(op)} · ${unscored.toStringAsFixed(1)} km without strength data'
         : historical && low == 0
         ? 'No weak spots in the available ${operatorLabel(op)} data'
         : low == 0 || gapKm == null
         ? 'Estimated ${operatorLabel(op)} coverage throughout'
         : '${formatDuration(low)} with weak or no ${operatorLabel(op)} signal, '
               'starting ${gapKm.toStringAsFixed(0)} km in';
-    final all = session.catalog.routes;
-    final fastest = all.reduce(
-      (a, b) => a.durationMin <= b.durationMin ? a : b,
-    );
-    final mostSignal = all.reduce(
-      (a, b) => lowSignalMinutes(a, op) <= lowSignalMinutes(b, op) ? a : b,
-    );
-    String? tag(JourneyRoute r) => all.length < 2
-        ? null
-        : r.id == fastest.id
-        ? 'Fastest'
-        : !historical && r.id == mostSignal.id &&
-              lowSignalMinutes(r, op) < lowSignalMinutes(fastest, op)
-        ? 'Most signal'
-        : null;
+    final labels = tags ?? routeTags(session);
     final others = session
         .rankedRoutes()
         .where((r) => r.id != route.id)
@@ -930,7 +1012,7 @@ class DirectionsBody extends StatelessWidget {
 
     Widget title(String text, {bool afterSummary = false}) => Padding(
       padding: afterSummary
-          ? const EdgeInsets.fromLTRB(20, 16, 20, 8)
+          ? const EdgeInsets.fromLTRB(20, 8, 20, 8)
           : const EdgeInsets.fromLTRB(20, 22, 20, 12),
       child: Text(
         text,
@@ -943,7 +1025,12 @@ class DirectionsBody extends StatelessWidget {
     );
 
     final divider = Divider(height: 1, thickness: 1, color: pal.border);
-    final routeTag = tag(route);
+    final background = unscored > 0
+        ? pal.elevated
+        : low == 0 ? pal.successContainer : pal.warningContainer;
+    final foreground = unscored > 0
+        ? pal.text
+        : low == 0 ? pal.onSuccessContainer : pal.onWarningContainer;
 
     return ListView(
       key: ValueKey('content-${route.id}'),
@@ -951,60 +1038,41 @@ class DirectionsBody extends StatelessWidget {
       physics: physics,
       padding: const EdgeInsets.only(bottom: 16),
       children: [
-        const SizedBox(height: 14),
-        stagger(
+        if (!metricsPinned)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: formatDuration(route.durationMin),
-                        style: TextStyle(
-                          color: pal.text,
-                          fontSize: 22,
-                          height: 1.1,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      TextSpan(
-                        text:
-                            '  (${route.distanceKm.toStringAsFixed(route.distanceKm < 10 ? 1 : 0)} km)'
-                            '${routeTag == null ? '' : '  ·  $routeTag'}',
-                        style: TextStyle(color: pal.muted, fontSize: 16, height: 1.1),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(
-                        unscored > 0 ? Icons.info_outline
-                            : low == 0 ? PhosphorIconsFill.cellSignalHigh
-                            : PhosphorIconsRegular.wifiSlash,
-                        size: 16,
-                        color: unscored > 0 ? pal.muted : low == 0 ? pal.good : pal.weak,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        why,
-                        style: TextStyle(color: pal.text, fontSize: 13, height: 1.2),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _TripMetrics(route, tag: labels[route.id]),
             ),
+          ),
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          constraints: const BoxConstraints(minHeight: coverageHeight - 12),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                unscored > 0
+                    ? Icons.info_outline
+                    : low == 0
+                    ? PhosphorIconsFill.cellSignalHigh
+                    : PhosphorIconsRegular.wifiSlash,
+                size: 18,
+                color: foreground,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  why,
+                  style: TextStyle(color: foreground, fontSize: 13, height: 1.2),
+                ),
+              ),
+            ],
           ),
         ),
         if (!historical) Padding(
@@ -1117,7 +1185,7 @@ class DirectionsBody extends StatelessWidget {
               route: r,
               base: route,
               op: op,
-              tag: tag(r),
+              tag: labels[r.id],
               onTap: () => onSelectRoute(r.id),
             ),
           const SizedBox(height: 8),
