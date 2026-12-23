@@ -31,16 +31,23 @@ jobs:
 
   database:
     name: Database (migrations + tests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - name: Install Postgres + PostGIS
+      - name: Install PostgreSQL and migration dependencies
         run: |
           sudo apt-get update -qq
-          # Whatever Postgres version this Ubuntu ships, with its PostGIS.
-          sudo apt-get install -y -qq postgresql postgis
+          sudo apt-get install -y -qq postgresql-16 postgresql-16-postgis-3 postgresql-16-cron postgresql-server-dev-16 libcurl4-openssl-dev
+          # Build the pinned pg_net release against the same PostgreSQL major.
+          git clone --depth 1 --branch v0.19.7 https://github.com/supabase/pg_net.git "$RUNNER_TEMP/pg_net"
+          cd "$RUNNER_TEMP/pg_net"
+          test "$(git rev-parse HEAD)" = 314d00e34e22378ca2b733838f96b4c179d727a9
+          make with_llvm=no PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config
+          sudo make install with_llvm=no PG_CONFIG=/usr/lib/postgresql/16/bin/pg_config
       - run: ./tool/test_db.sh
+        env:
+          PG_BIN: /usr/lib/postgresql/16/bin
 
   functions:
     name: Server functions + scripts
@@ -51,6 +58,10 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install -r tool/requirements-test.txt
       # Every tool/test_*.mjs (server functions) and tool/test_*.py (scripts).
       - run: |
           shopt -s nullglob

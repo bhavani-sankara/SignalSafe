@@ -27,7 +27,7 @@ class TravelModes extends StatelessWidget {
     Widget tab(RoadMode? mode, IconData icon) {
       final active = selected == mode;
       final label = mode?.label ?? 'Bus';
-      final color = active ? pal.beacon : pal.muted;
+      final color = active ? pal.onSecondaryContainer : pal.muted;
       return Semantics(
         button: true,
         selected: active,
@@ -37,23 +37,15 @@ class TravelModes extends StatelessWidget {
         onTap: onChanged == null ? null : () => onChanged!(mode),
         child: Material(
           animationDuration: Motion.of(context, Motion.quick),
-          color: Colors.transparent,
+          color: active ? pal.secondaryContainer : Colors.transparent,
           borderRadius: BorderRadius.circular(13),
           child: InkWell(
             borderRadius: BorderRadius.circular(13),
             onTap: onChanged == null ? null : () => onChanged!(mode),
             child: Container(
               constraints: const BoxConstraints(minWidth: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
               height: height,
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: active ? pal.beacon : Colors.transparent,
-                    width: 3,
-                  ),
-                ),
-              ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

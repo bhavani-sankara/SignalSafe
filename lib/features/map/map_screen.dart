@@ -538,6 +538,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
         }
         final directions = _mode == MapMode.directions;
         final liveDirections = directions && ref.watch(placesAndRoutesProvider) != null;
+        final tags = directions ? routeTags(session) : const <String, String>{};
         return Scaffold(
           resizeToAvoidBottomInset: false,
           body: Stack(
@@ -575,18 +576,19 @@ class _MapScreenState extends ConsumerState<MapScreen>
                 onDetentChanged: (_) => _syncBack(),
                 // Peek: handle + title row (+ the pill footer in Drive).
                 peekHeight: directions
-                    ? 22 + (liveDirections ? DirectionsHeader.liveHeight : DirectionsHeader.height) + 57
+                    ? 22 + (liveDirections ? DirectionsHeader.liveHeight : DirectionsHeader.height) + 64
                     : 88,
+                minHalfExpansion: liveDirections ? DirectionsBody.coverageHeight : 80,
                 halfFraction: 0.42,
                 // Opens tucked at the bottom: just the area + signal chip,
                 // until you drag it, tap a spot, or search.
                 initialDetent: widget.initialMode == MapMode.directions
                     ? SheetDetent.half
                     : SheetDetent.peek,
-                // Drive stops right under the ETA line and Explore right under
+                // Drive stops under the coverage note and Explore right under
                 // the Signal Check card, so nothing peeks in half-cut.
                 halfHeight: directions
-                    ? DirectionsBody.halfHeight
+                    ? (liveDirections ? DirectionsBody.halfHeight : 238.0)
                     : ExploreBody.halfHeight,
                 header: AnimatedBuilder(
                   animation: _sheet,
@@ -605,6 +607,7 @@ class _MapScreenState extends ConsumerState<MapScreen>
                             onClose: () => _exitDirections(session),
                             onOptions: liveDirections ? () => _editTrip(session) : null,
                             pending: _pendingMode,
+                            tag: tags[session.route.id],
                             modes: liveDirections
                                 ? TravelModes(
                                     selected: _pendingMode ?? session.travelMode,
@@ -668,6 +671,8 @@ class _MapScreenState extends ConsumerState<MapScreen>
                                     ),
                                   ) ??
                               false,
+                          metricsPinned: liveDirections,
+                          tags: tags,
                           onSelectRoute: _selectRoute,
                           onCompare: () => _compareSheet(context),
                           onInspect: (v)=>_inspect(session.route,v),

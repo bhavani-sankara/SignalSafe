@@ -177,11 +177,22 @@ void main() {
       for (final mode in ['Car', 'Motorbike', 'Scooter', 'Bicycle', 'Bus']) {
         expect(find.text(mode).hitTestable(), findsOneWidget);
       }
+      final header = find.byType(DirectionsHeader);
+      Finder inHeader(Finder child) =>
+          find.descendant(of: header, matching: child);
+      final arrival = inHeader(find.textContaining('Arrive around'));
+      expect(arrival, findsOneWidget);
+      final actions = inHeader(find.byType(IconButton));
+      expect(actions, findsNWidgets(2));
+      for (final size in tester.elementList(actions).map((e) => e.size!)) {
+        expect(size.shortestSide, greaterThanOrEqualTo(48));
+      }
       final card = tester.getRect(find.byType(FromToCard));
       final sheet = tester.getRect(find.byType(DirectionsHeader));
       final modes = tester.getRect(find.byType(TravelModes));
       expect(card.height, lessThanOrEqualTo(100));
       expect(sheet.contains(modes.center), isTrue);
+      expect(tester.getBottomLeft(arrival).dy, lessThanOrEqualTo(modes.top));
       expect(modes.top, greaterThan(780 * .65));
       expect(
         tester.getBottomLeft(find.byType(FromToCard)).dy,
@@ -204,7 +215,15 @@ void main() {
       }
 
       await choose(Icons.directions_bike_rounded);
-      expect(find.text('Start'), findsNothing);
+      // The signal chart also has a Start axis label.
+      final startAction = find.descendant(
+        of: find.byType(DirectionsFooter),
+        matching: find.text('Start'),
+      );
+      expect(startAction, findsNothing);
+      expect(find.text('Cancel route change').hitTestable(), findsOneWidget);
+      expect(inHeader(find.text('Finding route…')), findsOneWidget);
+      expect(arrival, findsNothing);
       await choose(Icons.moped_rounded);
       slow.complete();
       await tester.pump();
@@ -216,9 +235,16 @@ void main() {
         JourneyRoute.fromJson(route.toJson()).options.mode,
         RoadMode.motorcycle,
       );
+      expect(arrival, findsOneWidget);
+      expect(inHeader(find.text('3h 15m')), findsOneWidget);
+      expect(inHeader(find.textContaining('175 km')), findsOneWidget);
+      // A separate time bubble belongs on the map, outside the sheet.
       expect(
-        find.textContaining('Motorbike · arrive around', findRichText: true),
-        findsOneWidget,
+        find.descendant(
+          of: find.byType(DirectionsBody),
+          matching: find.text('3h 15m'),
+        ),
+        findsNothing,
       );
       final camera = tester.widget<AppMap>(find.byType(AppMap)).controller;
       final line = route.points
@@ -232,7 +258,7 @@ void main() {
       await choose(Icons.directions_car_rounded);
       expect(c.read(sessionProvider)!.route, same(route));
       expect(find.textContaining('Car route unavailable'), findsOneWidget);
-      expect(find.text('Start'), findsOneWidget);
+      expect(startAction, findsOneWidget);
       await choose(Icons.directions_bus_rounded);
       expect(
         find.textContaining('Estimated from mapped transit lines'),
